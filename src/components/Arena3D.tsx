@@ -590,13 +590,50 @@ function buildCompoundMeshes(
       const baseY = f * fh;
       const isTopFloor = f === floors - 1;
 
-      // Floor deck slab for upper floors
+      // Floor deck slab for upper floors (with real stairwell cutout holes!)
       if (f > 0) {
+        const hw = (st.w - 4) / 2;
+        const hh = (st.h - 4) / 2;
+        const slabShape = new THREE.Shape();
+        slabShape.moveTo(-hw, -hh);
+        slabShape.lineTo(hw, -hh);
+        slabShape.lineTo(hw, hh);
+        slabShape.lineTo(-hw, hh);
+        slabShape.closePath();
+
+        // Cut rectangular stairwell holes for every staircase rising into this floor
+        for (const stair of st.stairs ?? []) {
+          if (stair.toFloor !== f) continue;
+          const sx = stair.pos[0] - cx;
+          const sy = -(stair.pos[1] - cy); // rotation.x = -PI/2 maps shape +Y -> world -Z
+          const holeHW = 16; // wider than stairW (24) + rails
+          const holeHH = 26; // slightly longer than stairLen (46)
+          const minX = Math.max(-hw + 6, sx - holeHW);
+          const maxX = Math.min(hw - 6, sx + holeHW);
+          const minY = Math.max(-hh + 6, sy - holeHH);
+          const maxY = Math.min(hh - 6, sy + holeHH);
+          if (maxX > minX + 4 && maxY > minY + 4) {
+            const hole = new THREE.Path();
+            hole.moveTo(minX, minY);
+            hole.lineTo(minX, maxY);
+            hole.lineTo(maxX, maxY);
+            hole.lineTo(maxX, minY);
+            hole.closePath();
+            slabShape.holes.push(hole);
+          }
+        }
+
+        const slabGeo = new THREE.ExtrudeGeometry(slabShape, {
+          depth: 3.6,
+          bevelEnabled: false,
+        });
+        slabGeo.rotateX(-Math.PI / 2);
+
         const slab = new THREE.Mesh(
-          new THREE.BoxGeometry(st.w - 4, 3.6, st.h - 4),
+          slabGeo,
           isTopFloor ? mats.roofMat : mats.interiorFloorMat,
         );
-        slab.position.set(cx, baseY - 1.8, cy);
+        slab.position.set(cx, baseY - 3.6, cy);
         slab.castShadow = true;
         slab.receiveShadow = true;
         group.add(slab);
