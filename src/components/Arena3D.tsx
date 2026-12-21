@@ -424,7 +424,7 @@ interface CompoundMaterials {
   parapetMat: THREE.MeshStandardMaterial;
   wallMat: THREE.MeshStandardMaterial;
   stairMat: THREE.MeshStandardMaterial;
-  stairGlowMat: THREE.MeshBasicMaterial;
+  railMat: THREE.MeshStandardMaterial;
   oliveCrateMat: THREE.MeshStandardMaterial;
   rustCrateMat: THREE.MeshStandardMaterial;
   textures: THREE.Texture[];
@@ -458,15 +458,14 @@ function createCompoundMaterials(isDark: boolean): CompoundMaterials {
       roughness: 0.94,
     }),
     stairMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x78716c : 0xa8a29e,
-      roughness: 0.8,
-      metalness: 0.25,
+      color: isDark ? 0x6b7280 : 0x9ca3af,
+      roughness: 0.78,
+      metalness: 0.28,
     }),
-    stairGlowMat: new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      transparent: true,
-      opacity: 0.35,
-      side: THREE.DoubleSide,
+    railMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x374151 : 0x4b5563,
+      roughness: 0.55,
+      metalness: 0.5,
     }),
     oliveCrateMat: new THREE.MeshStandardMaterial({
       map: oliveTex,
@@ -489,7 +488,7 @@ function disposeCompoundMaterials(mats: CompoundMaterials): void {
   mats.parapetMat.dispose();
   mats.wallMat.dispose();
   mats.stairMat.dispose();
-  mats.stairGlowMat.dispose();
+  mats.railMat.dispose();
   mats.oliveCrateMat.dispose();
   mats.rustCrateMat.dispose();
   for (const t of mats.textures) t.dispose();
@@ -708,35 +707,46 @@ function buildCompoundMeshes(
       }
     }
 
-    // 3D stepped interior staircases + amber floor beacon rings
+    // 3D stepped interior staircases with steel handrails
     for (const stair of st.stairs ?? []) {
       const yFrom = stair.fromFloor * fh;
-      const steps = 6;
+      const steps = 8;
       const stepH = fh / steps;
       const stairW = 24;
-      const stairLen = 40;
+      const stairLen = 46;
+      const treadDepth = stairLen / steps;
       for (let s = 0; s < steps; s++) {
         const tread = new THREE.Mesh(
-          new THREE.BoxGeometry(stairW, stepH * (s + 1) * 0.45 + 3, stairLen / steps + 1),
+          new THREE.BoxGeometry(stairW, 2.4, treadDepth + 1.2),
           mats.stairMat,
         );
         tread.position.set(
           stair.pos[0],
-          yFrom + stepH * (s + 0.5),
-          stair.pos[1] - stairLen / 2 + (s + 0.5) * (stairLen / steps),
+          yFrom + stepH * (s + 0.8),
+          stair.pos[1] - stairLen / 2 + (s + 0.5) * treadDepth,
         );
         tread.castShadow = true;
         tread.receiveShadow = true;
         group.add(tread);
       }
 
-      const ringGeo = new THREE.RingGeometry(18, 22, 20);
-      ringGeo.rotateX(-Math.PI / 2);
-      const bottomRing = new THREE.Mesh(ringGeo, mats.stairGlowMat);
-      bottomRing.position.set(stair.pos[0], yFrom + 2.4, stair.pos[1]);
-      const topRing = new THREE.Mesh(ringGeo.clone(), mats.stairGlowMat);
-      topRing.position.set(stair.pos[0], stair.toFloor * fh + 2.4, stair.pos[1]);
-      group.add(bottomRing, topRing);
+      // Angled side stringers / handrails
+      const slopeLen = Math.hypot(stairLen, fh);
+      const slopeAngle = Math.atan2(fh, stairLen);
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(1.6, 2.2, slopeLen),
+          mats.railMat,
+        );
+        rail.position.set(
+          stair.pos[0] + side * (stairW / 2 + 0.8),
+          yFrom + fh / 2 + 8,
+          stair.pos[1],
+        );
+        rail.rotation.x = -slopeAngle;
+        rail.castShadow = true;
+        group.add(rail);
+      }
     }
   });
 
