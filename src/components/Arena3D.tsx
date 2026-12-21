@@ -247,6 +247,7 @@ function createCombatantMesh(
 function createDroneMesh(colorHex: number): {
   group: THREE.Group;
   rotors: THREE.Mesh[];
+  beacon: THREE.Mesh;
 } {
   const group = new THREE.Group();
 
@@ -319,7 +320,7 @@ function createDroneMesh(colorHex: number): {
     rotors.push(r);
   }
 
-  return { group, rotors };
+  return { group, rotors, beacon };
 }
 
 function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
@@ -935,6 +936,7 @@ export function Arena3D({
         rightLeg: THREE.Group | null;
         weaponGroup: THREE.Group | null;
         rotors: THREE.Mesh[];
+        droneBeacon: THREE.Mesh | null;
         groundMarker: THREE.Mesh;
         corpseDecal: THREE.Mesh;
         selectRing: THREE.Mesh;
@@ -1093,10 +1095,12 @@ export function Arena3D({
       let rightLeg: THREE.Group | null = null;
       let weaponGroup: THREE.Group | null = null;
       let rotors: THREE.Mesh[] = [];
+      let droneBeacon: THREE.Mesh | null = null;
       if (unit.role === "drone") {
         const built = createDroneMesh(color);
         group = built.group;
         rotors = built.rotors;
+        droneBeacon = built.beacon;
       } else {
         const rig = createCombatantMesh(color, helmetColor, isDark);
         group = rig.group;
@@ -1196,6 +1200,7 @@ export function Arena3D({
         rightLeg,
         weaponGroup,
         rotors,
+        droneBeacon,
         groundMarker,
         corpseDecal,
         selectRing,
@@ -1268,15 +1273,23 @@ export function Arena3D({
                 unit.pos[1],
               );
             } else {
-              // Destroyed drone leaves a charred scorch mark on the ground
-              entry.group.visible = false;
-              entry.corpseDecal.visible = true;
-              entry.corpseDecal.position.set(unit.pos[0], 1.2, unit.pos[1]);
+              // Crashed FPV drone wreckage resting tilted on the ground (rotors stopped, beacon off)
+              entry.group.visible = true;
+              const tiltSign = unit.index % 2 === 0 ? 1 : -1;
+              entry.group.position.set(unit.pos[0], 3.2, unit.pos[1]);
+              entry.group.rotation.set(
+                0.42 * tiltSign,
+                Math.atan2(unit.heading[0], unit.heading[1]) + tiltSign * 0.5,
+                0.35 * tiltSign,
+              );
+              if (entry.droneBeacon) entry.droneBeacon.visible = false;
+              entry.corpseDecal.visible = false;
             }
             continue;
           }
 
           entry.group.visible = true;
+          if (entry.droneBeacon) entry.droneBeacon.visible = true;
           entry.corpseDecal.visible = false;
           entry.group.rotation.x = 0;
           entry.group.rotation.z = 0;
