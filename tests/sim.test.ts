@@ -421,5 +421,25 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const expectedVz = ((target.altitude + 18 - (shooter.altitude + 14)) / 900) * 1100;
     // Should be close to true 900u pitch (within dispersion), nowhere near the old buggy 350u pitch!
     expect(Math.abs(p.vz - expectedVz)).toBeLessThan(45);
+
+    // Solid wall must block frag grenade blast damage
+    const wall = sim2.structures.find((s) => s.kind === "wall" && s.w <= 50)!;
+    expect(wall).toBeDefined();
+    target.hp = 100;
+    target.pos = [wall.pos[0] + wall.w / 2 + 28, wall.pos[1]];
+    target.altitude = wall.baseAlt ?? 0;
+    sim2.grenades.push({
+      id: "test-g1",
+      ownerId: shooter.id,
+      team: "blue",
+      pos: [wall.pos[0] - wall.w / 2 - 28, wall.pos[1]],
+      vel: [0, 0],
+      altitude: (wall.baseAlt ?? 0) + 4,
+      vz: 0,
+      age: 1.39,
+      fuse: 1.4,
+    });
+    sim2.stepFrame(0.025, false);
+    expect(target.hp).toBe(100); // Shielded by wall!
   });
 });

@@ -1158,6 +1158,31 @@ export class BattleSimulation {
     if (this.status === "paused") this.status = "running";
   }
 
+  private isBlastBlocked(
+    origin: Vec2,
+    originAlt: number,
+    target: ShipState,
+  ): boolean {
+    const targetAlt =
+      target.role === "drone"
+        ? target.altitude
+        : target.altitude + (target.crouching ? 12 : 18);
+    if (
+      segmentBlockedByTerrain(
+        origin,
+        originAlt,
+        target.pos,
+        targetAlt,
+        this.terrainFeatures,
+      )
+    ) {
+      return true;
+    }
+    return this.structures.some((st) =>
+      segmentBlockedByStructure3D(origin, originAlt, target.pos, targetAlt, st),
+    );
+  }
+
   private detonateDrone(drone: ShipState): void {
     if (!drone.alive || drone.role !== "drone") return;
     drone.alive = false;
@@ -1186,6 +1211,7 @@ export class BattleSimulation {
       const dz = Math.abs(targetAlt - drone.altitude);
       const d = Math.hypot(d2d, dz * 0.8);
       if (d <= DRONE_BLAST_RADIUS) {
+        if (this.isBlastBlocked(drone.pos, drone.altitude, target)) continue;
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff);
         target.hp = Math.max(0, target.hp - dmg);
@@ -1223,6 +1249,7 @@ export class BattleSimulation {
       const dz = Math.abs(target.altitude + 16 - g.altitude);
       const d3d = Math.hypot(d2d, dz * 1.35);
       if (d3d <= GRENADE_BLAST_RADIUS) {
+        if (this.isBlastBlocked(g.pos, g.altitude + 6, target)) continue;
         const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
         const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff);
         target.hp = Math.max(0, target.hp - dmg);
