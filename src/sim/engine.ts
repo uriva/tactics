@@ -53,9 +53,9 @@ const STAMINA_DRAIN_RATE = 32; // ~3.1s continuous sprint
 const STAMINA_REGEN_RATE = 18;
 const STAMINA_RECOVER_THRESHOLD = 25;
 
-// Limited ammo & frag grenade constants
-export const MAG_SIZE = 12;
-export const RESERVE_AMMO = 48;
+// Limited ammo & frag grenade constants (6x 20-round magazines = 120 total rounds)
+export const MAG_SIZE = 20;
+export const RESERVE_AMMO = 100;
 export const RELOAD_DURATION = 1.6;
 export const GRENADES_PER_COMBATANT = 2;
 const GRENADE_COOLDOWN = 2.0;
