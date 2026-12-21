@@ -502,6 +502,73 @@ function buildTerrainMesh(
   return mesh;
 }
 
+/**
+ * Deform the 3D terrain mesh with a real blast crater bowl + raised rim + charred soot vertex coloring.
+ */
+function carveTerrainCrater(
+  mesh: THREE.Mesh,
+  wx: number,
+  wz: number,
+  radius: number,
+  depth: number,
+  scorchStrength: number,
+): void {
+  const geo = mesh.geometry;
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const col = geo.attributes.color as THREE.BufferAttribute;
+  if (!pos || !col) return;
+
+  const rimR = radius * 1.28;
+  const rimRSq = rimR * rimR;
+  let dirty = false;
+
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vz = pos.getZ(i);
+    const dx = vx - wx;
+    const dz = vz - wz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > rimRSq) continue;
+
+    dirty = true;
+    const d = Math.sqrt(dSq);
+    if (d < radius) {
+      const u = 1 - d / radius;
+      // Smooth bowl depression
+      const bowl = u * u * depth;
+      pos.setY(i, pos.getY(i) - bowl);
+      // Char/darken terrain into soot crater
+      const char = Math.min(0.76, u * scorchStrength);
+      const keep = 1 - char;
+      col.setXYZ(
+        i,
+        col.getX(i) * keep + 0.07 * char,
+        col.getY(i) * keep + 0.06 * char,
+        col.getZ(i) * keep + 0.055 * char,
+      );
+    } else {
+      // Subtle displaced earth rim around the crater
+      const t = (d - radius) / Math.max(1, rimR - radius);
+      const rim = Math.sin(t * Math.PI) * depth * 0.22;
+      pos.setY(i, pos.getY(i) + rim);
+      const dust = Math.sin(t * Math.PI) * scorchStrength * 0.25;
+      const keep = 1 - dust;
+      col.setXYZ(
+        i,
+        col.getX(i) * keep + 0.14 * dust,
+        col.getY(i) * keep + 0.12 * dust,
+        col.getZ(i) * keep + 0.10 * dust,
+      );
+    }
+  }
+
+  if (dirty) {
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+}
+
 function createConcreteTexture(baseHex: string): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -1075,7 +1142,15 @@ export function Arena3D({
       }
 
       if (mapChanged || renderedTerrain !== terrainFeatures || renderedStructures !== structures) {
-        if (terrainMesh) {
+        clearEnvEffects();
+      debrisGeo.dispose();
+      debrisMat.dispose();
+      sparkMat.dispose();
+      smokeGeo.dispose();
+      scorchDecalGeo.dispose();
+      scorchDecalMat.dispose();
+      bulletMarkMat.dispose();
+      if (terrainMesh) {
           scene.remove(terrainMesh);
           terrainMesh.geometry.dispose();
           (terrainMesh.material as THREE.Material).dispose();
@@ -1153,9 +1228,216 @@ export function Arena3D({
     const projGroup = new THREE.Group();
     const grenadeGroup = new THREE.Group();
     const fxGroup = new THREE.Group();
+    const scorchGroup = new THREE.Group();
+    const debrisGroup = new THREE.Group();
     scene.add(projGroup);
     scene.add(grenadeGroup);
     scene.add(fxGroup);
+    scene.add(scorchGroup);
+    scene.add(debrisGroup);
+
+    // Dynamic blast flash light (brief warm illumination on nearby walls & terrain when grenades/drones blow up)
+    const blastFlashLight = new THREE.PointLight(0xff8c2b, 0, 520, 1.5);
+    scene.add(blastFlashLight);
+    let blastFlashIntensity = 0;
+
+    // Shared geometries & materials for debris chunks, smoke plumes, sparks & scorch decals
+    const debrisGeo = new THREE.DodecahedronGeometry(2.6, 0);
+    const debrisMat = new THREE.MeshStandardMaterial({
+      color: 0x5c5346,
+      roughness: 0.95,
+      flatShading: true,
+    });
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const smokeGeo = new THREE.SphereGeometry(1, 8, 6);
+    const scorchDecalGeo = new THREE.CircleGeometry(1, 16);
+    scorchDecalGeo.rotateX(-Math.PI / 2);
+    const scorchDecalMat = new THREE.MeshBasicMaterial({
+      color: 0x161412,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    const bulletMarkMat = new THREE.MeshBasicMaterial({
+      color: 0x24201c,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+
+    interface EnvParticle {
+      mesh: THREE.Mesh;
+      vx: number;
+      vy: number;
+      vz: number;
+      age: number;
+      maxAge: number;
+      kind: "debris" | "smoke" | "spark";
+      baseScale: number;
+      spinX: number;
+      spinZ: number;
+    }
+    const envParticles: EnvParticle[] = [];
+    const seenExplosionIds = new Set<string>();
+    let lastResetRoundKey = "";
+
+    const clearEnvEffects = () => {
+      while (scorchGroup.children.length > 0) {
+        scorchGroup.remove(scorchGroup.children[0]);
+      }
+      for (const p of envParticles) {
+        if (p.kind === "smoke" && p.mesh.material instanceof THREE.Material) {
+          p.mesh.material.dispose();
+        }
+        debrisGroup.remove(p.mesh);
+      }
+      envParticles.length = 0;
+      seenExplosionIds.clear();
+      blastFlashIntensity = 0;
+      blastFlashLight.intensity = 0;
+    };
+
+    const spawnScorchDecal = (x: number, y: number, z: number, r: number, isBullet: boolean) => {
+      if (scorchGroup.children.length >= 160) {
+        scorchGroup.remove(scorchGroup.children[0]);
+      }
+      const decal = new THREE.Mesh(
+        scorchDecalGeo,
+        isBullet ? bulletMarkMat : scorchDecalMat,
+      );
+      decal.position.set(x, y, z);
+      decal.scale.set(r, 1, r);
+      scorchGroup.add(decal);
+    };
+
+    const spawnEnvReaction = (
+      exp: { id: string; pos: [number, number]; altitude: number; scale: number; isBlast?: boolean },
+      groundZ: number,
+    ) => {
+      const [ex, ez] = exp.pos;
+      const isCrash = exp.id.startsWith("crash-");
+
+      if (exp.isBlast) {
+        // Real 3D crater deformation + soot on terrain if blast is near ground
+        if (terrainMesh && exp.altitude <= groundZ + 70) {
+          const craterR = Math.min(105, Math.max(68, exp.scale * 0.72));
+          carveTerrainCrater(terrainMesh, ex, ez, craterR, 9.5, 0.78);
+        }
+        // Persistent scorch decal on ground or rooftop/floor
+        const decalY = exp.altitude <= groundZ + 28 ? groundZ + 1.1 : exp.altitude - 8;
+        spawnScorchDecal(ex, decalY, ez, Math.min(58, exp.scale * 0.44), false);
+
+        // Warm blast flash light illuminating nearby walls & terrain
+        blastFlashLight.position.set(ex, exp.altitude + 18, ez);
+        blastFlashIntensity = 4.2;
+
+        // Launch tumbling 3D concrete/earth debris chunks
+        const debrisCount = Math.min(14, Math.max(0, 220 - envParticles.length));
+        for (let i = 0; i < debrisCount; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 65 + Math.random() * 175;
+          const m = new THREE.Mesh(debrisGeo, debrisMat);
+          const sc = 0.7 + Math.random() * 1.4;
+          m.scale.setScalar(sc);
+          m.position.set(ex, exp.altitude + 4, ez);
+          m.castShadow = true;
+          debrisGroup.add(m);
+          envParticles.push({
+            mesh: m,
+            vx: Math.cos(ang) * spd,
+            vy: 110 + Math.random() * 185,
+            vz: Math.sin(ang) * spd,
+            age: 0,
+            maxAge: 0.9 + Math.random() * 0.7,
+            kind: "debris",
+            baseScale: sc,
+            spinX: (Math.random() - 0.5) * 14,
+            spinZ: (Math.random() - 0.5) * 14,
+          });
+        }
+
+        // Rising dark smoke plume puffs
+        const smokeCount = Math.min(6, Math.max(0, 220 - envParticles.length));
+        for (let i = 0; i < smokeCount; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const off = Math.random() * 24;
+          const sMat = new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? 0x292524 : 0x44403c,
+            transparent: true,
+            opacity: 0.52,
+            depthWrite: false,
+          });
+          const m = new THREE.Mesh(smokeGeo, sMat);
+          const sc = 12 + Math.random() * 14;
+          m.scale.setScalar(sc);
+          m.position.set(ex + Math.cos(ang) * off, exp.altitude + 6, ez + Math.sin(ang) * off);
+          debrisGroup.add(m);
+          envParticles.push({
+            mesh: m,
+            vx: (Math.random() - 0.5) * 28,
+            vy: 38 + Math.random() * 44,
+            vz: (Math.random() - 0.5) * 28,
+            age: 0,
+            maxAge: 1.5 + Math.random() * 1.1,
+            kind: "smoke",
+            baseScale: sc,
+            spinX: 0,
+            spinZ: 0,
+          });
+        }
+      } else if (isCrash) {
+        if (terrainMesh) {
+          carveTerrainCrater(terrainMesh, ex, ez, 42, 3.5, 0.5);
+        }
+        spawnScorchDecal(ex, groundZ + 1.1, ez, 20, false);
+        for (let i = 0; i < 6 && envParticles.length < 220; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 40 + Math.random() * 90;
+          const m = new THREE.Mesh(debrisGeo, debrisMat);
+          m.position.set(ex, groundZ + 5, ez);
+          debrisGroup.add(m);
+          envParticles.push({
+            mesh: m,
+            vx: Math.cos(ang) * spd,
+            vy: 60 + Math.random() * 95,
+            vz: Math.sin(ang) * spd,
+            age: 0,
+            maxAge: 0.75 + Math.random() * 0.4,
+            kind: "debris",
+            baseScale: 0.75,
+            spinX: 8,
+            spinZ: -7,
+          });
+        }
+      } else {
+        // Bullet impact on wall, crate, terrain, or hit: dust chips + ricochet sparks + subtle impact mark
+        if (exp.altitude <= groundZ + 12) {
+          spawnScorchDecal(ex, groundZ + 0.9, ez, 6.5, true);
+        }
+        for (let i = 0; i < 3 && envParticles.length < 220; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 45 + Math.random() * 115;
+          const isSpark = i === 0;
+          const m = new THREE.Mesh(debrisGeo, isSpark ? sparkMat : debrisMat);
+          const sc = isSpark ? 0.38 : 0.48;
+          m.scale.setScalar(sc);
+          m.position.set(ex, exp.altitude, ez);
+          debrisGroup.add(m);
+          envParticles.push({
+            mesh: m,
+            vx: Math.cos(ang) * spd,
+            vy: 45 + Math.random() * 95,
+            vz: Math.sin(ang) * spd,
+            age: 0,
+            maxAge: isSpark ? 0.24 : 0.45,
+            kind: isSpark ? "spark" : "debris",
+            baseScale: sc,
+            spinX: 12,
+            spinZ: 10,
+          });
+        }
+      }
+    };
 
     const tracerGeo = new THREE.CylinderGeometry(1.4, 1.4, 28, 6);
     tracerGeo.rotateX(Math.PI / 2);
@@ -1428,6 +1710,11 @@ export function Arena3D({
         }
 
         // Rebuild 3D terrain & compound meshes automatically whenever map or round changes
+        const roundKey = `${sim.mapId}:${sim.round}:${sim.structures.length}`;
+        if (roundKey !== lastResetRoundKey || sim.tick === 0 && seenExplosionIds.size > 0) {
+          clearEnvEffects();
+          lastResetRoundKey = roundKey;
+        }
         syncTerrainAndCompounds(sim.mapId, sim.terrainFeatures, sim.structures);
 
         sensorRing.visible = false;
@@ -1647,6 +1934,11 @@ export function Arena3D({
           fxGroup.remove(child);
         }
         for (const exp of sim.explosions) {
+          if (!seenExplosionIds.has(exp.id)) {
+            seenExplosionIds.add(exp.id);
+            const groundZ = sim.getGroundHeight(exp.pos[0], exp.pos[1]);
+            spawnEnvReaction(exp, groundZ);
+          }
           const t = exp.age / exp.maxAge;
           const mat = new THREE.MeshBasicMaterial({
             color: exp.isBlast
@@ -1662,6 +1954,52 @@ export function Arena3D({
           m.position.set(exp.pos[0], exp.altitude, exp.pos[1]);
           m.scale.set(s, exp.isBlast ? s * 0.55 : s, s);
           fxGroup.add(m);
+        }
+
+        // Decay blast flash light & update flying debris / smoke plumes
+        if (blastFlashIntensity > 0.02) {
+          blastFlashIntensity *= Math.exp(-12 * dt);
+          blastFlashLight.intensity = blastFlashIntensity;
+        } else {
+          blastFlashLight.intensity = 0;
+        }
+
+        for (let i = envParticles.length - 1; i >= 0; i--) {
+          const p = envParticles[i];
+          p.age += dt;
+          if (p.age >= p.maxAge) {
+            if (p.kind === "smoke" && p.mesh.material instanceof THREE.Material) {
+              p.mesh.material.dispose();
+            }
+            debrisGroup.remove(p.mesh);
+            envParticles.splice(i, 1);
+            continue;
+          }
+          const t = p.age / p.maxAge;
+          if (p.kind === "smoke") {
+            p.mesh.position.x += p.vx * dt;
+            p.mesh.position.y += p.vy * dt;
+            p.mesh.position.z += p.vz * dt;
+            p.vy *= Math.exp(-0.7 * dt);
+            const sc = p.baseScale * (1 + t * 2.1);
+            p.mesh.scale.setScalar(sc);
+            (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.48;
+          } else {
+            p.vy -= 380 * dt;
+            p.mesh.position.x += p.vx * dt;
+            p.mesh.position.y += p.vy * dt;
+            p.mesh.position.z += p.vz * dt;
+            p.mesh.rotation.x += p.spinX * dt;
+            p.mesh.rotation.z += p.spinZ * dt;
+            const gZ = sim.getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 1.5;
+            if (p.mesh.position.y < gZ) {
+              p.mesh.position.y = gZ;
+              p.vy = -p.vy * 0.35;
+              p.vx *= 0.6;
+              p.vz *= 0.6;
+            }
+            p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
+          }
         }
       }
 
@@ -1685,6 +2023,14 @@ export function Arena3D({
       domEl.removeEventListener("wheel", onWheel);
       domEl.removeEventListener("contextmenu", onContextMenu);
       domEl.removeEventListener("dblclick", onDblClick);
+      clearEnvEffects();
+      debrisGeo.dispose();
+      debrisMat.dispose();
+      sparkMat.dispose();
+      smokeGeo.dispose();
+      scorchDecalGeo.dispose();
+      scorchDecalMat.dispose();
+      bulletMarkMat.dispose();
       if (terrainMesh) {
         terrainMesh.geometry.dispose();
         (terrainMesh.material as THREE.Material).dispose();
