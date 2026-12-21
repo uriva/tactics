@@ -379,10 +379,9 @@ function buildTerrainMesh(
   features: readonly TerrainFeature[],
   structures: readonly ArenaStructure[],
   mapId: MapId,
-  isDark: boolean,
   terrainTex: THREE.CanvasTexture,
 ): THREE.Mesh {
-  const visual = getMapVisualTheme(mapId, isDark);
+  const visual = getMapVisualTheme(mapId);
   const segs = 128;
   const size = ARENA_RADIUS * 2.08;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
@@ -511,60 +510,45 @@ interface CompoundMaterials {
   textures: THREE.Texture[];
 }
 
-function createCompoundMaterials(
-  isDark: boolean,
-  mapId: MapId = "random",
-): CompoundMaterials {
-  const visual = getMapVisualTheme(mapId, isDark);
+function createCompoundMaterials(mapId: MapId = "random"): CompoundMaterials {
+  const visual = getMapVisualTheme(mapId);
   const concreteTex = createConcreteTexture(visual.buildingHex);
   const oliveTex = createContainerTexture(
-    mapId === "nuke"
-      ? isDark
-        ? "#2f5378"
-        : "#3b6fa1"
-      : isDark
-        ? "#4a5948"
-        : "#5d6e58",
+    mapId === "nuke" ? "#3b6fa1" : "#5d6e58",
   );
   const rustTex = createContainerTexture(
-    mapId === "nuke"
-      ? isDark
-        ? "#8c332d"
-        : "#b2423a"
-      : isDark
-        ? "#6b483d"
-        : "#875849",
+    mapId === "nuke" ? "#b2423a" : "#875849",
   );
 
   return {
     buildingMat: new THREE.MeshStandardMaterial({
       map: concreteTex,
-      roughness: 0.9,
-      metalness: 0.05,
+      roughness: 0.88,
+      metalness: 0.04,
     }),
     interiorFloorMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x3b4048 : 0x8f887d,
-      roughness: 0.94,
+      color: 0xa8a095,
+      roughness: 0.92,
     }),
     roofMat: new THREE.MeshStandardMaterial({
       color: visual.roofColor,
-      roughness: 0.95,
+      roughness: 0.92,
     }),
     parapetMat: new THREE.MeshStandardMaterial({
       color: visual.parapetColor,
-      roughness: 0.9,
+      roughness: 0.88,
     }),
     wallMat: new THREE.MeshStandardMaterial({
       color: visual.wallColor,
-      roughness: 0.94,
+      roughness: 0.92,
     }),
     stairMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x6b7280 : 0x9ca3af,
+      color: 0x9ca3af,
       roughness: 0.78,
       metalness: 0.28,
     }),
     railMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x374151 : 0x4b5563,
+      color: 0x4b5563,
       roughness: 0.55,
       metalness: 0.5,
     }),
@@ -929,11 +913,12 @@ export function Arena3D({
     const container = containerRef.current;
     if (!container) return;
 
-    const isDark = theme === "dark";
+    // Always render the 3D battlefield in crisp daylight regardless of UI dark/light mode
+    const isDark = false;
     const scene = new THREE.Scene();
-    const skyColor = isDark ? 0x141922 : 0xd5dce6;
+    const skyColor = 0xbcd8f2;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(skyColor, 0.000065);
+    scene.fog = new THREE.FogExp2(0xc8dff4, 0.000045);
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -950,15 +935,11 @@ export function Arena3D({
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Earth daylight lighting + crisp cast shadows
-    const hemi = new THREE.HemisphereLight(
-      isDark ? 0x94a3b8 : 0xf8fafc,
-      isDark ? 0x1e293b : 0x64748b,
-      isDark ? 0.72 : 0.85,
-    );
+    // Bright Counter-Strike daylight lighting + crisp cast shadows
+    const hemi = new THREE.HemisphereLight(0xf0f8ff, 0xa89880, 1.15);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff7ed, isDark ? 1.45 : 1.55);
+    const sun = new THREE.DirectionalLight(0xfffaf0, 1.85);
     sun.position.set(-1800, 2600, -1400);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
@@ -972,6 +953,10 @@ export function Arena3D({
     sun.shadow.camera.bottom = -dShadow;
     sun.shadow.bias = -0.0005;
     scene.add(sun);
+
+    const fill = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    fill.position.set(1600, 1400, 1400);
+    scene.add(fill);
 
     // Earth terrain plain strictly OUTSIDE operational perimeter (hollow ring so sunken valleys/pits are never cut through!)
     const terrainTex = createTerrainTexture(isDark);
@@ -1022,7 +1007,6 @@ export function Arena3D({
 
     // Map-themed materials for dynamic structures (rebuilt when mapId changes)
     let compoundMats = createCompoundMaterials(
-      isDark,
       simRef.current?.mapId ?? "random",
     );
     let compoundGroup: THREE.Group | null = null;
@@ -1035,10 +1019,10 @@ export function Arena3D({
     ) => {
       const mapChanged = renderedMapId !== mapId;
       if (mapChanged) {
-        const visual = getMapVisualTheme(mapId, isDark);
+        const visual = getMapVisualTheme(mapId);
         outerGroundMat.color.setHex(visual.outerGround);
         disposeCompoundMaterials(compoundMats);
-        compoundMats = createCompoundMaterials(isDark, mapId);
+        compoundMats = createCompoundMaterials(mapId);
         renderedStructures = null; // force compound rebuild with new map palette
       }
 
@@ -1052,7 +1036,6 @@ export function Arena3D({
           terrainFeatures,
           structures,
           mapId,
-          isDark,
           terrainTex,
         );
         scene.add(terrainMesh);

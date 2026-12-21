@@ -33,128 +33,68 @@ export interface MapVisualTheme {
   readonly parapetColor: number;
 }
 
-export function getMapVisualTheme(mapId: MapId, isDark: boolean): MapVisualTheme {
+export function getMapVisualTheme(mapId: MapId): MapVisualTheme {
   switch (mapId) {
     case "dust2":
-      return isDark
-        ? {
-            lowColor: 0x3a3225,
-            midColor: 0x5c4f3b,
-            highColor: 0x7d6b4f,
-            slopeTint: 0x4b3f2e,
-            outerGround: 0x2a241b,
-            buildingHex: "#7c6b53",
-            wallColor: 0x8a775c,
-            roofColor: 0x4a4033,
-            parapetColor: 0x76644c,
-          }
-        : {
-            lowColor: 0x9c8868,
-            midColor: 0xcab692,
-            highColor: 0xe3d1ae,
-            slopeTint: 0xb09b78,
-            outerGround: 0xb29e7d,
-            buildingHex: "#c9b392",
-            wallColor: 0xbba482,
-            roofColor: 0x8e7c63,
-            parapetColor: 0xb8a382,
-          };
+      return {
+        lowColor: 0xb09874,
+        midColor: 0xd9c39b,
+        highColor: 0xf0deb9,
+        slopeTint: 0xc2ab84,
+        outerGround: 0xc8b18b,
+        buildingHex: "#d6c09c",
+        wallColor: 0xc8b08c,
+        roofColor: 0x9c886c,
+        parapetColor: 0xc7b18e,
+      };
     case "mirage":
-      return isDark
-        ? {
-            lowColor: 0x3b2f26,
-            midColor: 0x5e493a,
-            highColor: 0x7e644e,
-            slopeTint: 0x4d3a2d,
-            outerGround: 0x2b221c,
-            buildingHex: "#826853",
-            wallColor: 0x8f735c,
-            roofColor: 0x543c2e,
-            parapetColor: 0x7a604b,
-          }
-        : {
-            lowColor: 0xa18268,
-            midColor: 0xcfb093,
-            highColor: 0xe6ccb1,
-            slopeTint: 0xb39376,
-            outerGround: 0xb59678,
-            buildingHex: "#cfaf90",
-            wallColor: 0xc29e7e,
-            roofColor: 0x9a6b52,
-            parapetColor: 0xc4a284,
-          };
+      return {
+        lowColor: 0xb29072,
+        midColor: 0xdcbd9e,
+        highColor: 0xf2d8bc,
+        slopeTint: 0xc2a080,
+        outerGround: 0xc4a485,
+        buildingHex: "#d9b99a",
+        wallColor: 0xccaa8a,
+        roofColor: 0xa87559,
+        parapetColor: 0xd0ae8e,
+      };
     case "inferno":
-      return isDark
-        ? {
-            lowColor: 0x30302b,
-            midColor: 0x4d493f,
-            highColor: 0x6b6354,
-            slopeTint: 0x3f3c34,
-            outerGround: 0x22241e,
-            buildingHex: "#7a6a58",
-            wallColor: 0x7f7160,
-            roofColor: 0x6e3b2e,
-            parapetColor: 0x766756,
-          }
-        : {
-            lowColor: 0x857f72,
-            midColor: 0xb4ab9b,
-            highColor: 0xcfc4b0,
-            slopeTint: 0x9b9282,
-            outerGround: 0x98917f,
-            buildingHex: "#c9b8a1",
-            wallColor: 0xb7a792,
-            roofColor: 0xa85842,
-            parapetColor: 0xbda990,
-          };
+      return {
+        lowColor: 0x999182,
+        midColor: 0xc4baaa,
+        highColor: 0xdfd5c2,
+        slopeTint: 0xaba292,
+        outerGround: 0xa8a08e,
+        buildingHex: "#d6c6b0",
+        wallColor: 0xc4b59f,
+        roofColor: 0xb8624a,
+        parapetColor: 0xcab89f,
+      };
     case "nuke":
-      return isDark
-        ? {
-            lowColor: 0x222831,
-            midColor: 0x363f4c,
-            highColor: 0x4e5a6b,
-            slopeTint: 0x2b3340,
-            outerGround: 0x181d24,
-            buildingHex: "#556170",
-            wallColor: 0x5c6878,
-            roofColor: 0x2d3540,
-            parapetColor: 0x4e5968,
-          }
-        : {
-            lowColor: 0x727d8c,
-            midColor: 0x9ba6b5,
-            highColor: 0xbcc6d4,
-            slopeTint: 0x8490a0,
-            outerGround: 0x86909e,
-            buildingHex: "#9aa5b4",
-            wallColor: 0x8c97a6,
-            roofColor: 0x636e7d,
-            parapetColor: 0x8f9aa9,
-          };
+      return {
+        lowColor: 0x8591a1,
+        midColor: 0xaeb9c8,
+        highColor: 0xd0dae6,
+        slopeTint: 0x98a4b4,
+        outerGround: 0x96a1b0,
+        buildingHex: "#aeb9c7",
+        wallColor: 0x9faab8,
+        roofColor: 0x737f8f,
+        parapetColor: 0xa3aebd,
+      };
     default:
-      return isDark
-        ? {
-            lowColor: 0x272a2e,
-            midColor: 0x3b3e42,
-            highColor: 0x545759,
-            slopeTint: 0x313438,
-            outerGround: 0x1b1d20,
-            buildingHex: "#5b6068",
-            wallColor: 0x64686e,
-            roofColor: 0x32363d,
-            parapetColor: 0x565c64,
-          }
-        : {
-            lowColor: 0x968b7a,
-            midColor: 0xb8ad9b,
-            highColor: 0xd3c8b6,
-            slopeTint: 0xa69b89,
-            outerGround: 0xa99c87,
-            buildingHex: "#aba396",
-            wallColor: 0x9e978b,
-            roofColor: 0x767067,
-            parapetColor: 0xa59d90,
-          };
+      return {
+        lowColor: 0xa69a87,
+        midColor: 0xc9beab,
+        highColor: 0xe3d8c5,
+        slopeTint: 0xb6aa96,
+        outerGround: 0xb8ab96,
+        buildingHex: "#bfb5a6",
+        wallColor: 0xb0a89b,
+        roofColor: 0x857f75,
+        parapetColor: 0xb6ae9f,
+      };
   }
 }
 
