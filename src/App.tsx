@@ -87,6 +87,17 @@ function getBrainTitle(v: BrainVersion): string {
   return v.label;
 }
 
+function formatRelativeTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 45) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return mins === 1 ? "1 min ago" : `${mins} mins ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return hrs === 1 ? "1 hour ago" : `${hrs} hours ago`;
+  const days = Math.floor(hrs / 24);
+  return days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
 const THEME_STORAGE_KEY = "spaceships-theme";
 const GUEST_FLEET_KEY = "spaceships-guest-fleet-v5";
 const ROOM_STORAGE_KEY = "spaceships-agent-room-v1";
@@ -1206,11 +1217,14 @@ export function App() {
                                   <div className="font-mono-code font-semibold">
                                     {getBrainId(v.script)}{" "}
                                     <span className="font-normal opacity-80">
-                                      ({v.elo} ELO · {v.wins}W-{v.losses}L)
+                                      ({v.elo} ELO)
                                     </span>
                                   </div>
                                   <div className="text-[11px] opacity-75 truncate">
                                     {getBrainTitle(v)}
+                                  </div>
+                                  <div className="text-[10px] opacity-55">
+                                    {formatRelativeTime(v.createdAt)}
                                   </div>
                                 </div>
                                 <span className="font-mono-code text-[10px] opacity-70 shrink-0">
