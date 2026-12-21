@@ -1,18 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "spaceships",
-  "main": "dist/worker.js",
-  "compatibility_date": "2026-04-01",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-10",
   "compatibility_flags": ["nodejs_compat"],
-  "no_bundle": true,
-  "rules": [
-    {
-      "type": "ESModule",
-      "globs": ["**/*.js"]
-    }
-  ],
-  "build": {
-    "command": "deno run -A scripts/buildWorker.ts"
+  "observability": {
+    "enabled": true
   },
   "routes": [
     {
@@ -20,7 +13,18 @@
       "custom_domain": true
     }
   ],
-  "observability": {
-    "enabled": true
-  }
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "spaceships-db",
+      "database_id": "fe50e8ac-090b-406c-bc39-900e150196c0",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
