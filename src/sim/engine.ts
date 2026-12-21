@@ -42,6 +42,12 @@ const INFANTRY_DRAG = 2.8;
 const INFANTRY_RADIUS = 16;
 const INFANTRY_MAX_HP = 100;
 const INFANTRY_EYE_HEIGHT = 24;
+export const INFANTRY_MAX_STAMINA = 100;
+const SPRINT_SPEED_MULT = 1.55;
+const SPRINT_ACCEL_MULT = 1.45;
+const STAMINA_DRAIN_RATE = 32; // ~3.1s continuous sprint
+const STAMINA_REGEN_RATE = 18;
+const STAMINA_RECOVER_THRESHOLD = 25;
 
 // Limited ammo & frag grenade constants
 export const MAG_SIZE = 12;
@@ -900,6 +906,10 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxAmmo: MAG_SIZE,
       reserveAmmo: RESERVE_AMMO,
       reloadTimer: 0,
+      stamina: INFANTRY_MAX_STAMINA,
+      maxStamina: INFANTRY_MAX_STAMINA,
+      sprinting: false,
+      sprintExhausted: false,
       grenades: GRENADES_PER_COMBATANT,
       grenadeCooldown: 0,
       cooldown: 0.2 + index * 0.05,
@@ -943,6 +953,10 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxAmmo: 0,
       reserveAmmo: 0,
       reloadTimer: 0,
+      stamina: 0,
+      maxStamina: 0,
+      sprinting: false,
+      sprintExhausted: false,
       grenades: 0,
       grenadeCooldown: 0,
       cooldown: 0,
@@ -1131,8 +1145,38 @@ export class BattleSimulation {
       if (!unit.alive) continue;
 
       const isDrone = unit.role === "drone";
-      const maxAccel = isDrone ? DRONE_MAX_ACCEL : INFANTRY_MAX_ACCEL;
-      const maxSpeed = isDrone ? DRONE_MAX_SPEED : INFANTRY_MAX_SPEED;
+      const isMovingIntent = vecLen(unit.thrust) > 0.1;
+      const activelySprinting =
+        !isDrone &&
+        unit.sprinting &&
+        !unit.sprintExhausted &&
+        isMovingIntent &&
+        unit.stamina > 0;
+
+      if (!isDrone) {
+        if (activelySprinting) {
+          unit.stamina = Math.max(0, unit.stamina - STAMINA_DRAIN_RATE * dt);
+          if (unit.stamina <= 0) {
+            unit.sprintExhausted = true;
+            unit.sprinting = false;
+          }
+        } else {
+          unit.stamina = Math.min(
+            unit.maxStamina,
+            unit.stamina + STAMINA_REGEN_RATE * dt,
+          );
+          if (unit.sprintExhausted && unit.stamina >= STAMINA_RECOVER_THRESHOLD) {
+            unit.sprintExhausted = false;
+          }
+        }
+      }
+
+      const maxAccel = isDrone
+        ? DRONE_MAX_ACCEL
+        : INFANTRY_MAX_ACCEL * (activelySprinting ? SPRINT_ACCEL_MULT : 1);
+      const maxSpeed = isDrone
+        ? DRONE_MAX_SPEED
+        : INFANTRY_MAX_SPEED * (activelySprinting ? SPRINT_SPEED_MULT : 1);
       const drag = isDrone ? DRONE_DRAG : INFANTRY_DRAG;
 
       unit.cooldown = Math.max(0, unit.cooldown - dt);
@@ -1625,6 +1669,9 @@ export class BattleSimulation {
               reserveAmmo: unit.reserveAmmo,
               reloading: unit.reloadTimer > 0,
               reloadTimer: Math.round(unit.reloadTimer * 100) / 100,
+              stamina: Math.round(unit.stamina),
+              maxStamina: unit.maxStamina,
+              sprinting: unit.sprinting && !unit.sprintExhausted,
               grenades: unit.grenades,
               grenadeCooldown: Math.round(unit.grenadeCooldown * 100) / 100,
               cooldown: unit.cooldown,
@@ -1658,6 +1705,11 @@ export class BattleSimulation {
           const moveVec = sanitizeVec2(cmd.move ?? cmd.thrust);
           if (moveVec) {
             unit.thrust = clampVec(moveVec, 1);
+          }
+
+          if (!isDrone) {
+            unit.sprinting =
+              cmd.sprint === true && !unit.sprintExhausted && unit.stamina > 0;
           }
 
           if (cmd.memory !== undefined) {

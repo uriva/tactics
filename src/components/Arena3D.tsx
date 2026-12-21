@@ -1294,13 +1294,15 @@ export function Arena3D({
             const speed = Math.hypot(unit.vel[0], unit.vel[1]);
             if (speed > 10) {
               entry.stridePhase += dt * (speed * 0.085);
-              const swing = Math.sin(entry.stridePhase) * 0.55;
+              const swing = Math.sin(entry.stridePhase) * (unit.sprinting ? 0.78 : 0.55);
               entry.leftLeg.rotation.x = swing;
               entry.rightLeg.rotation.x = -swing;
-              entry.group.position.y = y + Math.abs(Math.sin(entry.stridePhase)) * 1.2;
+              entry.group.position.y = y + Math.abs(Math.sin(entry.stridePhase)) * (unit.sprinting ? 2.0 : 1.2);
+              entry.group.rotation.x = unit.sprinting ? 0.14 : 0;
             } else {
               entry.leftLeg.rotation.x *= 0.8;
               entry.rightLeg.rotation.x *= 0.8;
+              entry.group.rotation.x = 0;
             }
             if (entry.weaponGroup) {
               entry.weaponGroup.rotation.x = isReloading ? 0.45 : 0;

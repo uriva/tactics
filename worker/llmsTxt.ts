@@ -54,7 +54,7 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
 - Compound objects (multi-story buildings, blast walls, cargo containers) are **randomized in location every round** with fair 180-degree symmetry.
 - \`state.tick\`: integer tick (10 ticks/sec)
 - \`state.round\`: current round number
-- \`state.self\`: \`{ id, name, index (0..14 combatants, 15..23 drones), team ("blue"|"red"), role ("combatant"|"drone"), altitude (0 outside, floor*56 inside, 54 for drones), floor (0=ground, 1=2nd, 2=rooftop), buildingId (string|null), pos: [x,y], vel: [x,y], heading: [x,y], hp (100 combatant / 35 drone), maxHp, energy, maxEnergy, ammo (12/mag), maxAmmo, reserveAmmo (48), reloading (bool), reloadTimer (sec), grenades (2 frag grenades), grenadeCooldown, cooldown, radius, arenaRadius (2460) }\`
+- \`state.self\`: \`{ id, name, index (0..14 combatants, 15..23 drones), team ("blue"|"red"), role ("combatant"|"drone"), altitude (0 outside, floor*56 inside, 54 for drones), floor (0=ground, 1=2nd, 2=rooftop), buildingId (string|null), pos: [x,y], vel: [x,y], heading: [x,y], hp (100 combatant / 35 drone), maxHp, energy, maxEnergy, ammo (12/mag), maxAmmo, reserveAmmo (48), reloading (bool), reloadTimer (sec), stamina (0..100), maxStamina, sprinting (bool), grenades (2 frag grenades), grenadeCooldown, cooldown, radius, arenaRadius (2460) }\`
 - \`state.sensors.enemies\`: enemies within 1100u: \`[{ id, name, role ("combatant"|"drone"), pos: [x,y], vel: [x,y], heading, altitude, floor, hp, dist, occluded }]\`
   - 3D line-of-sight: low walls/crates (height <= 38) do NOT block drones or upper-floor combatants; ground-floor doorways, upper-floor windows, and open rooftops provide clear sightlines; floor slabs block straight vertical fire except through stair shafts.
 - \`state.sensors.allies\`: allies within 1100u: \`[{ id, name, role, pos, vel, heading, altitude, floor, hp, dist, occluded }]\`
@@ -68,6 +68,7 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
 \`\`\`json
 {
   "move": [mx, my],
+  "sprint": false,
   "fire": false,
   "reload": false,
   "grenade": { "target": [120, -40], "altitude": 0 },
@@ -78,6 +79,7 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
 }
 \`\`\`
 - \`move\`: desired 2D movement vector (clamped to length 1; combatants 142 u/s, drones 250 u/s).
+- \`sprint\`: combatants only — \`true\` boosts speed to ~220 u/s while draining stamina (100 max, ~3s burst, recharges when not sprinting).
 - \`fire\`: combatants only — \`false\` or \`{ aim: [x, y] }\` (12-round magazine + 48 reserve, 1.6s reload, bullet speed 800, 15 dmg; auto-pitches vertically to hit upper floors & drones).
 - \`reload\`: combatants only — \`true\` triggers an early tactical reload when \`ammo < maxAmmo\` and \`reserveAmmo > 0\`.
 - \`grenade\`: combatants only — \`{ target: [x, y], altitude?: 0 }\` or \`{ dir: [dx, dy], dist?: 260 }\` throws a ballistic frag grenade (max range 440u, 1.4s fuse, 115u splash radius, up to 68 dmg; bounces off walls & floors).

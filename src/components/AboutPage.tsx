@@ -84,9 +84,9 @@ export function AboutPage({ onBack }: AboutPageProps) {
             <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
               Each team fields ground combatants and aerial FPV suicide drones.
               Combatants carry rifles with limited magazines, reserve ammo, and
-              reloading, plus frag grenades for flushing cover and breaching
-              rooms. Drones fly over low cover to scout, relay enemy positions,
-              and dive-bomb targets.
+              reloading, frag grenades for flushing cover, and limited stamina
+              for short tactical sprints. Drones fly over low cover to scout,
+              relay enemy positions, and dive-bomb targets.
             </p>
           </div>
 

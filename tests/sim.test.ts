@@ -197,4 +197,42 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(unit.ammo).toBe(MAG_SIZE);
     expect(unit.reserveAmmo).toBe(RESERVE_AMMO - MAG_SIZE);
   });
+
+  it("lets combatants sprint for a limited time using stamina and recharge when resting", async () => {
+    const sprintScript = `
+      step = (state) => {
+        me = state.self
+        if me.role == "drone" { return { move: [0, 0] } }
+        return { move: [1, 0], sprint: me.stamina > 0 }
+      }
+    `;
+    const sim = new BattleSimulation(sprintScript, sprintScript);
+    sim.start();
+    const unit = sim.ships.find((s) => s.id === "blue-c1")!;
+    expect(unit.stamina).toBe(100);
+
+    await sim.runAiTick();
+    expect(unit.sprinting).toBe(true);
+
+    // Run 1.5s of sprinting -> speed should exceed normal max (142) and stamina should drop
+    for (let i = 0; i < 60; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(Math.hypot(unit.vel[0], unit.vel[1])).toBeGreaterThan(165);
+    expect(unit.stamina).toBeLessThan(65);
+
+    // Run until stamina exhausts (~2s more)
+    for (let i = 0; i < 100; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(unit.sprinting).toBe(false);
+    expect(unit.sprintExhausted).toBe(true);
+
+    // Rest without sprinting -> stamina recovers
+    for (let i = 0; i < 80; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(unit.stamina).toBeGreaterThanOrEqual(25);
+    expect(unit.sprintExhausted).toBe(false);
+  });
 });

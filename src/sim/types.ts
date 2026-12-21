@@ -66,6 +66,10 @@ export interface ShipState {
   maxAmmo: number;
   reserveAmmo: number;
   reloadTimer: number;
+  stamina: number;
+  maxStamina: number;
+  sprinting: boolean;
+  sprintExhausted: boolean;
   grenades: number;
   grenadeCooldown: number;
   cooldown: number;

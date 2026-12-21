@@ -1248,6 +1248,12 @@ export function App() {
                             {selectedShip.grenades}
                           </span>
                         </div>
+                        <div className="text-neutral-500">
+                          Stamina:{" "}
+                          <span className="text-neutral-900 dark:text-neutral-100">
+                            {Math.round(selectedShip.stamina)}%
+                          </span>
+                        </div>
                       </>
                     )}
                     <div className="text-neutral-500">
