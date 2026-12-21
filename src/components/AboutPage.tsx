@@ -84,10 +84,11 @@ export function AboutPage({ onBack }: AboutPageProps) {
             <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
               Each team fields ground combatants and aerial FPV suicide drones.
               Combatants carry long-range rifles (with realistic angular spread
-              that gets less accurate with distance and movement), limited
-              magazines with reloading, frag grenades for flushing cover, and
-              limited stamina for short tactical sprints. Drones fly over low
-              cover to scout, relay enemy positions, and dive-bomb targets.
+              that gets less accurate with distance and movement), can crouch
+              for slow, steady high-accuracy fire or sprint in short stamina
+              bursts, and carry limited magazines with reloading plus frag
+              grenades for flushing cover. Drones fly over low cover to scout,
+              relay enemy positions, and dive-bomb targets.
             </p>
           </div>
 

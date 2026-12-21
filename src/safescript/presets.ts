@@ -121,8 +121,11 @@ step = (state) => {
   // Climb to high ground if inside a multi-story building near stairs
   wantFloor = me.buildingId != null && me.floor == 0 ? "up" : null
 
+  // Crouch for steady, high-accuracy long-range shots when not dodging threats
+  wantCrouch = target != null && !target.occluded && dist > 480 && !isDroneThreat && liveNade == null && me.ammo > 0 && !me.reloading
+
   // Sprint to dodge grenades, evade rushing drones, or close long distance
-  wantSprint = (liveNade != null || isDroneThreat || dist > 560) && me.stamina > 25
+  wantSprint = !wantCrouch && (liveNade != null || isDroneThreat || dist > 560) && me.stamina > 25
 
   tx = target != null && (state.tick % 8 == 0)
     ? { channel: "contact", payload: { id: target.id, pos: target.pos, hp: target.hp } }
@@ -131,6 +134,7 @@ step = (state) => {
   return {
     move: vecAdd(moveVec, safety),
     sprint: wantSprint,
+    crouch: wantCrouch,
     fire: shouldFire ? { aim: aimDir } : false,
     grenade: throwGrenade,
     reload: wantReload,

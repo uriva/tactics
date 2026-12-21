@@ -42,9 +42,13 @@ const INFANTRY_DRAG = 2.8;
 const INFANTRY_RADIUS = 16;
 const INFANTRY_MAX_HP = 100;
 const INFANTRY_EYE_HEIGHT = 24;
+const INFANTRY_CROUCH_EYE_HEIGHT = 15;
 export const INFANTRY_MAX_STAMINA = 100;
 const SPRINT_SPEED_MULT = 1.55;
 const SPRINT_ACCEL_MULT = 1.45;
+const CROUCH_SPEED_MULT = 0.48;
+const CROUCH_ACCEL_MULT = 0.65;
+const CROUCH_AIM_SPREAD_MULT = 0.42; // >2x tighter rifle accuracy while crouched
 const STAMINA_DRAIN_RATE = 32; // ~3.1s continuous sprint
 const STAMINA_REGEN_RATE = 18;
 const STAMINA_RECOVER_THRESHOLD = 25;
@@ -913,6 +917,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxStamina: INFANTRY_MAX_STAMINA,
       sprinting: false,
       sprintExhausted: false,
+      crouching: false,
       grenades: GRENADES_PER_COMBATANT,
       grenadeCooldown: 0,
       cooldown: 0.2 + index * 0.05,
@@ -960,6 +965,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxStamina: 0,
       sprinting: false,
       sprintExhausted: false,
+      crouching: false,
       grenades: 0,
       grenadeCooldown: 0,
       cooldown: 0,
@@ -1149,8 +1155,10 @@ export class BattleSimulation {
 
       const isDrone = unit.role === "drone";
       const isMovingIntent = vecLen(unit.thrust) > 0.1;
+      const isCrouching = !isDrone && unit.crouching;
       const activelySprinting =
         !isDrone &&
+        !isCrouching &&
         unit.sprinting &&
         !unit.sprintExhausted &&
         isMovingIntent &&
@@ -1164,22 +1172,31 @@ export class BattleSimulation {
             unit.sprinting = false;
           }
         } else {
-          unit.stamina = Math.min(
-            unit.maxStamina,
-            unit.stamina + STAMINA_REGEN_RATE * dt,
-          );
+          const regen = isCrouching ? STAMINA_REGEN_RATE * 1.25 : STAMINA_REGEN_RATE;
+          unit.stamina = Math.min(unit.maxStamina, unit.stamina + regen * dt);
           if (unit.sprintExhausted && unit.stamina >= STAMINA_RECOVER_THRESHOLD) {
             unit.sprintExhausted = false;
           }
         }
       }
 
+      const speedMult = activelySprinting
+        ? SPRINT_SPEED_MULT
+        : isCrouching
+          ? CROUCH_SPEED_MULT
+          : 1;
+      const accelMult = activelySprinting
+        ? SPRINT_ACCEL_MULT
+        : isCrouching
+          ? CROUCH_ACCEL_MULT
+          : 1;
+
       const maxAccel = isDrone
         ? DRONE_MAX_ACCEL
-        : INFANTRY_MAX_ACCEL * (activelySprinting ? SPRINT_ACCEL_MULT : 1);
+        : INFANTRY_MAX_ACCEL * accelMult;
       const maxSpeed = isDrone
         ? DRONE_MAX_SPEED
-        : INFANTRY_MAX_SPEED * (activelySprinting ? SPRINT_SPEED_MULT : 1);
+        : INFANTRY_MAX_SPEED * speedMult;
       const drag = isDrone ? DRONE_DRAG : INFANTRY_DRAG;
 
       unit.cooldown = Math.max(0, unit.cooldown - dt);
@@ -1356,8 +1373,11 @@ export class BattleSimulation {
         if (!unit.alive || unit.team === p.team) continue;
         const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
         const unitCenterAlt =
-          unit.role === "drone" ? unit.altitude : unit.altitude + 18;
-        const verticalTol = unit.role === "drone" ? 28 : 24;
+          unit.role === "drone"
+            ? unit.altitude
+            : unit.altitude + (unit.crouching ? 12 : 18);
+        const verticalTol =
+          unit.role === "drone" ? 28 : unit.crouching ? 18 : 24;
         if (d <= unit.radius + 7 && Math.abs(p.altitude - unitCenterAlt) <= verticalTol) {
           hit = true;
           unit.hp = Math.max(0, unit.hp - BULLET_DAMAGE);
@@ -1519,7 +1539,8 @@ export class BattleSimulation {
           const isDrone = unit.role === "drone";
           const unitEyeAlt = isDrone
             ? unit.altitude
-            : unit.altitude + INFANTRY_EYE_HEIGHT;
+            : unit.altitude +
+              (unit.crouching ? INFANTRY_CROUCH_EYE_HEIGHT : INFANTRY_EYE_HEIGHT);
 
           const enemies: Array<Record<string, unknown>> = [];
           const allies: Array<Record<string, unknown>> = [];
@@ -1535,7 +1556,10 @@ export class BattleSimulation {
             const otherEyeAlt =
               other.role === "drone"
                 ? other.altitude
-                : other.altitude + INFANTRY_EYE_HEIGHT;
+                : other.altitude +
+                  (other.crouching
+                    ? INFANTRY_CROUCH_EYE_HEIGHT
+                    : INFANTRY_EYE_HEIGHT);
 
             const occluded = this.structures.some((st) =>
               segmentBlockedByStructure3D(
@@ -1556,6 +1580,7 @@ export class BattleSimulation {
               heading: [other.heading[0], other.heading[1]],
               altitude: Math.round(other.altitude),
               floor: other.floor,
+              crouching: other.crouching,
               hp: other.hp,
               dist,
               occluded,
@@ -1674,7 +1699,8 @@ export class BattleSimulation {
               reloadTimer: Math.round(unit.reloadTimer * 100) / 100,
               stamina: Math.round(unit.stamina),
               maxStamina: unit.maxStamina,
-              sprinting: unit.sprinting && !unit.sprintExhausted,
+              sprinting: unit.sprinting && !unit.sprintExhausted && !unit.crouching,
+              crouching: unit.crouching,
               grenades: unit.grenades,
               grenadeCooldown: Math.round(unit.grenadeCooldown * 100) / 100,
               cooldown: unit.cooldown,
@@ -1711,8 +1737,12 @@ export class BattleSimulation {
           }
 
           if (!isDrone) {
+            unit.crouching = cmd.crouch === true;
             unit.sprinting =
-              cmd.sprint === true && !unit.sprintExhausted && unit.stamina > 0;
+              !unit.crouching &&
+              cmd.sprint === true &&
+              !unit.sprintExhausted &&
+              unit.stamina > 0;
           }
 
           if (cmd.memory !== undefined) {
@@ -1865,7 +1895,7 @@ export class BattleSimulation {
             }
 
             // Auto-pitch rifle vertically toward the closest aligned enemy so upper-floor & anti-drone fire works seamlessly
-            const muzzleAlt = unit.altitude + 22;
+            const muzzleAlt = unit.altitude + (unit.crouching ? 14 : 22);
             let vz = 0;
             if (aimTargetAlt !== null) {
               const estDist = 350;
@@ -1893,12 +1923,15 @@ export class BattleSimulation {
               }
             }
 
-            // Realistic angular dispersion (accuracy degrades naturally with distance & movement/sprinting)
+            // Realistic angular dispersion (accuracy degrades naturally with distance & movement/sprinting; crouching tightens aim!)
             const speedRatio = Math.min(1, vecLen(unit.vel) / INFANTRY_MAX_SPEED);
-            const spreadRad =
+            const rawSpread =
               BASE_AIM_SPREAD_RAD +
               speedRatio * MOVE_AIM_SPREAD_RAD +
               (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
+            const spreadRad = unit.crouching
+              ? rawSpread * CROUCH_AIM_SPREAD_MULT
+              : rawSpread;
             // Triangular distribution (sum of two uniforms) clusters shots realistically around aim center
             const angleOffset = (Math.random() + Math.random() - 1) * spreadRad;
             const cosA = Math.cos(angleOffset);

@@ -70,6 +70,7 @@ export interface ShipState {
   maxStamina: number;
   sprinting: boolean;
   sprintExhausted: boolean;
+  crouching: boolean;
   grenades: number;
   grenadeCooldown: number;
   cooldown: number;

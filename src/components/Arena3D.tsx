@@ -1254,6 +1254,7 @@ export function Arena3D({
             if (unit.role === "combatant") {
               // Fallen soldier corpse lying on the ground/floor where they died
               entry.group.visible = true;
+              entry.group.scale.y = 1;
               const fallSide = unit.index % 2 === 0 ? 1 : -1;
               entry.group.position.set(unit.pos[0], unit.altitude + 4.5, unit.pos[1]);
               entry.group.rotation.set(
@@ -1307,17 +1308,27 @@ export function Arena3D({
             }
           } else if (entry.leftLeg && entry.rightLeg) {
             const speed = Math.hypot(unit.vel[0], unit.vel[1]);
+            entry.group.scale.y = unit.crouching ? 0.74 : 1;
             if (speed > 10) {
               entry.stridePhase += dt * (speed * 0.085);
-              const swing = Math.sin(entry.stridePhase) * (unit.sprinting ? 0.78 : 0.55);
+              const swing =
+                Math.sin(entry.stridePhase) *
+                (unit.sprinting ? 0.78 : unit.crouching ? 0.32 : 0.55);
               entry.leftLeg.rotation.x = swing;
               entry.rightLeg.rotation.x = -swing;
-              entry.group.position.y = y + Math.abs(Math.sin(entry.stridePhase)) * (unit.sprinting ? 2.0 : 1.2);
-              entry.group.rotation.x = unit.sprinting ? 0.14 : 0;
+              entry.group.position.y =
+                y +
+                Math.abs(Math.sin(entry.stridePhase)) *
+                  (unit.sprinting ? 2.0 : unit.crouching ? 0.6 : 1.2);
+              entry.group.rotation.x = unit.sprinting
+                ? 0.14
+                : unit.crouching
+                  ? 0.08
+                  : 0;
             } else {
               entry.leftLeg.rotation.x *= 0.8;
               entry.rightLeg.rotation.x *= 0.8;
-              entry.group.rotation.x = 0;
+              entry.group.rotation.x = unit.crouching ? 0.08 : 0;
             }
             if (entry.weaponGroup) {
               entry.weaponGroup.rotation.x = isReloading ? 0.45 : 0;

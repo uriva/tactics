@@ -235,4 +235,28 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(unit.stamina).toBeGreaterThanOrEqual(25);
     expect(unit.sprintExhausted).toBe(false);
   });
+
+  it("lets combatants crouch for slower movement and steady stance", async () => {
+    const crouchScript = `
+      step = (state) => {
+        me = state.self
+        if me.role == "drone" { return { move: [0, 0] } }
+        return { move: [1, 0], crouch: true }
+      }
+    `;
+    const sim = new BattleSimulation(crouchScript, crouchScript);
+    sim.start();
+    const unit = sim.ships.find((s) => s.id === "blue-c1")!;
+
+    await sim.runAiTick();
+    expect(unit.crouching).toBe(true);
+    expect(unit.sprinting).toBe(false);
+
+    for (let i = 0; i < 60; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    const speed = Math.hypot(unit.vel[0], unit.vel[1]);
+    expect(speed).toBeGreaterThan(40);
+    expect(speed).toBeLessThanOrEqual(72); // ~68 u/s max crouched speed
+  });
 });
