@@ -76,6 +76,20 @@ function calcEloDelta(myElo: number, oppElo: number, score: number): number {
   return Math.round(32 * (score - expected));
 }
 
+function getBrainTag(v: BrainVersion | undefined, fallbackNum: number): string {
+  if (!v) return `v${fallbackNum}`;
+  const firstLine = v.script.split("\n")[0] ?? "";
+  const match = firstLine.match(/\b(v\d+[a-z]?)\b/i);
+  if (match) return match[1].toLowerCase();
+  return `v${v.version}`;
+}
+
+function getBrainTitle(v: BrainVersion): string {
+  const firstLine = (v.script.split("\n")[0] ?? "").replace(/^\/\/\s*/, "").trim();
+  if (firstLine) return firstLine.slice(0, 56);
+  return v.label;
+}
+
 const THEME_STORAGE_KEY = "spaceships-theme";
 const GUEST_FLEET_KEY = "spaceships-guest-fleet-v5";
 const ROOM_STORAGE_KEY = "spaceships-agent-room-v1";
@@ -1008,7 +1022,7 @@ export function App() {
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>v{blueVersionNum}</span>
+                      <span>{getBrainTag(activeBlueBrain, blueVersionNum)}</span>
                       <span className="opacity-70">
                         · {activeBlueBrain?.elo ?? 1200}
                       </span>
@@ -1037,7 +1051,7 @@ export function App() {
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>v{redVersionNum}</span>
+                      <span>{getBrainTag(activeRedBrain, redVersionNum)}</span>
                       <span className="opacity-70">
                         · {activeRedBrain?.elo ?? 1200}
                       </span>
@@ -1092,13 +1106,13 @@ export function App() {
                               >
                                 <div className="min-w-0">
                                   <div className="font-mono-code font-semibold">
-                                    v{v.version}{" "}
+                                    {getBrainTag(v, v.version)}{" "}
                                     <span className="font-normal opacity-80">
                                       ({v.elo} ELO · {v.wins}W-{v.losses}L)
                                     </span>
                                   </div>
                                   <div className="text-[11px] opacity-75 truncate">
-                                    {v.label}
+                                    {getBrainTitle(v)}
                                   </div>
                                 </div>
                                 <span className="font-mono-code text-[10px] opacity-70 shrink-0">
