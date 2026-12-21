@@ -305,30 +305,22 @@ export function Arena2D({
           }
         }
 
-        // 5. Encrypted squad radio callout pulses
+        // 5. Subtle radio transmit indicator (compact micro-tag, no distracting ripples)
         for (const pulse of sim.radioPulses) {
           const t = pulse.age / pulse.maxAge;
-          const r = 24 + t * 250;
-          const alpha = (1 - t) * 0.65;
+          if (t > 0.55) continue;
+          const alpha = (1 - t / 0.55) * 0.72;
           const rgb =
-            pulse.team === "blue" ? "56, 189, 248" : "245, 158, 11";
+            pulse.team === "blue" ? "125, 211, 252" : "252, 211, 77";
 
-          ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
-          ctx.lineWidth = 2.0 / scale;
-          ctx.beginPath();
-          ctx.arc(pulse.pos[0], pulse.pos[1], r, 0, Math.PI * 2);
-          ctx.stroke();
-
-          if (t < 0.7) {
-            ctx.fillStyle = `rgba(${rgb}, ${alpha * 1.3})`;
-            ctx.font = `500 ${Math.max(11, 11 / scale)}px "JetBrains Mono", monospace`;
-            ctx.textAlign = "left";
-            ctx.fillText(
-              `#${pulse.channel}`,
-              pulse.pos[0] + r * 0.65,
-              pulse.pos[1] - r * 0.65,
-            );
-          }
+          ctx.fillStyle = `rgba(${rgb}, ${alpha})`;
+          ctx.font = `500 ${Math.max(9, 9.5 / scale)}px "JetBrains Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.fillText(
+            `#${pulse.channel}`,
+            pulse.pos[0],
+            pulse.pos[1] - 38 - t * 14,
+          );
         }
 
         // 6. Selected operative sensor range circle
@@ -475,18 +467,15 @@ export function Arena2D({
           ctx.fill();
         }
 
-        // 9. Concrete ricochet sparks & elimination bursts
+        // 9. Subtle bullet impact sparks & elimination flash
         for (const exp of sim.explosions) {
           const t = exp.age / exp.maxAge;
-          const r = 4 + t * exp.scale;
-          const rgb = exp.team === "blue" ? "125, 211, 252" : "251, 191, 36";
-          ctx.strokeStyle = `rgba(${rgb}, ${(1 - t) * 0.9})`;
-          ctx.fillStyle = `rgba(${rgb}, ${(1 - t) * 0.25})`;
-          ctx.lineWidth = 1.8 / scale;
+          const r = 3 + t * exp.scale * 0.55;
+          const rgb = exp.team === "blue" ? "186, 230, 253" : "253, 224, 71";
+          ctx.fillStyle = `rgba(${rgb}, ${(1 - t) * 0.55})`;
           ctx.beginPath();
           ctx.arc(exp.pos[0], exp.pos[1], r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.stroke();
         }
       }
 
