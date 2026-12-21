@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { compileShipScript } from "../src/safescript/engine.ts";
 import { getBrainId } from "../src/safescript/brainId.ts";
 import { LLMS_TXT } from "./llmsTxt.ts";
-import type { AccountRow, Env, FleetRow, RoomRow } from "./types.ts";
+import type { AccountRow, BrainRow, Env, FleetRow, MatchRow, RoomRow } from "./types.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 const SESSION_COOKIE = "tactics_session";
@@ -78,6 +78,7 @@ async function getSessionAccount(
 function formatFleet(row: FleetRow) {
   return {
     id: row.id,
+    brainId: getBrainId(row.script),
     shareCode: row.share_code,
     authorName: row.author_name,
     name: row.name,
@@ -88,6 +89,85 @@ function formatFleet(row: FleetRow) {
     losses: row.losses,
     isPublic: row.is_public === 1,
     updatedAt: row.updated_at,
+  };
+}
+
+function formatFleetPublic(row: FleetRow) {
+  return {
+    id: row.id,
+    brainId: getBrainId(row.script),
+    shareCode: row.share_code,
+    authorName: row.author_name,
+    name: row.name,
+    complexity: row.complexity,
+    elo: row.elo ?? 1200,
+    wins: row.wins,
+    losses: row.losses,
+    isPublic: row.is_public === 1,
+    updatedAt: row.updated_at,
+  };
+}
+
+function formatBrain(row: BrainRow) {
+  return {
+    id: row.id,
+    authorName: row.author_name,
+    complexity: row.complexity,
+    elo: row.elo ?? 1200,
+    wins: row.wins,
+    losses: row.losses,
+    draws: row.draws,
+    matchesPlayed: row.matches_played,
+    updatedAt: row.updated_at,
+  };
+}
+
+async function upsertBrainMetadata(
+  db: D1Database,
+  params: {
+    id: string;
+    accountId?: string | null;
+    authorName?: string;
+    complexity?: string;
+    now: number;
+  },
+): Promise<BrainRow> {
+  const cleanId = params.id.trim().toLowerCase().slice(0, 48);
+  const existing = await db
+    .prepare(`SELECT * FROM brains WHERE id = ?`)
+    .bind(cleanId)
+    .first<BrainRow>();
+  if (existing) {
+    if (params.complexity && existing.complexity !== params.complexity) {
+      await db
+        .prepare(`UPDATE brains SET complexity = ?, updated_at = ? WHERE id = ?`)
+        .bind(params.complexity.slice(0, 24), params.now, cleanId)
+        .run();
+      existing.complexity = params.complexity.slice(0, 24);
+    }
+    return existing;
+  }
+  const author = (params.authorName || "Anonymous").trim().slice(0, 32) || "Anonymous";
+  const complexity = (params.complexity || "O(n)").slice(0, 24);
+  await db
+    .prepare(
+      `INSERT INTO brains (id, account_id, author_name, complexity, elo, wins, losses, draws, matches_played, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1200, 0, 0, 0, 0, ?, ?)`,
+    )
+    .bind(cleanId, params.accountId ?? null, author, complexity, params.now, params.now)
+    .run();
+  return {
+    id: cleanId,
+    account_id: params.accountId ?? null,
+    author_name: author,
+    complexity,
+    elo: 1200,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    matches_played: 0,
+    created_at: params.now,
+    updated_at: params.now,
   };
 }
 
@@ -410,10 +490,18 @@ app.post("/api/room/:room/script", async (c) => {
       .run();
   }
 
+  const brainId = getBrainId(body.script);
+  await upsertBrainMetadata(c.env.DB, {
+    id: brainId,
+    authorName: team === "blue" ? row.blue_name : row.red_name,
+    complexity: check.compiled.complexity,
+    now,
+  });
+
   return c.json({
     ok: true,
     team,
-    brainId: getBrainId(body.script),
+    brainId,
     verified: true,
     complexity: check.compiled.complexity,
     updatedAt: now,
@@ -662,6 +750,14 @@ app.post("/api/fleets", async (c) => {
     )
     .run();
 
+  await upsertBrainMetadata(c.env.DB, {
+    id: getBrainId(body.script),
+    accountId: account?.id ?? null,
+    authorName,
+    complexity: check.compiled.complexity,
+    now,
+  });
+
   const created = await c.env.DB.prepare(`SELECT * FROM fleets WHERE id = ?`)
     .bind(fleetId)
     .first<FleetRow>();
@@ -674,8 +770,9 @@ app.get("/api/fleets/public", async (c) => {
     `SELECT * FROM fleets WHERE is_public = 1 ORDER BY elo DESC, wins DESC, updated_at DESC LIMIT 25`,
   ).all<FleetRow>();
 
+  // Public ladder never exposes private SafeScript code
   return c.json({
-    fleets: (res.results ?? []).map(formatFleet),
+    fleets: (res.results ?? []).map(formatFleetPublic),
   });
 });
 
@@ -690,13 +787,49 @@ app.get("/api/fleets/code/:code", async (c) => {
   if (!row) {
     return c.json({ error: "Squad challenge not found." }, 404);
   }
-  return c.json({ fleet: formatFleet(row) });
+  return c.json({ fleet: formatFleetPublic(row) });
+});
+
+// ── Global Brains & Match History (Public Metadata & ELO, Private Code) ──────
+
+app.get("/api/brains", async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM brains ORDER BY elo DESC, wins DESC, matches_played DESC, updated_at DESC LIMIT 40`,
+  ).all<BrainRow>();
+  return c.json({
+    brains: (res.results ?? []).map(formatBrain),
+  });
+});
+
+app.get("/api/matches/recent", async (c) => {
+  const res = await c.env.DB.prepare(
+    `SELECT id, blue_brain_id, red_brain_id, opponent_type, winner, duration_sec, created_at
+     FROM matches
+     WHERE blue_brain_id IS NOT NULL AND red_brain_id IS NOT NULL
+     ORDER BY created_at DESC LIMIT 25`,
+  ).all<MatchRow>();
+  return c.json({
+    matches: (res.results ?? []).map((m) => ({
+      id: m.id,
+      blueBrainId: m.blue_brain_id,
+      redBrainId: m.red_brain_id,
+      opponentType: m.opponent_type,
+      winner: m.winner,
+      durationSec: m.duration_sec,
+      createdAt: m.created_at,
+    })),
+  });
 });
 
 app.post("/api/matches", async (c) => {
+  const account = await getSessionAccount(c);
   const body = await c.req.json<{
     blueFleetId?: string | null;
     redFleetId?: string | null;
+    blueBrainId?: string | null;
+    redBrainId?: string | null;
+    blueComplexity?: string;
+    redComplexity?: string;
     opponentType?: string;
     winner?: string;
     durationSec?: number;
@@ -708,15 +841,19 @@ app.post("/api/matches", async (c) => {
       ? body.winner
       : "draw";
   const now = Date.now();
+  const blueBrainId = body.blueBrainId?.trim().toLowerCase().slice(0, 48) || null;
+  const redBrainId = body.redBrainId?.trim().toLowerCase().slice(0, 48) || null;
 
   await c.env.DB.prepare(
-    `INSERT INTO matches (id, blue_fleet_id, red_fleet_id, opponent_type, winner, duration_sec, summary_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO matches (id, blue_fleet_id, red_fleet_id, blue_brain_id, red_brain_id, opponent_type, winner, duration_sec, summary_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       randomId("mat"),
       body.blueFleetId ?? null,
       body.redFleetId ?? null,
+      blueBrainId,
+      redBrainId,
       (body.opponentType || "computer").slice(0, 32),
       winner,
       Number(body.durationSec) || 0,
@@ -725,37 +862,92 @@ app.post("/api/matches", async (c) => {
     )
     .run();
 
-  const blueRow = body.blueFleetId
-    ? await c.env.DB.prepare(`SELECT elo FROM fleets WHERE id = ?`)
-        .bind(body.blueFleetId)
-        .first<{ elo: number }>()
-    : null;
-  const redRow = body.redFleetId
-    ? await c.env.DB.prepare(`SELECT elo FROM fleets WHERE id = ?`)
-        .bind(body.redFleetId)
-        .first<{ elo: number }>()
-    : null;
+  let blueElo = 1200;
+  let redElo = 1200;
+  let deltaBlue = 0;
 
-  const blueElo = blueRow?.elo ?? 1200;
-  const redElo = redRow?.elo ?? 1200;
-  const expectedBlue = 1 / (1 + Math.pow(10, (redElo - blueElo) / 400));
-  const actualBlue = winner === "blue" ? 1 : winner === "red" ? 0 : 0.5;
-  const deltaBlue = Math.round(32 * (actualBlue - expectedBlue));
+  if (blueBrainId && redBrainId) {
+    const blueBrain = await upsertBrainMetadata(c.env.DB, {
+      id: blueBrainId,
+      accountId: account?.id ?? null,
+      authorName: account?.display_name ?? "Anonymous",
+      complexity: body.blueComplexity,
+      now,
+    });
+    const redBrain = await upsertBrainMetadata(c.env.DB, {
+      id: redBrainId,
+      complexity: body.redComplexity,
+      now,
+    });
 
+    blueElo = blueBrain.elo;
+    redElo = redBrain.elo;
+
+    if (blueBrainId === redBrainId) {
+      // Mirror match: track play count without inflating/deflating ELO
+      await c.env.DB.prepare(
+        `UPDATE brains SET matches_played = matches_played + 1, updated_at = ? WHERE id = ?`,
+      )
+        .bind(now, blueBrainId)
+        .run();
+    } else {
+      const expectedBlue = 1 / (1 + Math.pow(10, (redElo - blueElo) / 400));
+      const actualBlue = winner === "blue" ? 1 : winner === "red" ? 0 : 0.5;
+      deltaBlue = Math.round(32 * (actualBlue - expectedBlue));
+      blueElo += deltaBlue;
+      redElo -= deltaBlue;
+
+      const blueCol =
+        winner === "blue"
+          ? "wins = wins + 1, "
+          : winner === "red"
+            ? "losses = losses + 1, "
+            : "draws = draws + 1, ";
+      const redCol =
+        winner === "red"
+          ? "wins = wins + 1, "
+          : winner === "blue"
+            ? "losses = losses + 1, "
+            : "draws = draws + 1, ";
+
+      await c.env.DB.prepare(
+        `UPDATE brains SET ${blueCol}matches_played = matches_played + 1, elo = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(blueElo, now, blueBrainId)
+        .run();
+      await c.env.DB.prepare(
+        `UPDATE brains SET ${redCol}matches_played = matches_played + 1, elo = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(redElo, now, redBrainId)
+        .run();
+    }
+  }
+
+  // Keep saved fleet stats in sync if fleet IDs were provided
   if (body.blueFleetId) {
-    const col = winner === "blue" ? "wins = wins + 1, " : winner === "red" ? "losses = losses + 1, " : "";
-    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = elo + ? WHERE id = ?`)
-      .bind(deltaBlue, body.blueFleetId)
+    const col =
+      winner === "blue"
+        ? "wins = wins + 1, "
+        : winner === "red"
+          ? "losses = losses + 1, "
+          : "";
+    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = ? WHERE id = ?`)
+      .bind(blueElo, body.blueFleetId)
       .run();
   }
   if (body.redFleetId) {
-    const col = winner === "red" ? "wins = wins + 1, " : winner === "blue" ? "losses = losses + 1, " : "";
-    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = elo - ? WHERE id = ?`)
-      .bind(deltaBlue, body.redFleetId)
+    const col =
+      winner === "red"
+        ? "wins = wins + 1, "
+        : winner === "blue"
+          ? "losses = losses + 1, "
+          : "";
+    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = ? WHERE id = ?`)
+      .bind(redElo, body.redFleetId)
       .run();
   }
 
-  return c.json({ ok: true });
+  return c.json({ ok: true, blueElo, redElo, delta: deltaBlue });
 });
 
 // Fallback to SPA static assets

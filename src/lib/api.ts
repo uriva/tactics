@@ -8,16 +8,39 @@ export interface AccountInfo {
 
 export interface SavedFleet {
   id: string;
+  brainId?: string;
   shareCode: string;
   authorName: string;
   name: string;
-  script: string;
+  script?: string; // private: only returned to the owner via /api/me
   complexity: string;
   elo: number;
   wins: number;
   losses: number;
   isPublic: boolean;
   updatedAt: number;
+}
+
+export interface GlobalBrain {
+  id: string;
+  authorName: string;
+  complexity: string;
+  elo: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  matchesPlayed: number;
+  updatedAt: number;
+}
+
+export interface GlobalMatch {
+  id: string;
+  blueBrainId: string;
+  redBrainId: string;
+  opponentType: string;
+  winner: "blue" | "red" | "draw";
+  durationSec: number;
+  createdAt: number;
 }
 
 export interface RoomMessage {
@@ -197,17 +220,40 @@ export async function fetchFleetByCode(code: string): Promise<SavedFleet | null>
   return data.fleet ?? null;
 }
 
+export async function fetchGlobalBrains(): Promise<GlobalBrain[]> {
+  const res = await fetch("/api/brains");
+  if (!res.ok) return [];
+  const data = (await res.json()) as { brains?: GlobalBrain[] };
+  return data.brains ?? [];
+}
+
+export async function fetchRecentMatches(): Promise<GlobalMatch[]> {
+  const res = await fetch("/api/matches/recent");
+  if (!res.ok) return [];
+  const data = (await res.json()) as { matches?: GlobalMatch[] };
+  return data.matches ?? [];
+}
+
 export async function recordMatch(params: {
   blueFleetId?: string | null;
   redFleetId?: string | null;
+  blueBrainId?: string | null;
+  redBrainId?: string | null;
+  blueComplexity?: string;
+  redComplexity?: string;
   opponentType: string;
   winner: "blue" | "red" | "draw";
   durationSec: number;
   summary: BattleSummary;
-}): Promise<void> {
-  await fetch("/api/matches", {
+}): Promise<{ blueElo?: number; redElo?: number } | null> {
+  const res = await fetch("/api/matches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
-  }).catch(() => {});
+  }).catch(() => null);
+  if (!res || !res.ok) return null;
+  return (await res.json().catch(() => null)) as {
+    blueElo?: number;
+    redElo?: number;
+  } | null;
 }

@@ -39,3 +39,30 @@ export interface FleetRow {
   created_at: number;
   updated_at: number;
 }
+
+export interface BrainRow {
+  id: string;
+  account_id: string | null;
+  author_name: string;
+  complexity: string;
+  elo: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  matches_played: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MatchRow {
+  id: string;
+  blue_fleet_id: string | null;
+  red_fleet_id: string | null;
+  blue_brain_id: string | null;
+  red_brain_id: string | null;
+  opponent_type: string;
+  winner: string;
+  duration_sec: number;
+  summary_json: string;
+  created_at: number;
+}

@@ -34,8 +34,10 @@ import { combatSfx } from "./lib/sfx.ts";
 import {
   createRoom,
   fetchFleetByCode,
+  fetchGlobalBrains,
   fetchMe,
   fetchPublicFleets,
+  fetchRecentMatches,
   fetchRoom,
   postRoomTelemetry,
   postRoomUserMessage,
@@ -44,6 +46,8 @@ import {
   signInWithEmail,
   signOut,
   type AccountInfo,
+  type GlobalBrain,
+  type GlobalMatch,
   type RoomMessage,
   type SavedFleet,
 } from "./lib/api.ts";
@@ -250,6 +254,8 @@ export function App() {
   const [activeFleetId, setActiveFleetId] = useState<string | null>(null);
   const [activeShareCode, setActiveShareCode] = useState<string | null>(null);
   const [publicFleets, setPublicFleets] = useState<SavedFleet[]>([]);
+  const [globalBrains, setGlobalBrains] = useState<GlobalBrain[]>([]);
+  const [recentMatches, setRecentMatches] = useState<GlobalMatch[]>([]);
 
   // Player (CT / Blue) squad state & brain version history
   const initialGuest = useMemo(() => loadGuestFleet(), []);
@@ -588,11 +594,13 @@ export function App() {
         setActiveFleetId(top.id);
         setActiveShareCode(top.shareCode);
         setFleetName(top.name);
-        setBlueScript(top.script);
+        if (top.script) setBlueScript(top.script);
       }
     });
 
     void fetchPublicFleets().then(setPublicFleets);
+    void fetchGlobalBrains().then(setGlobalBrains);
+    void fetchRecentMatches().then(setRecentMatches);
 
     const match = window.location.pathname.match(
       /^\/challenge\/([a-z0-9_-]+)\/?$/i,
@@ -604,7 +612,7 @@ export function App() {
         setOpponentMode("player");
         setOpponentName(`${fleet.name} (${fleet.authorName})`);
         setOpponentFleetId(fleet.id);
-        setRedScript(fleet.script);
+        if (fleet.script) setRedScript(fleet.script);
       });
     }
   }, []);
@@ -672,13 +680,22 @@ export function App() {
         ),
       );
 
+      const blueBrainId = getBrainId(blueScript);
+      const redBrainId = getBrainId(redScript);
       void recordMatch({
         blueFleetId: activeFleetId,
         redFleetId: opponentFleetId,
+        blueBrainId,
+        redBrainId,
+        blueComplexity: blueCompile.compiled?.complexity ?? "O(n)",
+        redComplexity: redCompile.compiled?.complexity ?? "O(n)",
         opponentType: opponentMode,
         winner: summary.winner,
         durationSec: summary.durationSec,
         summary,
+      }).then(() => {
+        void fetchGlobalBrains().then(setGlobalBrains);
+        void fetchRecentMatches().then(setRecentMatches);
       });
 
       // Push round telemetry to the room so the connected local LLM wakes up immediately
@@ -884,12 +901,16 @@ export function App() {
     [redVersions, redVersionNum],
   );
 
-  const brainLeaderboard = useMemo(() => {
-    return [
-      ...blueVersions.map((v) => ({ ...v, team: "blue" as const })),
-      ...redVersions.map((v) => ({ ...v, team: "red" as const })),
-    ].sort((a, b) => b.elo - a.elo || b.wins - a.wins);
-  }, [blueVersions, redVersions]);
+  const blueBrainId = useMemo(() => getBrainId(blueScript), [blueScript]);
+  const redBrainId = useMemo(() => getBrainId(redScript), [redScript]);
+  const globalBlueBrain = useMemo(
+    () => globalBrains.find((b) => b.id === blueBrainId),
+    [globalBrains, blueBrainId],
+  );
+  const globalRedBrain = useMemo(
+    () => globalBrains.find((b) => b.id === redBrainId),
+    [globalBrains, redBrainId],
+  );
 
   const selectedShip = useMemo(
     () => snapshot.ships.find((s) => s.id === selectedShipId) ?? null,
@@ -1050,15 +1071,11 @@ export function App() {
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>{getBrainId(blueScript)}</span>
+                      <span>{blueBrainId}</span>
                       <span className="opacity-70">
-                        · {activeBlueBrain?.elo ?? 1200}
+                        · {globalBlueBrain?.elo ?? activeBlueBrain?.elo ?? 1200}
                       </span>
                     </button>
-                    <span className="font-mono-code">
-                      {snapshot.blueStats.combatantsAlive}c·
-                      {snapshot.blueStats.dronesAlive}d
-                    </span>
                   </div>
                   <span className="text-neutral-300 dark:text-neutral-700">
                     vs
@@ -1077,15 +1094,11 @@ export function App() {
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>{getBrainId(redScript)}</span>
+                      <span>{redBrainId}</span>
                       <span className="opacity-70">
-                        · {activeRedBrain?.elo ?? 1200}
+                        · {globalRedBrain?.elo ?? activeRedBrain?.elo ?? 1200}
                       </span>
                     </button>
-                    <span className="font-mono-code">
-                      {snapshot.redStats.combatantsAlive}c·
-                      {snapshot.redStats.dronesAlive}d
-                    </span>
                   </div>
 
                   {/* Brain Version Switcher Popover */}
@@ -1620,7 +1633,7 @@ export function App() {
                         setActiveFleetId(f.id);
                         setActiveShareCode(f.shareCode);
                         setFleetName(f.name);
-                        setBlueScript(f.script);
+                        if (f.script) setBlueScript(f.script);
                       }}
                       className={`shrink-0 px-2.5 py-1 rounded-full border text-[11px] transition-colors cursor-pointer ${
                         activeFleetId === f.id
@@ -1639,48 +1652,92 @@ export function App() {
           {/* TAB 3: Brain ELO Scoreboard & Opponents */}
           {tab === "opponents" && (
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              {/* Brain ELO Scoreboard */}
+              {/* Global Brain ELO Scoreboard (shared DB, private code) */}
               <div className="space-y-2">
-                <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
-                  Brain ELO Scoreboard
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
+                    Global Brain ELO
+                  </span>
+                  <span className="text-[10px] font-mono-code text-neutral-400">
+                    code private
+                  </span>
                 </div>
-                <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
-                  {brainLeaderboard.slice(0, 8).map((b, idx) => (
-                    <button
-                      key={`${b.team}-${b.version}`}
-                      type="button"
-                      onClick={() => restoreBrainVersion(b.team, b)}
-                      className="w-full px-3 py-2 text-left hover:bg-neutral-50 dark:hover:bg-neutral-900/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono-code text-[11px] text-neutral-400 w-4">
-                          #{idx + 1}
-                        </span>
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            b.team === "blue" ? "bg-sky-500" : "bg-red-500"
-                          }`}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate font-mono-code">
-                            {getBrainId(b.script)}{" "}
-                            <span className="font-sans font-normal text-neutral-500">
-                              ({b.team === "blue" ? "Blue" : "Red"})
-                            </span>
-                          </div>
-                          <div className="font-mono-code text-[10px] text-neutral-400">
-                            {b.wins}W–{b.losses}L
-                            {b.draws > 0 ? `–${b.draws}D` : ""}
+                {globalBrains.length === 0 ? (
+                  <div className="p-3 rounded-2xl border border-dashed border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 text-center">
+                    Finish a round to record global brain ELO ratings.
+                  </div>
+                ) : (
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
+                    {globalBrains.slice(0, 10).map((b, idx) => (
+                      <div
+                        key={b.id}
+                        className="w-full px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono-code text-[11px] text-neutral-400 w-4">
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium truncate font-mono-code">
+                              {b.id}
+                            </div>
+                            <div className="font-mono-code text-[10px] text-neutral-400">
+                              {b.wins}W–{b.losses}L
+                              {b.draws > 0 ? `–${b.draws}D` : ""} ·{" "}
+                              {b.complexity}
+                            </div>
                           </div>
                         </div>
+                        <span className="font-mono-code text-xs font-semibold shrink-0">
+                          {b.elo}
+                        </span>
                       </div>
-                      <span className="font-mono-code text-xs font-semibold shrink-0">
-                        {b.elo}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
+
+              {/* Recent Global Matches */}
+              {recentMatches.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
+                    Recent Matches
+                  </div>
+                  <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
+                    {recentMatches.slice(0, 6).map((m) => (
+                      <div
+                        key={m.id}
+                        className="px-3 py-2 flex items-center justify-between gap-2 text-[11px] font-mono-code"
+                      >
+                        <div className="truncate min-w-0">
+                          <span
+                            className={
+                              m.winner === "blue"
+                                ? "text-sky-600 dark:text-sky-400 font-semibold"
+                                : "text-neutral-500"
+                            }
+                          >
+                            {m.blueBrainId}
+                          </span>
+                          <span className="text-neutral-400"> vs </span>
+                          <span
+                            className={
+                              m.winner === "red"
+                                ? "text-red-600 dark:text-red-400 font-semibold"
+                                : "text-neutral-500"
+                            }
+                          >
+                            {m.redBrainId}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-neutral-400 shrink-0">
+                          {Math.round(m.durationSec)}s
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
@@ -1789,26 +1846,13 @@ export function App() {
                         opponentMode === "player" &&
                         opponentFleetId === fleet.id;
                       return (
-                        <button
+                        <div
                           key={fleet.id}
-                          type="button"
-                          onClick={() =>
-                            selectOpponentPreset(
-                              "player",
-                              `${fleet.name} (${fleet.authorName})`,
-                              fleet.script,
-                              fleet.id,
-                            )
-                          }
-                          className={`w-full text-left p-3 rounded-2xl border transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                            selected
-                              ? "border-black dark:border-white bg-neutral-50 dark:bg-neutral-900/60"
-                              : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600"
-                          }`}
+                          className="w-full text-left p-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <div className="text-sm font-medium truncate">
-                              {fleet.name}
+                            <div className="text-sm font-medium truncate font-mono-code">
+                              {fleet.brainId ?? fleet.name}
                             </div>
                             <div className="text-[11px] text-neutral-500 font-mono-code">
                               by {fleet.authorName} · {fleet.complexity}
@@ -1822,7 +1866,7 @@ export function App() {
                               {fleet.wins}W / {fleet.losses}L
                             </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
