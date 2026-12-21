@@ -1098,10 +1098,6 @@ export function App() {
             {/* Arena Top Bar */}
             <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 text-xs">
-                <span className="font-mono-code font-medium px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300">
-                  R{snapshot.round}
-                </span>
-
                 <select
                   aria-label="Select arena map"
                   value={mapId}
@@ -1248,7 +1244,7 @@ export function App() {
                   ) : snapshot.status === "finished" ? (
                     <>
                       <Play className="w-3.5 h-3.5" />
-                      <span>Next Round</span>
+                      <span>Play</span>
                     </>
                   ) : (
                     <>
@@ -1256,7 +1252,7 @@ export function App() {
                       <span>
                         {snapshot.status === "paused"
                           ? "Resume"
-                          : "Launch Round"}
+                          : "Play"}
                       </span>
                     </>
                   )}
@@ -1350,7 +1346,7 @@ export function App() {
 
               <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
                 <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 text-[11px] font-mono-code text-neutral-200">
-                  Series {score.blue}–{score.red}
+                  {score.blue}–{score.red}
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
                 <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
@@ -1441,10 +1437,10 @@ export function App() {
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-semibold">
                         {snapshot.summary.winner === "blue"
-                          ? `${fleetName} won Round ${snapshot.summary.round}`
+                          ? "Blue won"
                           : snapshot.summary.winner === "red"
-                            ? `${opponentName} won Round ${snapshot.summary.round}`
-                            : `Round ${snapshot.summary.round} ended in a Draw`}
+                            ? "Red won"
+                            : "Draw"}
                       </span>
                       <span className="font-mono-code text-[11px] text-neutral-400">
                         {snapshot.summary.durationSec}s
@@ -1470,7 +1466,7 @@ export function App() {
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 text-xs font-medium transition-colors cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>Next Round</span>
+                      <span>Play Again</span>
                     </button>
                   </div>
                 </div>
