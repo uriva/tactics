@@ -75,14 +75,14 @@ export const DRONE_MAX_ALTITUDE = 240; // can soar over 3-story rooftops (168u) 
 const DRONE_MAX_SPEED = 250;
 const DRONE_MAX_ACCEL = 520;
 const DRONE_DRAG = 1.65;
-const DRONE_MAX_VZ = 165;
-const DRONE_MAX_VACCEL = 400;
-const DRONE_VDRAG = 2.1;
+const DRONE_MAX_VZ = 260;
+const DRONE_MAX_VACCEL = 780;
+const DRONE_VDRAG = 2.4;
 const DRONE_RADIUS = 14;
 const DRONE_MAX_HP = 35;
-const DRONE_DETONATE_TRIGGER = 40;
-const DRONE_BLAST_RADIUS = 125;
-const DRONE_BLAST_DAMAGE = 78;
+const DRONE_DETONATE_TRIGGER = 56;
+const DRONE_BLAST_RADIUS = 130;
+const DRONE_BLAST_DAMAGE = 80;
 
 const UNIT_MAX_ENERGY = 100;
 const ENERGY_REGEN = 32;
@@ -1111,8 +1111,10 @@ export class BattleSimulation {
         target.pos[0] - drone.pos[0],
         target.pos[1] - drone.pos[1],
       );
-      const dz = Math.abs(target.altitude + 18 - drone.altitude);
-      const d = Math.hypot(d2d, dz * 0.85);
+      const targetAlt =
+        target.role === "drone" ? target.altitude : target.altitude + 18;
+      const dz = Math.abs(targetAlt - drone.altitude);
+      const d = Math.hypot(d2d, dz * 0.8);
       if (d <= DRONE_BLAST_RADIUS) {
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff);
@@ -1265,7 +1267,7 @@ export class BattleSimulation {
             Math.min(DRONE_MAX_ALTITUDE, unit.targetAltitude),
           );
           const diff = clampedTarget - unit.altitude;
-          vCmd = Math.max(-1, Math.min(1, diff / 45));
+          vCmd = Math.max(-1, Math.min(1, diff / 22));
         }
         unit.vz += Math.max(-1, Math.min(1, vCmd)) * DRONE_MAX_VACCEL * dt;
         unit.vz *= Math.exp(-DRONE_VDRAG * dt);
@@ -1373,7 +1375,7 @@ export class BattleSimulation {
         if (unit.trail.length > TRAIL_LENGTH) unit.trail.shift();
       }
 
-      // Proximity detonation for suicide drones (true 3D distance)
+      // Proximity detonation for suicide drones (snappy 3D proximity fuse)
       if (isDrone) {
         const nearEnemy = this.ships.find((other) => {
           if (!other.alive || other.team === unit.team) return false;
@@ -1383,8 +1385,8 @@ export class BattleSimulation {
           );
           const otherAlt =
             other.role === "drone" ? other.altitude : other.altitude + 18;
-          const dz = otherAlt - unit.altitude;
-          return Math.hypot(d2d, dz) <= DRONE_DETONATE_TRIGGER + 8;
+          const dz = Math.abs(otherAlt - unit.altitude);
+          return d2d <= DRONE_DETONATE_TRIGGER && dz <= DRONE_DETONATE_TRIGGER;
         });
         if (nearEnemy) {
           this.detonateDrone(unit);

@@ -533,6 +533,9 @@ export function App() {
               if (existing.blueScript && compileShipScript(existing.blueScript).ok) {
                 setBlueScript(existing.blueScript);
               }
+              if (existing.redScript && compileShipScript(existing.redScript).ok) {
+                setRedScript(existing.redScript);
+              }
               return;
             }
           }
@@ -625,7 +628,9 @@ export function App() {
         setActiveFleetId(top.id);
         setActiveShareCode(top.shareCode);
         setFleetName(top.name);
-        if (top.script) setBlueScript(top.script);
+        // Only load saved fleet script if there is no active room session
+        const hasRoom = Boolean(window.localStorage.getItem(ROOM_STORAGE_KEY));
+        if (!hasRoom && top.script) setBlueScript(top.script);
       }
     });
 
