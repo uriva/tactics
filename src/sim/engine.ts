@@ -21,7 +21,7 @@ import type {
 } from "./types.ts";
 
 export const ARENA_RADIUS = 2460; // 5x area of original R=1100
-export const SENSOR_RANGE = 1100;
+export const SENSOR_RANGE = 1600;
 export const COMBATANTS_PER_TEAM = 15;
 export const DRONES_PER_TEAM = 9;
 export const ROUND_DURATION_SEC = 180;
@@ -77,9 +77,12 @@ const ENERGY_REGEN = 32;
 const FIRE_ENERGY_COST = 10;
 const FIRE_COOLDOWN = 0.28;
 const TX_ENERGY_COST = 1;
-const BULLET_SPEED = 800;
+const BULLET_SPEED = 1100;
 const BULLET_DAMAGE = 15;
-const BULLET_MAX_AGE = 1.25;
+const BULLET_MAX_AGE = 3.2; // up to ~3520u max travel range
+const BASE_AIM_SPREAD_RAD = 0.024; // ~1.4 deg natural rifle dispersion (accuracy degrades naturally with distance)
+const MOVE_AIM_SPREAD_RAD = 0.036; // extra spread while moving
+const SPRINT_AIM_SPREAD_RAD = 0.075; // heavy spread while sprinting
 const TRAIL_LENGTH = 16;
 
 interface Rect2D {
@@ -1890,6 +1893,22 @@ export class BattleSimulation {
               }
             }
 
+            // Realistic angular dispersion (accuracy degrades naturally with distance & movement/sprinting)
+            const speedRatio = Math.min(1, vecLen(unit.vel) / INFANTRY_MAX_SPEED);
+            const spreadRad =
+              BASE_AIM_SPREAD_RAD +
+              speedRatio * MOVE_AIM_SPREAD_RAD +
+              (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
+            // Triangular distribution (sum of two uniforms) clusters shots realistically around aim center
+            const angleOffset = (Math.random() + Math.random() - 1) * spreadRad;
+            const cosA = Math.cos(angleOffset);
+            const sinA = Math.sin(angleOffset);
+            const shotDir: Vec2 = [
+              aimDir[0] * cosA - aimDir[1] * sinA,
+              aimDir[0] * sinA + aimDir[1] * cosA,
+            ];
+            const pitchJitter = (Math.random() + Math.random() - 1) * spreadRad * 0.45 * BULLET_SPEED;
+
             unit.ammo -= 1;
             if (unit.ammo === 0 && unit.reserveAmmo > 0) {
               unit.reloadTimer = RELOAD_DURATION;
@@ -1904,12 +1923,15 @@ export class BattleSimulation {
               ownerId: unit.id,
               team: unit.team,
               pos: [
-                unit.pos[0] + aimDir[0] * (unit.radius + 5),
-                unit.pos[1] + aimDir[1] * (unit.radius + 5),
+                unit.pos[0] + shotDir[0] * (unit.radius + 5),
+                unit.pos[1] + shotDir[1] * (unit.radius + 5),
               ],
-              vel: [aimDir[0] * BULLET_SPEED, aimDir[1] * BULLET_SPEED],
+              vel: [shotDir[0] * BULLET_SPEED, shotDir[1] * BULLET_SPEED],
               altitude: muzzleAlt,
-              vz: Math.max(-BULLET_SPEED * 0.65, Math.min(BULLET_SPEED * 0.65, vz)),
+              vz: Math.max(
+                -BULLET_SPEED * 0.65,
+                Math.min(BULLET_SPEED * 0.65, vz + pitchJitter),
+              ),
               age: 0,
               maxAge: BULLET_MAX_AGE,
             });

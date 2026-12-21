@@ -105,10 +105,10 @@ step = (state) => {
   strafeWeight = (target != null && target.occluded) ? 1.35 : 0.6
   moveVec = vecAdd(vecScale(dir, radial), vecScale(strafe, strafeWeight))
 
-  leadTime = mathClamp({ value: dist / 800, min: 0.02, max: 0.6 })
+  leadTime = mathClamp({ value: dist / 1100, min: 0.02, max: 1.2 })
   aimPoint = vecAdd(targetPos, vecScale(targetVel, leadTime))
   aimDir = vecNorm(vecSub(aimPoint, me.pos))
-  shouldFire = target != null && !target.occluded && dist < 740 && me.cooldown <= 0 && me.ammo > 0 && !me.reloading
+  shouldFire = target != null && !target.occluded && dist < 2400 && me.cooldown <= 0 && me.ammo > 0 && !me.reloading
 
   // Throw frag grenade at enemy combatants within 120..410u (great for flushing cover!)
   throwGrenade = target != null && target.role == "combatant" && me.grenades > 0 && me.grenadeCooldown <= 0 && dist > 120 && dist < 410 && (target.occluded || dist < 300)
@@ -207,7 +207,7 @@ step = (state) => {
   strafe = [dir[1], -dir[0]]
   moveVec = vecAdd(vecAdd(vecScale(dir, push), vecScale(strafe, 0.65)), safety)
 
-  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 800, min: 0.02, max: 0.6 })))
+  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 1100, min: 0.02, max: 1.2 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
   tx = target != null && (state.tick % 9 == 0)
@@ -216,7 +216,7 @@ step = (state) => {
 
   return {
     move: moveVec,
-    fire: target != null && !target.occluded && dist < 720 && me.cooldown <= 0 ? { aim: aim } : false,
+    fire: target != null && !target.occluded && dist < 2200 && me.cooldown <= 0 ? { aim: aim } : false,
     transmit: tx
   }
 }
@@ -303,12 +303,12 @@ step = (state) => {
   approach = (target != null && target.role == "drone" && dist < 300) ? -1.0 : (dist > 340 ? 0.95 : (dist < 190 ? -0.65 : 0.2))
   moveVec = vecAdd(vecAdd(vecScale(dir, approach), vecScale(flank, 0.85)), vecAdd(safety, sep))
 
-  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 800, min: 0.02, max: 0.6 })))
+  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 1100, min: 0.02, max: 1.2 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
   return {
     move: moveVec,
-    fire: target != null && !target.occluded && dist < 740 && me.cooldown <= 0 ? { aim: aim } : false
+    fire: target != null && !target.occluded && dist < 2400 && me.cooldown <= 0 ? { aim: aim } : false
   }
 }
 `,
@@ -384,7 +384,7 @@ step = (state) => {
   radial = dist < desiredMin ? -0.95 : (dist > 580 ? 0.8 : 0.0)
   moveVec = vecAdd(vecAdd(vecScale(dir, radial), vecScale(tangent, 0.9)), vecAdd(safety, dodge))
 
-  lead = vecAdd(target.pos, vecScale(target.vel, mathClamp({ value: dist / 800, min: 0.02, max: 0.6 })))
+  lead = vecAdd(target.pos, vecScale(target.vel, mathClamp({ value: dist / 1100, min: 0.02, max: 1.2 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
   tx = target.role == "combatant" && (state.tick % 6 == 0)
@@ -393,7 +393,7 @@ step = (state) => {
 
   return {
     move: moveVec,
-    fire: !target.occluded && dist < 760 && me.cooldown <= 0 ? { aim: aim } : false,
+    fire: !target.occluded && dist < 2500 && me.cooldown <= 0 ? { aim: aim } : false,
     transmit: tx
   }
 }
