@@ -1,6 +1,6 @@
 export type TeamId = "blue" | "red";
 
-export type Vec3 = [number, number, number];
+export type Vec2 = [number, number];
 
 export interface TransmissionMessage {
   readonly id: string;
@@ -9,8 +9,17 @@ export interface TransmissionMessage {
   readonly channel: string;
   readonly payload: unknown;
   readonly tick: number;
-  readonly origin: Vec3;
+  readonly origin: Vec2;
   readonly createdAt: number;
+}
+
+export interface ArenaStructure {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "asteroid";
+  readonly pos: Vec2;
+  readonly radius: number;
+  readonly seed: number;
 }
 
 export interface ShipState {
@@ -18,10 +27,10 @@ export interface ShipState {
   name: string;
   index: number;
   team: TeamId;
-  pos: Vec3;
-  vel: Vec3;
-  heading: Vec3;
-  thrust: Vec3;
+  pos: Vec2;
+  vel: Vec2;
+  heading: Vec2;
+  thrust: Vec2;
   hp: number;
   maxHp: number;
   energy: number;
@@ -30,7 +39,7 @@ export interface ShipState {
   alive: boolean;
   radius: number;
   memory: Record<string, unknown>;
-  trail: Vec3[];
+  trail: Vec2[];
   lastError: string | null;
   lastSensorEnemies: number;
   lastInboxCount: number;
@@ -46,15 +55,15 @@ export interface ProjectileState {
   id: string;
   ownerId: string;
   team: TeamId;
-  pos: Vec3;
-  vel: Vec3;
+  pos: Vec2;
+  vel: Vec2;
   age: number;
   maxAge: number;
 }
 
 export interface ExplosionEffect {
   id: string;
-  pos: Vec3;
+  pos: Vec2;
   team: TeamId;
   age: number;
   maxAge: number;
@@ -63,7 +72,7 @@ export interface ExplosionEffect {
 
 export interface RadioPulseEffect {
   id: string;
-  pos: Vec3;
+  pos: Vec2;
   team: TeamId;
   channel: string;
   age: number;
@@ -98,15 +107,6 @@ export interface BattleSummary {
   }>;
 }
 
-export interface ArenaStructure {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: "asteroid";
-  readonly pos: Vec3;
-  readonly radius: number;
-  readonly seed: number;
-}
-
 export interface BattleSnapshot {
   status: "idle" | "running" | "paused" | "finished";
   round: number;
@@ -114,6 +114,7 @@ export interface BattleSnapshot {
   duration: number;
   tick: number;
   arenaRadius: number;
+  sensorRange: number;
   structures: ArenaStructure[];
   ships: ShipState[];
   projectiles: ProjectileState[];

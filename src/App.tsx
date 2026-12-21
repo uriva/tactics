@@ -21,7 +21,7 @@ import {
   Swords,
   Users,
 } from "lucide-react";
-import { Arena3D } from "./components/Arena3D.tsx";
+import { Arena2D } from "./components/Arena2D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import {
   fetchFleetByCode,
@@ -56,7 +56,7 @@ interface ChatMessage {
 }
 
 const THEME_STORAGE_KEY = "spaceships-theme";
-const GUEST_FLEET_KEY = "spaceships-guest-fleet-v2";
+const GUEST_FLEET_KEY = "spaceships-guest-fleet-v3";
 
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "dark";
@@ -651,25 +651,24 @@ export function App() {
               </div>
             </div>
 
-            {/* 3D Spherical Container Viewport */}
-            <div className="relative h-[430px] sm:h-[510px] w-full">
-              <Arena3D
+            {/* 2D Circular Space Arena Viewport */}
+            <div className="relative h-[460px] sm:h-[540px] w-full">
+              <Arena2D
                 simRef={simRef}
-                theme={theme}
                 selectedShipId={selectedShipId}
                 onSelectShip={setSelectedShipId}
                 onFrameUiSync={handleFrameUiSync}
                 speedMultiplier={speedMultiplier}
               />
 
-              {/* Subtle bottom-left camera hint & score */}
+              {/* Subtle top-left camera hint & score */}
               <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
-                <div className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-[#0a0a0a]/75 backdrop-blur-sm border border-neutral-200/80 dark:border-neutral-800/80 text-[11px] font-mono-code text-neutral-600 dark:text-neutral-300">
+                <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 text-[11px] font-mono-code text-neutral-200">
                   Series {score.blue}–{score.red}
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
-                <div className="hidden sm:block px-2.5 py-1 rounded-full bg-white/75 dark:bg-[#0a0a0a]/70 backdrop-blur-sm border border-neutral-200/70 dark:border-neutral-800/70 text-[11px] text-neutral-500 dark:text-neutral-400">
-                  Drag to orbit · Scroll to zoom · Click ship to inspect
+                <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-300">
+                  Drag to pan · Scroll to zoom · Click ship for sensor ring · Double-click to reset
                 </div>
               </div>
 
