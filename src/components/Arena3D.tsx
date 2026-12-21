@@ -1299,8 +1299,12 @@ export function Arena3D({
                 unit.altitude + 1.3,
                 unit.pos[1],
               );
+            } else if (unit.detonated) {
+              // Suicide drone detonated its warhead — vaporized, no corpse left behind
+              entry.group.visible = false;
+              entry.corpseDecal.visible = false;
             } else {
-              // Crashed FPV drone wreckage resting tilted on the ground (rotors stopped, beacon off)
+              // Shot-down FPV drone wreckage resting tilted on the ground (rotors stopped, beacon off)
               entry.group.visible = true;
               const tiltSign = unit.index % 2 === 0 ? 1 : -1;
               entry.group.position.set(unit.pos[0], 3.2, unit.pos[1]);

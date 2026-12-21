@@ -78,6 +78,7 @@ export interface ShipState {
   grenadeCooldown: number;
   cooldown: number;
   alive: boolean;
+  detonated?: boolean;
   radius: number;
   memory: Record<string, unknown>;
   trail: Vec2[];

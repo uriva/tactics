@@ -1082,6 +1082,7 @@ export class BattleSimulation {
   private detonateDrone(drone: ShipState): void {
     if (!drone.alive || drone.role !== "drone") return;
     drone.alive = false;
+    drone.detonated = true;
     drone.hp = 0;
 
     this.explosions.push({
