@@ -14,11 +14,13 @@ export const LLMS_TXT = `# spaceships.uriv.me — Live Tactical SafeScript Agent
    \`\`\`
 2. Read the room state (current \`blueScript\`, \`redScript\`, \`lastSummary\`, \`messages\`, \`updatedAt\`):
    \`\`\`bash
-   curl "https://spaceships.uriv.me/api/room/<room>"
+   curl "https://spaceships.uriv.me/api/room/<room>" \\
+     -H "Authorization: Bearer <token>"
    \`\`\`
 3. Long-poll for the player's next chat instruction or finished round telemetry (blocks up to 25s, returns immediately on change):
    \`\`\`bash
-   curl "https://spaceships.uriv.me/api/room/<room>/poll?since=<updatedAt>&timeout=25"
+   curl "https://spaceships.uriv.me/api/room/<room>/poll?since=<updatedAt>&timeout=25" \\
+     -H "Authorization: Bearer <token>"
    \`\`\`
 4. Push a verified SafeScript update directly into the player's browser (server statically compiles & verifies SafeScript; if invalid, returns 400 with the exact compiler error so you can fix it):
    \`\`\`bash

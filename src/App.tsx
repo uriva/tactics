@@ -421,7 +421,7 @@ export function App() {
             token?: string;
           };
           if (saved.room && saved.token) {
-            const existing = await fetchRoom(saved.room);
+            const existing = await fetchRoom(saved.room, saved.token);
             if (existing && !cancelled) {
               setRoomInfo({ room: saved.room, token: saved.token });
               setAgentConnected(existing.agentConnected);
@@ -469,7 +469,9 @@ export function App() {
   useEffect(() => {
     if (!roomInfo) return;
     const timer = window.setInterval(async () => {
-      const state = await fetchRoom(roomInfo.room).catch(() => null);
+      const state = await fetchRoom(roomInfo.room, roomInfo.token).catch(
+        () => null,
+      );
       if (!state) return;
       if (state.updatedAt <= lastRoomUpdatedAtRef.current) return;
 

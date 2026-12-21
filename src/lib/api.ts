@@ -65,8 +65,13 @@ export async function createRoom(params: {
   };
 }
 
-export async function fetchRoom(room: string): Promise<RoomState | null> {
-  const res = await fetch(`/api/room/${encodeURIComponent(room)}`);
+export async function fetchRoom(
+  room: string,
+  token: string,
+): Promise<RoomState | null> {
+  const res = await fetch(`/api/room/${encodeURIComponent(room)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   if (!res.ok) return null;
   return (await res.json()) as RoomState;
 }

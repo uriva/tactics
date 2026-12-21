@@ -192,6 +192,9 @@ app.get("/api/room/:room", async (c) => {
     .bind(roomId)
     .first<RoomRow>();
   if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
   return c.json(formatRoomPublic(row));
 });
 
@@ -209,6 +212,9 @@ app.get("/api/room/:room/poll", async (c) => {
       .bind(roomId)
       .first<RoomRow>();
     if (!row) return c.json({ error: "Room not found" }, 404);
+    if (!checkBearerToken(c, row.token)) {
+      return c.json({ error: "Invalid Bearer token" }, 401);
+    }
     if (row.updated_at > since || Date.now() >= deadline) {
       return c.json({
         changed: row.updated_at > since,
