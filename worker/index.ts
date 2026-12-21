@@ -5,7 +5,7 @@ import { LLMS_TXT } from "./llmsTxt.ts";
 import type { AccountRow, Env, FleetRow, RoomRow } from "./types.ts";
 
 const app = new Hono<{ Bindings: Env }>();
-const SESSION_COOKIE = "spaceships_session";
+const SESSION_COOKIE = "tactics_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface RoomMessage {

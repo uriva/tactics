@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "spaceships",
+  "name": "tactics",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-10",
   "compatibility_flags": ["nodejs_compat"],
@@ -9,7 +9,7 @@
   },
   "routes": [
     {
-      "pattern": "spaceships.uriv.me",
+      "pattern": "tactics.uriv.me",
       "custom_domain": true
     }
   ],

@@ -829,11 +829,11 @@ export function App() {
           <a href="/" className="inline-flex items-center gap-2 shrink-0">
             <img
               src="/favicon.svg"
-              alt="Spaceships"
+              alt="Tactics"
               className="w-6 h-6 rounded-lg dark:ring-1 dark:ring-white/15"
             />
             <span className="text-base font-semibold tracking-tight">
-              spaceships
+              tactics
             </span>
           </a>
           <a
@@ -846,7 +846,7 @@ export function App() {
             <span>Powered by SafeScript</span>
           </a>
           <a
-            href="https://github.com/uriva/spaceships"
+            href="https://github.com/uriva/tactics"
             target="_blank"
             rel="noopener noreferrer"
             className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] font-mono-code text-neutral-500 hover:text-black dark:hover:text-white transition-colors"

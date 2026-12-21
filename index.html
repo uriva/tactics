@@ -7,7 +7,7 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem("spaceships-theme");
+          var saved = localStorage.getItem("tactics-theme") || localStorage.getItem("spaceships-theme");
           var prefersDark =
             window.matchMedia &&
             window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -17,10 +17,10 @@
         } catch (e) {}
       })();
     </script>
-    <title>Spaceships — Autonomous Fleet Battles</title>
+    <title>Tactics — Autonomous Squad &amp; Drone Combat</title>
     <meta
       name="description"
-      content="Autonomous 2D spaceship battles in a circular asteroid arena. No manual controls — ships run statically verified SafeScript, read sensors, and coordinate via radio transmissions."
+      content="Tilted-3D autonomous modern combat (5 combatants + 3 FPV suicide drones per side). Powered by SafeScript and /llms.txt."
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

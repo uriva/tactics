@@ -1,4 +1,4 @@
-export const LLMS_TXT = `# spaceships.uriv.me — Live Tactical SafeScript Agent Protocol
+export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Protocol
 
 > Tilted-3D modern combat arena (Counter-Terrorists vs Terrorists, 5 combatants + 3 FPV suicide drones per side).
 > No manual unit control — units run statically verified SafeScript, read sensors, and coordinate over squad radio.
@@ -7,24 +7,24 @@ export const LLMS_TXT = `# spaceships.uriv.me — Live Tactical SafeScript Agent
 ## Quick Start (Do This First!)
 1. Signal connection immediately so the player sees you are live:
    \`\`\`bash
-   curl -X POST "https://spaceships.uriv.me/api/room/<room>/connect" \\
+   curl -X POST "https://tactics.uriv.me/api/room/<room>/connect" \\
      -H "Authorization: Bearer <token>" \\
      -H "Content-Type: application/json" \\
      -d '{"comment":"Connected! Tell me how you want to evolve your CT squad or launch a round so I can study the telemetry."}'
    \`\`\`
 2. Read the room state (current \`blueScript\`, \`redScript\`, \`lastSummary\`, \`messages\`, \`updatedAt\`):
    \`\`\`bash
-   curl "https://spaceships.uriv.me/api/room/<room>" \\
+   curl "https://tactics.uriv.me/api/room/<room>" \\
      -H "Authorization: Bearer <token>"
    \`\`\`
 3. Long-poll for the player's next chat instruction or finished round telemetry (blocks up to 25s, returns immediately on change):
    \`\`\`bash
-   curl "https://spaceships.uriv.me/api/room/<room>/poll?since=<updatedAt>&timeout=25" \\
+   curl "https://tactics.uriv.me/api/room/<room>/poll?since=<updatedAt>&timeout=25" \\
      -H "Authorization: Bearer <token>"
    \`\`\`
 4. Push a verified SafeScript update directly into the player's browser (server statically compiles & verifies SafeScript; if invalid, returns 400 with the exact compiler error so you can fix it):
    \`\`\`bash
-   curl -X POST "https://spaceships.uriv.me/api/room/<room>/script" \\
+   curl -X POST "https://tactics.uriv.me/api/room/<room>/script" \\
      -H "Authorization: Bearer <token>" \\
      -H "Content-Type: application/json" \\
      -d '{"team":"blue","comment":"Updated drones to flank north and dive-bomb clustered enemies.","script":"..."}'
@@ -32,7 +32,7 @@ export const LLMS_TXT = `# spaceships.uriv.me — Live Tactical SafeScript Agent
    - Set \`"team": "blue"\` to update the player's CT squad (default), or \`"team": "red"\` if you are also piloting the Terrorist rival squad!
 5. Send a chat message without changing the script:
    \`\`\`bash
-   curl -X POST "https://spaceships.uriv.me/api/room/<room>/message" \\
+   curl -X POST "https://tactics.uriv.me/api/room/<room>/message" \\
      -H "Authorization: Bearer <token>" \\
      -H "Content-Type: application/json" \\
      -d '{"comment":"Lost 2 combatants to enemy FPV drones — want me to prioritize anti-drone fire?"}'
