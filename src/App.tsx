@@ -6,6 +6,7 @@ import {
   Copy,
   Cpu,
   FastForward,
+  History,
   LogOut,
   Mail,
   Moon,
@@ -55,9 +56,56 @@ type Theme = "light" | "dark";
 type PanelTab = "coach" | "script" | "opponents";
 type OpponentMode = "computer" | "local_llm" | "player";
 
+interface BrainVersion {
+  version: number;
+  label: string;
+  script: string;
+  complexity: string;
+  createdAt: number;
+}
+
 const THEME_STORAGE_KEY = "spaceships-theme";
 const GUEST_FLEET_KEY = "spaceships-guest-fleet-v5";
 const ROOM_STORAGE_KEY = "spaceships-agent-room-v1";
+const BRAIN_HISTORY_KEY = "spaceships-brain-history-v1";
+
+function loadBrainHistory(
+  team: "blue" | "red",
+  fallbackScript: string,
+  fallbackLabel: string,
+): { versions: BrainVersion[]; activeVersion: number } {
+  const initialComplexity = compileShipScript(fallbackScript).compiled?.complexity ?? "O(n)";
+  const initial: BrainVersion = {
+    version: 1,
+    label: fallbackLabel,
+    script: fallbackScript,
+    complexity: initialComplexity,
+    createdAt: Date.now(),
+  };
+  if (typeof window === "undefined") {
+    return { versions: [initial], activeVersion: 1 };
+  }
+  try {
+    const raw = window.localStorage.getItem(`${BRAIN_HISTORY_KEY}-${team}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        versions?: BrainVersion[];
+        activeVersion?: number;
+      };
+      if (Array.isArray(parsed.versions) && parsed.versions.length > 0) {
+        return {
+          versions: parsed.versions,
+          activeVersion:
+            parsed.activeVersion ??
+            parsed.versions[parsed.versions.length - 1].version,
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { versions: [initial], activeVersion: 1 };
+}
 
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "dark";
@@ -119,18 +167,57 @@ export function App() {
   const [activeShareCode, setActiveShareCode] = useState<string | null>(null);
   const [publicFleets, setPublicFleets] = useState<SavedFleet[]>([]);
 
-  // Player (CT / Blue) squad state
+  // Player (CT / Blue) squad state & brain version history
   const initialGuest = useMemo(() => loadGuestFleet(), []);
+  const initialBlueHist = useMemo(
+    () => loadBrainHistory("blue", initialGuest.script, initialGuest.name),
+    [initialGuest],
+  );
+  const initialRedHist = useMemo(
+    () =>
+      loadBrainHistory(
+        "red",
+        COMPUTER_PRESETS[0].script,
+        COMPUTER_PRESETS[0].name,
+      ),
+    [],
+  );
+
   const [fleetName, setFleetName] = useState(initialGuest.name);
-  const [blueScript, setBlueScript] = useState(initialGuest.script);
+  const [blueVersions, setBlueVersions] = useState<BrainVersion[]>(
+    initialBlueHist.versions,
+  );
+  const [blueVersionNum, setBlueVersionNum] = useState<number>(
+    initialBlueHist.activeVersion,
+  );
+  const [blueScript, setBlueScript] = useState(() => {
+    const active = initialBlueHist.versions.find(
+      (v) => v.version === initialBlueHist.activeVersion,
+    );
+    return active?.script ?? initialGuest.script;
+  });
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Opponent (T / Red) squad state
+  // Opponent (T / Red) squad state & brain version history
   const [opponentMode, setOpponentMode] = useState<OpponentMode>("computer");
   const [opponentName, setOpponentName] = useState(COMPUTER_PRESETS[0].name);
   const [opponentFleetId, setOpponentFleetId] = useState<string | null>(null);
-  const [redScript, setRedScript] = useState(COMPUTER_PRESETS[0].script);
+  const [redVersions, setRedVersions] = useState<BrainVersion[]>(
+    initialRedHist.versions,
+  );
+  const [redVersionNum, setRedVersionNum] = useState<number>(
+    initialRedHist.activeVersion,
+  );
+  const [redScript, setRedScript] = useState(() => {
+    const active = initialRedHist.versions.find(
+      (v) => v.version === initialRedHist.activeVersion,
+    );
+    return active?.script ?? COMPUTER_PRESETS[0].script;
+  });
+  const [versionMenuTeam, setVersionMenuTeam] = useState<"blue" | "red" | null>(
+    null,
+  );
 
   // Local LLM Room (chess.uriv.me-style /llms.txt + HTTP polling)
   const [roomInfo, setRoomInfo] = useState<{
@@ -185,6 +272,93 @@ export function App() {
     } catch {
       // ignore
     }
+  };
+
+  // Persist brain version histories locally
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        `${BRAIN_HISTORY_KEY}-blue`,
+        JSON.stringify({ versions: blueVersions, activeVersion: blueVersionNum }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [blueVersions, blueVersionNum]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        `${BRAIN_HISTORY_KEY}-red`,
+        JSON.stringify({ versions: redVersions, activeVersion: redVersionNum }),
+      );
+    } catch {
+      // ignore
+    }
+  }, [redVersions, redVersionNum]);
+
+  const pushBrainVersion = useCallback(
+    (team: "blue" | "red", script: string, label: string) => {
+      const check = compileShipScript(script);
+      if (!check.ok || !check.compiled) return;
+      const complexity = check.compiled.complexity;
+
+      if (team === "blue") {
+        setBlueVersions((prev) => {
+          const existing = prev.find((v) => v.script === script);
+          if (existing) {
+            setBlueVersionNum(existing.version);
+            return prev;
+          }
+          const nextNum = (prev[prev.length - 1]?.version ?? 0) + 1;
+          setBlueVersionNum(nextNum);
+          return [
+            ...prev.slice(-19),
+            {
+              version: nextNum,
+              label: label.slice(0, 48),
+              script,
+              complexity,
+              createdAt: Date.now(),
+            },
+          ];
+        });
+        setBlueScript(script);
+      } else {
+        setRedVersions((prev) => {
+          const existing = prev.find((v) => v.script === script);
+          if (existing) {
+            setRedVersionNum(existing.version);
+            return prev;
+          }
+          const nextNum = (prev[prev.length - 1]?.version ?? 0) + 1;
+          setRedVersionNum(nextNum);
+          return [
+            ...prev.slice(-19),
+            {
+              version: nextNum,
+              label: label.slice(0, 48),
+              script,
+              complexity,
+              createdAt: Date.now(),
+            },
+          ];
+        });
+        setRedScript(script);
+      }
+    },
+    [],
+  );
+
+  const restoreBrainVersion = (team: "blue" | "red", v: BrainVersion) => {
+    if (team === "blue") {
+      setBlueVersionNum(v.version);
+      setBlueScript(v.script);
+    } else {
+      setRedVersionNum(v.version);
+      setRedScript(v.script);
+    }
+    setVersionMenuTeam(null);
   };
 
   // Persist guest squad locally
@@ -281,19 +455,33 @@ export function App() {
         state.blueScript !== blueScript &&
         compileShipScript(state.blueScript).ok
       ) {
-        setBlueScript(state.blueScript);
+        const lastAgentMsg = [...state.messages]
+          .reverse()
+          .find((m) => m.role === "agent");
+        pushBrainVersion(
+          "blue",
+          state.blueScript,
+          lastAgentMsg?.text.slice(0, 36) || "LLM update",
+        );
       }
       if (
         state.redScript &&
         state.redScript !== redScript &&
         compileShipScript(state.redScript).ok
       ) {
-        setRedScript(state.redScript);
+        const lastAgentMsg = [...state.messages]
+          .reverse()
+          .find((m) => m.role === "agent");
+        pushBrainVersion(
+          "red",
+          state.redScript,
+          lastAgentMsg?.text.slice(0, 36) || "Rival LLM update",
+        );
       }
     }, 1500);
 
     return () => window.clearInterval(timer);
-  }, [roomInfo, blueScript, redScript]);
+  }, [roomInfo, blueScript, redScript, pushBrainVersion]);
 
   // Load account, public ladder, and /challenge/:code URL
   useEffect(() => {
@@ -457,6 +645,7 @@ export function App() {
 
   const handleSaveFleet = async () => {
     if (!blueCompile.ok) return;
+    pushBrainVersion("blue", blueScript, `${fleetName} (manual)`);
     setSaveStatus("Saving...");
     try {
       const saved = await saveFleetToServer({
@@ -534,7 +723,7 @@ export function App() {
     setOpponentMode(mode);
     setOpponentName(name);
     setOpponentFleetId(fleetId);
-    setRedScript(script);
+    pushBrainVersion("red", script, name);
     simRef.current.setScripts(blueScript, script);
     simRef.current.reset(1);
     lastRecordedRoundRef.current = 0;
@@ -646,28 +835,114 @@ export function App() {
                   R{snapshot.round}
                 </span>
 
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-sky-600 dark:text-sky-400">
+                <div className="flex items-center gap-2 relative">
+                  <div className="inline-flex items-center gap-1.5 font-medium text-sky-600 dark:text-sky-400">
                     <span className="w-2 h-2 rounded-full bg-sky-500" />
-                    <span className="truncate max-w-[100px]">{fleetName}</span>
+                    <span className="truncate max-w-[110px]">{fleetName}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVersionMenuTeam((cur) =>
+                          cur === "blue" ? null : "blue",
+                        )
+                      }
+                      title="Switch CT brain version"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 font-mono-code text-[11px] transition-colors cursor-pointer"
+                    >
+                      <History className="w-2.5 h-2.5" />
+                      <span>v{blueVersionNum}</span>
+                    </button>
                     <span className="font-mono-code">
                       {snapshot.blueStats.combatantsAlive}c·
                       {snapshot.blueStats.dronesAlive}d
                     </span>
-                  </span>
+                  </div>
                   <span className="text-neutral-300 dark:text-neutral-700">
                     vs
                   </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                  <div className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
                     <span className="w-2 h-2 rounded-full bg-amber-500" />
-                    <span className="truncate max-w-[100px]">
+                    <span className="truncate max-w-[110px]">
                       {opponentName}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVersionMenuTeam((cur) =>
+                          cur === "red" ? null : "red",
+                        )
+                      }
+                      title="Switch T brain version"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 font-mono-code text-[11px] transition-colors cursor-pointer"
+                    >
+                      <History className="w-2.5 h-2.5" />
+                      <span>v{redVersionNum}</span>
+                    </button>
                     <span className="font-mono-code">
                       {snapshot.redStats.combatantsAlive}c·
                       {snapshot.redStats.dronesAlive}d
                     </span>
-                  </span>
+                  </div>
+
+                  {/* Brain Version Switcher Popover */}
+                  {versionMenuTeam && (
+                    <div className="absolute left-0 top-8 z-30 w-72 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141414] shadow-2xl p-2.5 space-y-1.5 animate-msg">
+                      <div className="px-2 py-1 flex items-center justify-between text-[11px] font-mono-code text-neutral-400">
+                        <span>
+                          {versionMenuTeam === "blue"
+                            ? "CT Brain Versions"
+                            : "T Brain Versions"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setVersionMenuTeam(null)}
+                          className="hover:text-black dark:hover:text-white cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto space-y-1">
+                        {[
+                          ...(versionMenuTeam === "blue"
+                            ? blueVersions
+                            : redVersions),
+                        ]
+                          .reverse()
+                          .map((v) => {
+                            const active =
+                              (versionMenuTeam === "blue"
+                                ? blueVersionNum
+                                : redVersionNum) === v.version;
+                            return (
+                              <button
+                                key={v.version}
+                                type="button"
+                                onClick={() =>
+                                  restoreBrainVersion(versionMenuTeam, v)
+                                }
+                                className={`w-full text-left px-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                  active
+                                    ? "bg-black text-white dark:bg-white dark:text-[#0a0a0a]"
+                                    : "hover:bg-neutral-100 dark:hover:bg-neutral-900 text-neutral-700 dark:text-neutral-200"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-mono-code font-semibold">
+                                    v{v.version}{" "}
+                                    <span className="font-sans font-normal opacity-80">
+                                      · {v.label}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="font-mono-code text-[10px] opacity-70 shrink-0">
+                                  {active ? "Active" : "Restore"}
+                                </span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <span className="hidden sm:inline font-mono-code text-neutral-400 dark:text-neutral-500">

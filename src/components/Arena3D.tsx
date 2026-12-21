@@ -123,38 +123,147 @@ function createDroneMesh(colorHex: number): {
   return { group, rotors };
 }
 
+function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d")!;
+
+  // Arid earth / dusty tarmac base
+  ctx.fillStyle = isDark ? "#26282b" : "#b8ad9b";
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Fine mineral / soil noise grain
+  let s = 1337;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < 4200; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const r = 1 + rand() * 3.5;
+    const dark = rand() > 0.5;
+    ctx.fillStyle = dark
+      ? isDark
+        ? "rgba(10,12,16,0.22)"
+        : "rgba(92,80,64,0.16)"
+      : isDark
+        ? "rgba(85,82,74,0.14)"
+        : "rgba(230,220,200,0.18)";
+    ctx.fillRect(x, y, r, r);
+  }
+
+  // Subtle concrete paving joint lines
+  ctx.strokeStyle = isDark ? "rgba(255,255,255,0.035)" : "rgba(60,52,42,0.08)";
+  ctx.lineWidth = 1;
+  for (let p = 0; p < 512; p += 64) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(512, p);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  return tex;
+}
+
+function createConcreteTexture(isDark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = isDark ? "#5b6068" : "#aba396";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle weathered concrete panels & window slits
+  for (let y = 0; y < 256; y += 32) {
+    ctx.fillStyle = y % 64 === 0 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.04)";
+    ctx.fillRect(0, y, 256, 2);
+  }
+  ctx.fillStyle = isDark ? "rgba(15,20,28,0.55)" : "rgba(45,50,58,0.45)";
+  for (let row = 44; row < 210; row += 76) {
+    for (let col = 20; col < 230; col += 48) {
+      ctx.fillRect(col, row, 24, 18);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function createContainerTexture(baseHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = baseHex;
+  ctx.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 8) {
+    ctx.fillStyle = "rgba(0,0,0,0.18)";
+    ctx.fillRect(x, 0, 3, 128);
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.fillRect(x + 3, 0, 2, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 function buildCompoundMeshes(
   structures: ArenaStructure[],
   isDark: boolean,
 ): THREE.Group {
   const group = new THREE.Group();
 
+  const concreteTex = createConcreteTexture(isDark);
   const buildingMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x475569 : 0x94a3b8,
-    roughness: 0.88,
-    metalness: 0.08,
+    map: concreteTex,
+    roughness: 0.9,
+    metalness: 0.05,
   });
   const roofMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x334155 : 0x64748b,
-    roughness: 0.92,
+    color: isDark ? 0x383c42 : 0x7a756c,
+    roughness: 0.95,
+  });
+  const parapetMat = new THREE.MeshStandardMaterial({
+    color: isDark ? 0x565c64 : 0xa59d90,
+    roughness: 0.9,
   });
   const wallMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x525a66 : 0x9ca3af,
-    roughness: 0.92,
+    color: isDark ? 0x64686e : 0x9e978b,
+    roughness: 0.94,
   });
-  const crateMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x4d5d4e : 0x6b7c68,
-    roughness: 0.82,
-    metalness: 0.15,
+  const oliveCrateMat = new THREE.MeshStandardMaterial({
+    map: createContainerTexture(isDark ? "#4a5948" : "#5d6e58"),
+    roughness: 0.78,
+    metalness: 0.22,
+  });
+  const rustCrateMat = new THREE.MeshStandardMaterial({
+    map: createContainerTexture(isDark ? "#6b483d" : "#875849"),
+    roughness: 0.8,
+    metalness: 0.2,
   });
 
-  for (const st of structures) {
+  structures.forEach((st, idx) => {
     const mat =
       st.kind === "building"
         ? buildingMat
         : st.kind === "wall"
           ? wallMat
-          : crateMat;
+          : idx % 2 === 0
+            ? oliveCrateMat
+            : rustCrateMat;
 
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(st.w, st.height, st.h),
@@ -166,26 +275,85 @@ function buildCompoundMeshes(
     group.add(mesh);
 
     if (st.kind === "building") {
-      // Recessed roof slab + subtle HVAC unit
+      // Dark gravel roof + raised parapet walls + rooftop HVAC & comms mast
       const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(st.w - 16, 4, st.h - 16),
+        new THREE.BoxGeometry(st.w - 14, 3, st.h - 14),
         roofMat,
       );
       roof.position.set(st.pos[0], st.height + 1.5, st.pos[1]);
       roof.receiveShadow = true;
       group.add(roof);
 
+      const pH = 7;
+      const pT = 7;
+      const pN = new THREE.Mesh(new THREE.BoxGeometry(st.w, pH, pT), parapetMat);
+      pN.position.set(st.pos[0], st.height + pH / 2, st.pos[1] - st.h / 2 + pT / 2);
+      const pS = pN.clone();
+      pS.position.z = st.pos[1] + st.h / 2 - pT / 2;
+      const pW = new THREE.Mesh(new THREE.BoxGeometry(pT, pH, st.h), parapetMat);
+      pW.position.set(st.pos[0] - st.w / 2 + pT / 2, st.height + pH / 2, st.pos[1]);
+      const pE = pW.clone();
+      pE.position.x = st.pos[0] + st.w / 2 - pT / 2;
+      group.add(pN, pS, pW, pE);
+
       const hvac = new THREE.Mesh(
-        new THREE.BoxGeometry(34, 14, 24),
+        new THREE.BoxGeometry(36, 14, 24),
         wallMat,
       );
       hvac.position.set(
-        st.pos[0] - st.w * 0.25,
+        st.pos[0] - st.w * 0.24,
         st.height + 9,
-        st.pos[1] - st.h * 0.18,
+        st.pos[1] - st.h * 0.16,
       );
       hvac.castShadow = true;
       group.add(hvac);
+
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.2, 1.8, 36, 6),
+        wallMat,
+      );
+      mast.position.set(
+        st.pos[0] + st.w * 0.3,
+        st.height + 18,
+        st.pos[1] + st.h * 0.2,
+      );
+      group.add(mast);
+    }
+  });
+
+  // Subtle decorative arid scrub & boulders around outer perimeter for Earth realism
+  const bushMat = new THREE.MeshStandardMaterial({
+    color: isDark ? 0x354032 : 0x5c6b4d,
+    roughness: 0.95,
+  });
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: isDark ? 0x45423d : 0x877e71,
+    roughness: 0.95,
+    flatShading: true,
+  });
+  for (let i = 0; i < 34; i++) {
+    const angle = (i / 34) * Math.PI * 2 + (i % 3) * 0.12;
+    const dist = ARENA_RADIUS + 45 + (i % 5) * 95;
+    const x = Math.cos(angle) * dist;
+    const z = Math.sin(angle) * dist;
+    if (i % 2 === 0) {
+      const bush = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(14 + (i % 4) * 6, 1),
+        bushMat,
+      );
+      bush.scale.set(1.2, 0.7, 1.1);
+      bush.position.set(x, 7, z);
+      bush.castShadow = true;
+      group.add(bush);
+    } else {
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(12 + (i % 3) * 7, 0),
+        rockMat,
+      );
+      rock.scale.set(1.3, 0.65, 1.0);
+      rock.position.set(x, 5, z);
+      rock.castShadow = true;
+      group.add(rock);
     }
   }
 
@@ -260,11 +428,12 @@ export function Arena3D({
     scene.add(sun);
 
     // Earth terrain plain outside operational perimeter
+    const terrainTex = createTerrainTexture(isDark);
     const outerGround = new THREE.Mesh(
       new THREE.PlaneGeometry(12000, 12000),
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x181d25 : 0xc4ccd6,
-        roughness: 0.96,
+        color: isDark ? 0x1b1d20 : 0xa99c87,
+        roughness: 0.97,
       }),
     );
     outerGround.rotation.x = -Math.PI / 2;
@@ -272,30 +441,42 @@ export function Arena3D({
     outerGround.receiveShadow = true;
     scene.add(outerGround);
 
-    // Circular urban operational zone tarmac
+    // Circular urban operational zone with textured arid earth/concrete
     const arenaDisc = new THREE.Mesh(
       new THREE.CircleGeometry(ARENA_RADIUS, 72),
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x222833 : 0xdbe1e8,
-        roughness: 0.92,
+        map: terrainTex,
+        roughness: 0.94,
       }),
     );
     arenaDisc.rotation.x = -Math.PI / 2;
     arenaDisc.receiveShadow = true;
     scene.add(arenaDisc);
 
-    // Subtle mid asphalt road strip
+    // Weathered mid asphalt road strip with center dashes
     const midRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(ARENA_RADIUS * 1.85, 96),
+      new THREE.PlaneGeometry(ARENA_RADIUS * 1.9, 104),
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x1c212b : 0xcbd2dc,
-        roughness: 0.95,
+        color: isDark ? 0x1a1d22 : 0x5c5b59,
+        roughness: 0.96,
       }),
     );
     midRoad.rotation.x = -Math.PI / 2;
     midRoad.position.y = 0.5;
     midRoad.receiveShadow = true;
     scene.add(midRoad);
+
+    const dashMat = new THREE.MeshBasicMaterial({
+      color: isDark ? 0x9ca3af : 0xe5dec9,
+      transparent: true,
+      opacity: 0.35,
+    });
+    for (let dx = -920; dx <= 920; dx += 110) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(52, 6), dashMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(dx, 0.9, 0);
+      scene.add(dash);
+    }
 
     // Subtle 200u tactical grid on the Earth ground plane
     const grid = new THREE.GridHelper(
