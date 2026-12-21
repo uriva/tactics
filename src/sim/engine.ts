@@ -1286,11 +1286,15 @@ export class BattleSimulation {
 
       // Collision:
       // - Combatants walk through ground-floor doorways and stay contained on upper floors.
-      // - Drones fly in full 3D: soar OVER buildings when altitude > st.height + 6, weave around below!
+      // - Drones fly in full 3D: rooftops above (floors - 1) * FLOOR_HEIGHT are OPEN AIR so drones can dive-bomb rooftop snipers!
       for (const st of this.structures) {
         if (st.kind === "building") {
           if (isDrone) {
-            if (unit.altitude <= st.height + 6) {
+            const floors = st.floors ?? 1;
+            const fh = st.floorHeight ?? FLOOR_HEIGHT;
+            const enclosedTop =
+              floors >= 2 ? (floors - 1) * fh + 6 : st.height + 6;
+            if (unit.altitude <= enclosedTop) {
               resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
                 cx: st.pos[0],
                 cy: st.pos[1],
@@ -1664,7 +1668,15 @@ export class BattleSimulation {
           }
 
           const sensedStructures = this.structures
-            .filter((st) => !isDrone || st.height >= unit.altitude - 6)
+            .filter((st) => {
+              if (!isDrone) return true;
+              if (st.kind === "building" && (st.floors ?? 1) >= 2) {
+                const enclosedTop =
+                  ((st.floors ?? 2) - 1) * (st.floorHeight ?? FLOOR_HEIGHT) + 6;
+                return enclosedTop >= unit.altitude - 4;
+              }
+              return st.height >= unit.altitude - 6;
+            })
             .map((st) => ({
               id: st.id,
               name: st.name,

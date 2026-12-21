@@ -76,7 +76,11 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       for (const st of snap.structures) {
         if (st.kind === "building") {
           if (unit.role === "drone") {
-            if (st.height < unit.altitude) continue;
+            const enclosedTop =
+              (st.floors ?? 1) >= 2
+                ? ((st.floors ?? 2) - 1) * (st.floorHeight ?? FLOOR_HEIGHT) + 6
+                : st.height + 6;
+            if (unit.altitude > enclosedTop) continue;
             const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
             const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
             expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
@@ -286,5 +290,17 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
     }
     expect(drone.altitude).toBeLessThan(50);
+
+    // Verify a drone can enter the open airspace directly above a 3-story rooftop (Floor 2 = 112u)
+    const tower = sim.structures.find((s) => s.kind === "building" && s.floors === 3)!;
+    expect(tower).toBeDefined();
+    drone.pos = [tower.pos[0], tower.pos[1]];
+    drone.altitude = 130; // sniper height on Floor 2 (112 + 18)
+    drone.targetAltitude = 130;
+    drone.vel = [0, 0];
+    sim.stepFrame(0.025, false);
+    // Must NOT be shoved outside the building footprint while diving onto the open rooftop!
+    expect(Math.abs(drone.pos[0] - tower.pos[0])).toBeLessThan(5);
+    expect(Math.abs(drone.pos[1] - tower.pos[1])).toBeLessThan(5);
   });
 });
