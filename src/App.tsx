@@ -7,6 +7,7 @@ import {
   Cpu,
   FastForward,
   History,
+  Info,
   LogOut,
   Mail,
   Moon,
@@ -25,6 +26,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { AboutPage } from "./components/AboutPage.tsx";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import { radioTts } from "./lib/radioTts.ts";
@@ -175,9 +177,32 @@ function formatTime(sec: number): string {
 }
 
 export function App() {
+  const [page, setPage] = useState<"arena" | "about">(() =>
+    typeof window !== "undefined" && /^\/about\/?$/i.test(window.location.pathname)
+      ? "about"
+      : "arena",
+  );
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [tab, setTab] = useState<PanelTab>("coach");
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+
+  const navigateTo = useCallback((next: "arena" | "about") => {
+    setPage(next);
+    if (typeof window !== "undefined") {
+      const targetPath = next === "about" ? "/about" : "/";
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, "", targetPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPage(/^\/about\/?$/i.test(window.location.pathname) ? "about" : "arena");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Account & saved squads
   const [account, setAccount] = useState<AccountInfo | null>(null);
@@ -826,7 +851,14 @@ export function App() {
       {/* Header — full-width responsive landscape */}
       <header className="w-full px-4 sm:px-6 pt-3.5 pb-2.5 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <a href="/" className="inline-flex items-center gap-2 shrink-0">
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo("arena");
+            }}
+            className="inline-flex items-center gap-2 shrink-0"
+          >
             <img
               src="/favicon.svg"
               alt="Tactics"
@@ -857,6 +889,19 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigateTo(page === "about" ? "arena" : "about")}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+              page === "about"
+                ? "border-black dark:border-white bg-black text-white dark:bg-white dark:text-[#0a0a0a]"
+                : "border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-neutral-600 dark:text-neutral-300 hover:text-black dark:hover:text-white"
+            }`}
+          >
+            <Info className="w-3 h-3" />
+            <span>About</span>
+          </button>
+
           <a
             href="/llms.txt"
             target="_blank"
@@ -922,7 +967,10 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Workspace — full-bleed landscape on large screens */}
+      {/* Main Workspace or About Page */}
+      {page === "about" ? (
+        <AboutPage onBack={() => navigateTo("arena")} />
+      ) : (
       <main className="flex-1 min-h-0 w-full px-4 sm:px-6 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column: Full-height Tilted 3D Earth Battlefield */}
         <section className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0">
@@ -1693,6 +1741,7 @@ export function App() {
           )}
         </section>
       </main>
+      )}
 
       <EmailModal
         open={emailModalOpen}
