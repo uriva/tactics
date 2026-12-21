@@ -87,6 +87,7 @@ const THEME_STORAGE_KEY = "spaceships-theme";
 const GUEST_FLEET_KEY = "spaceships-guest-fleet-v5";
 const ROOM_STORAGE_KEY = "spaceships-agent-room-v1";
 const BRAIN_HISTORY_KEY = "spaceships-brain-history-v1";
+const SEEN_LANDING_KEY = "tactics-seen-landing-v1";
 
 function loadBrainHistory(
   team: "blue" | "red",
@@ -189,17 +190,44 @@ function formatTime(sec: number): string {
 }
 
 export function App() {
-  const [page, setPage] = useState<"arena" | "about">(() =>
-    typeof window !== "undefined" && /^\/about\/?$/i.test(window.location.pathname)
-      ? "about"
-      : "arena",
-  );
+  const [hasVisitedArena, setHasVisitedArena] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return (
+        window.localStorage.getItem(SEEN_LANDING_KEY) === "1" ||
+        Boolean(window.localStorage.getItem(ROOM_STORAGE_KEY))
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [page, setPage] = useState<"arena" | "about">(() => {
+    if (typeof window === "undefined") return "arena";
+    if (/^\/about\/?$/i.test(window.location.pathname)) return "about";
+    if (/^\/challenge\//i.test(window.location.pathname)) return "arena";
+    try {
+      const seen =
+        window.localStorage.getItem(SEEN_LANDING_KEY) === "1" ||
+        Boolean(window.localStorage.getItem(ROOM_STORAGE_KEY));
+      return seen ? "arena" : "about";
+    } catch {
+      return "arena";
+    }
+  });
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [tab, setTab] = useState<PanelTab>("coach");
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const navigateTo = useCallback((next: "arena" | "about") => {
     setPage(next);
+    if (next === "arena") {
+      setHasVisitedArena(true);
+      try {
+        window.localStorage.setItem(SEEN_LANDING_KEY, "1");
+      } catch {
+        // ignore
+      }
+    }
     if (typeof window !== "undefined") {
       const targetPath = next === "about" ? "/about" : "/";
       if (window.location.pathname !== targetPath) {
@@ -989,9 +1017,12 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Workspace or About Page */}
+      {/* Main Workspace or Landing/About Page */}
       {page === "about" ? (
-        <AboutPage onBack={() => navigateTo("arena")} />
+        <AboutPage
+          onEnterArena={() => navigateTo("arena")}
+          hasVisitedArena={hasVisitedArena}
+        />
       ) : (
       <main className="flex-1 min-h-0 w-full px-4 sm:px-6 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column: Full-height Tilted 3D Earth Battlefield */}
