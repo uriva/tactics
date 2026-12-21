@@ -996,7 +996,7 @@ export function Arena3D({
 
     const onPointerDown = (e: PointerEvent) => {
       dragging = true;
-      isPanning = e.button === 2 || e.shiftKey;
+      isPanning = e.button === 0 && !e.shiftKey;
       downPos = { x: e.clientX, y: e.clientY };
       lastPos = { x: e.clientX, y: e.clientY };
     };

@@ -1199,7 +1199,7 @@ export function App() {
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
                 <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
-                  Drag to orbit · Right-drag to pan · Scroll to zoom · Click unit
+                  Drag to pan · Right-drag to rotate · Scroll to zoom · Click unit
                 </div>
               </div>
 
