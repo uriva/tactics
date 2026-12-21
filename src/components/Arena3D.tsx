@@ -21,6 +21,7 @@ interface Arena3DProps {
   onSelectShip: (shipId: string | null) => void;
   onFrameUiSync: () => void;
   speedMultiplier: number;
+  silent?: boolean;
 }
 
 interface CombatantRig {
@@ -1011,14 +1012,17 @@ export function Arena3D({
   onSelectShip,
   onFrameUiSync,
   speedMultiplier,
+  silent = false,
 }: Arena3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const speedRef = useRef(speedMultiplier);
+  const silentRef = useRef(silent);
   const selectedRef = useRef(selectedShipId);
   const onSelectRef = useRef(onSelectShip);
   const onSyncRef = useRef(onFrameUiSync);
 
   speedRef.current = speedMultiplier;
+  silentRef.current = silent;
   selectedRef.current = selectedShipId;
   onSelectRef.current = onSelectShip;
   onSyncRef.current = onFrameUiSync;
@@ -1698,7 +1702,9 @@ export function Arena3D({
               sim.stepFrame(dt);
             }
           }
-          combatSfx.ingest(sim);
+          if (!silentRef.current) {
+            combatSfx.ingest(sim);
+          }
         }
 
         // Rebuild 3D terrain & compound meshes automatically whenever map or round changes

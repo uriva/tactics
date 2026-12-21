@@ -1100,6 +1100,7 @@ export function App() {
         <AboutPage
           onEnterArena={() => navigateTo("arena")}
           hasVisitedArena={hasVisitedArena}
+          theme={theme}
         />
       ) : (
       <main className="flex-1 min-h-0 w-full px-4 sm:px-6 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
