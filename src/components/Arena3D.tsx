@@ -27,6 +27,7 @@ interface CombatantRig {
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
   weaponGroup: THREE.Group;
+  xrayGroup: THREE.Group;
 }
 
 function createCombatantMesh(
@@ -244,7 +245,55 @@ function createCombatantMesh(
 
   group.add(weaponGroup);
 
-  return { group, leftLeg, rightLeg, weaponGroup };
+  // X-ray silhouette & crisp outline visible ONLY when occluded behind building walls/roofs (GreaterDepth)
+  const xrayGroup = new THREE.Group();
+  const outlineHex = teamHex === 0x38bdf8 ? 0x7dd3fc : 0xfca5a5;
+  const xrayFillMat = new THREE.MeshBasicMaterial({
+    color: teamHex,
+    transparent: true,
+    opacity: 0.34,
+    depthTest: true,
+    depthFunc: THREE.GreaterDepth,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+  const xrayEdgeMat = new THREE.LineBasicMaterial({
+    color: outlineHex,
+    transparent: true,
+    opacity: 0.95,
+    depthTest: true,
+    depthFunc: THREE.GreaterDepth,
+    depthWrite: false,
+  });
+
+  const addXrayPart = (
+    geo: THREE.BufferGeometry,
+    x: number,
+    y: number,
+    z: number,
+  ) => {
+    const fill = new THREE.Mesh(geo, xrayFillMat);
+    fill.position.set(x, y, z);
+    fill.renderOrder = 20;
+    xrayGroup.add(fill);
+
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      xrayEdgeMat,
+    );
+    edges.position.set(x, y, z);
+    edges.renderOrder = 21;
+    xrayGroup.add(edges);
+  };
+
+  addXrayPart(new THREE.BoxGeometry(10.4, 10.4, 10.4), 0, 29.8, 0); // helmet/head
+  addXrayPart(new THREE.BoxGeometry(15.6, 13.6, 9.6), 0, 20.4, 0); // torso + shoulders
+  addXrayPart(new THREE.BoxGeometry(5.2, 13.4, 6.4), -3.2, 6.7, 0); // left leg
+  addXrayPart(new THREE.BoxGeometry(5.2, 13.4, 6.4), 3.2, 6.7, 0); // right leg
+
+  group.add(xrayGroup);
+
+  return { group, leftLeg, rightLeg, weaponGroup, xrayGroup };
 }
 
 function createDroneMesh(colorHex: number): {
@@ -1090,6 +1139,7 @@ export function Arena3D({
         leftLeg: THREE.Group | null;
         rightLeg: THREE.Group | null;
         weaponGroup: THREE.Group | null;
+        xrayGroup: THREE.Group | null;
         rotors: THREE.Mesh[];
         droneBeacon: THREE.Mesh | null;
         corpseDecal: THREE.Mesh;
@@ -1248,6 +1298,7 @@ export function Arena3D({
       let leftLeg: THREE.Group | null = null;
       let rightLeg: THREE.Group | null = null;
       let weaponGroup: THREE.Group | null = null;
+      let xrayGroup: THREE.Group | null = null;
       let rotors: THREE.Mesh[] = [];
       let droneBeacon: THREE.Mesh | null = null;
       if (unit.role === "drone") {
@@ -1262,6 +1313,7 @@ export function Arena3D({
         leftLeg = rig.leftLeg;
         rightLeg = rig.rightLeg;
         weaponGroup = rig.weaponGroup;
+        xrayGroup = rig.xrayGroup;
       }
       group.userData.unitId = unit.id;
       scene.add(group);
@@ -1339,6 +1391,7 @@ export function Arena3D({
         leftLeg,
         rightLeg,
         weaponGroup,
+        xrayGroup,
         rotors,
         droneBeacon,
         corpseDecal,
@@ -1393,6 +1446,7 @@ export function Arena3D({
           entry.reloadBar.visible = isReloading;
 
           if (!unit.alive) {
+            if (entry.xrayGroup) entry.xrayGroup.visible = false;
             if (unit.role === "combatant") {
               // Fallen soldier corpse lying on the ground/floor where they died
               entry.group.visible = true;
@@ -1439,6 +1493,7 @@ export function Arena3D({
           }
 
           entry.group.visible = true;
+          if (entry.xrayGroup) entry.xrayGroup.visible = true;
           if (entry.droneBeacon) entry.droneBeacon.visible = true;
           entry.corpseDecal.visible = false;
           entry.group.rotation.x = 0;
