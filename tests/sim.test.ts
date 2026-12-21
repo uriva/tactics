@@ -213,6 +213,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     `;
     const sim = new BattleSimulation(sprintScript, sprintScript);
+    sim.structures = [];
     sim.start();
     const unit = sim.ships.find((s) => s.id === "blue-c1")!;
     expect(unit.stamina).toBe(100);
@@ -251,6 +252,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     `;
     const sim = new BattleSimulation(crouchScript, crouchScript);
+    sim.structures = [];
     sim.start();
     const unit = sim.ships.find((s) => s.id === "blue-c1")!;
 

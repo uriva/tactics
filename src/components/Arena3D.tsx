@@ -7,6 +7,7 @@ import {
   SENSOR_RANGE,
   getBuildingWallSegments,
   sampleTerrainHeight,
+  segmentBlockedByStructure3D,
   type BattleSimulation,
 } from "../sim/engine.ts";
 import { getMapVisualTheme, type MapId } from "../sim/maps.ts";
@@ -245,24 +246,22 @@ function createCombatantMesh(
 
   group.add(weaponGroup);
 
-  // X-ray silhouette & crisp outline visible ONLY when occluded behind building walls/roofs (GreaterDepth)
+  // X-ray silhouette & crisp outline — toggled visible ONLY when occluded from the camera by a building/wall/crate
   const xrayGroup = new THREE.Group();
+  xrayGroup.visible = false;
   const outlineHex = teamHex === 0x38bdf8 ? 0x7dd3fc : 0xfca5a5;
   const xrayFillMat = new THREE.MeshBasicMaterial({
     color: teamHex,
     transparent: true,
-    opacity: 0.34,
-    depthTest: true,
-    depthFunc: THREE.GreaterDepth,
+    opacity: 0.28,
+    depthTest: false,
     depthWrite: false,
-    side: THREE.FrontSide,
   });
   const xrayEdgeMat = new THREE.LineBasicMaterial({
     color: outlineHex,
     transparent: true,
-    opacity: 0.95,
-    depthTest: true,
-    depthFunc: THREE.GreaterDepth,
+    opacity: 0.9,
+    depthTest: false,
     depthWrite: false,
   });
 
@@ -1503,7 +1502,19 @@ export function Arena3D({
           }
 
           entry.group.visible = true;
-          if (entry.xrayGroup) entry.xrayGroup.visible = true;
+          if (entry.xrayGroup) {
+            const cam2d: [number, number] = [camera.position.x, camera.position.z];
+            const occludedFromCam = sim.structures.some((st) =>
+              segmentBlockedByStructure3D(
+                cam2d,
+                camera.position.y,
+                unit.pos,
+                unit.altitude + 18,
+                st,
+              ),
+            );
+            entry.xrayGroup.visible = occludedFromCam;
+          }
           if (entry.droneBeacon) entry.droneBeacon.visible = true;
           entry.corpseDecal.visible = false;
           entry.group.rotation.x = 0;

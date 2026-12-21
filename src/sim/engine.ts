@@ -789,7 +789,7 @@ function segmentBlockedByTerrain(
   return false;
 }
 
-function segmentBlockedByStructure3D(
+export function segmentBlockedByStructure3D(
   a: Vec2,
   az: number,
   b: Vec2,
