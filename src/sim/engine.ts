@@ -26,6 +26,9 @@ export const COMBATANTS_PER_TEAM = 15;
 export const DRONES_PER_TEAM = 9;
 export const ROUND_DURATION_SEC = 180;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
+const STALEMATE_MIN_ELAPSED_SEC = 25;
+const STALEMATE_NO_ACTION_SEC = 20; // end if no shots/grenades/damage for 20s
+const STALEMATE_CAMPING_SEC = 14; // end even sooner if no damage for 14s and units barely moving
 
 // Building & multi-floor constants (1m ≈ 19.4u; combatant height ≈ 35u)
 export const FLOOR_HEIGHT = 56;
@@ -1008,6 +1011,9 @@ export class BattleSimulation {
   private aiAccum = 0;
   private aiBusy = false;
   private nextId = 1;
+  private lastActionSec = 0;
+  private lastDamageSec = 0;
+  private lowMovementSec = 0;
 
   structures: ArenaStructure[] = [];
   ships: ShipState[] = [];
@@ -1051,6 +1057,9 @@ export class BattleSimulation {
     this.tick = 0;
     this.aiAccum = 0;
     this.aiBusy = false;
+    this.lastActionSec = 0;
+    this.lastDamageSec = 0;
+    this.lowMovementSec = 0;
     this.ships = [...spawnTeamUnits("blue"), ...spawnTeamUnits("red")];
     this.structures = createCompoundStructures(this.ships);
     this.projectiles = [];
@@ -1110,6 +1119,8 @@ export class BattleSimulation {
         target.hp = Math.max(0, target.hp - dmg);
         drone.damageDealt += dmg;
         drone.shotsHit += 1;
+        this.lastActionSec = this.elapsed;
+        this.lastDamageSec = this.elapsed;
         if (target.hp <= 0) {
           target.alive = false;
           drone.kills += 1;
@@ -1143,6 +1154,8 @@ export class BattleSimulation {
         const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
         const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff);
         target.hp = Math.max(0, target.hp - dmg);
+        this.lastActionSec = this.elapsed;
+        this.lastDamageSec = this.elapsed;
         if (owner) {
           owner.damageDealt += dmg;
           owner.shotsHit += 1;
@@ -1426,6 +1439,8 @@ export class BattleSimulation {
         if (d <= unit.radius + 7 && Math.abs(p.altitude - unitCenterAlt) <= verticalTol) {
           hit = true;
           unit.hp = Math.max(0, unit.hp - BULLET_DAMAGE);
+          this.lastActionSec = this.elapsed;
+          this.lastDamageSec = this.elapsed;
           const owner = this.ships.find((s) => s.id === p.ownerId);
           if (owner) {
             owner.shotsHit += 1;
@@ -1542,12 +1557,51 @@ export class BattleSimulation {
       return r.age < r.maxAge;
     });
 
-    // 5. Win check
-    const blueAlive = this.ships.filter((s) => s.team === "blue" && s.alive).length;
-    const redAlive = this.ships.filter((s) => s.team === "red" && s.alive).length;
+    // 5. Win & stalemate check
+    const livingShips = this.ships.filter((s) => s.alive);
+    const blueAlive = livingShips.filter((s) => s.team === "blue").length;
+    const redAlive = livingShips.filter((s) => s.team === "red").length;
 
-    if (blueAlive === 0 || redAlive === 0 || this.elapsed >= ROUND_DURATION_SEC) {
-      this.finishRound();
+    if (livingShips.length > 0) {
+      const avgSpeed =
+        livingShips.reduce((sum, u) => sum + vecLen(u.vel), 0) /
+        livingShips.length;
+      if (avgSpeed < 26) {
+        this.lowMovementSec += dt;
+      } else {
+        this.lowMovementSec = Math.max(0, this.lowMovementSec - dt * 2);
+      }
+    }
+
+    const noWeaponsLeft =
+      livingShips.length > 0 &&
+      this.projectiles.length === 0 &&
+      this.grenades.length === 0 &&
+      !livingShips.some(
+        (u) =>
+          u.role === "drone" ||
+          u.ammo > 0 ||
+          u.reserveAmmo > 0 ||
+          u.grenades > 0,
+      );
+
+    const noActionStalemate =
+      this.elapsed >= STALEMATE_MIN_ELAPSED_SEC &&
+      this.elapsed - this.lastActionSec >= STALEMATE_NO_ACTION_SEC;
+    const campingStalemate =
+      this.elapsed >= STALEMATE_MIN_ELAPSED_SEC &&
+      this.elapsed - this.lastDamageSec >= STALEMATE_CAMPING_SEC &&
+      this.lowMovementSec >= STALEMATE_CAMPING_SEC;
+
+    if (
+      blueAlive === 0 ||
+      redAlive === 0 ||
+      this.elapsed >= ROUND_DURATION_SEC ||
+      noWeaponsLeft ||
+      noActionStalemate ||
+      campingStalemate
+    ) {
+      this.finishRound(noWeaponsLeft || noActionStalemate || campingStalemate);
       return;
     }
 
@@ -1938,6 +1992,7 @@ export class BattleSimulation {
               unit.grenadesThrown += 1;
               unit.grenadeCooldown = GRENADE_COOLDOWN;
               unit.heading = throwVec;
+              this.lastActionSec = this.elapsed;
 
               this.grenades.push({
                 id: `gren-${this.nextId++}`,
@@ -2037,6 +2092,7 @@ export class BattleSimulation {
             unit.cooldown = FIRE_COOLDOWN;
             unit.shotsFired += 1;
             unit.heading = aimDir;
+            this.lastActionSec = this.elapsed;
 
             this.projectiles.push({
               id: `proj-${this.nextId++}`,
@@ -2132,7 +2188,7 @@ export class BattleSimulation {
     };
   }
 
-  private finishRound(): void {
+  private finishRound(stalemate = false): void {
     this.status = "finished";
     const blue = this.getTeamTelemetry("blue");
     const red = this.getTeamTelemetry("red");
@@ -2151,6 +2207,7 @@ export class BattleSimulation {
     this.summary = {
       round: this.round,
       winner,
+      stalemate,
       durationSec: Math.round(this.elapsed * 10) / 10,
       ticks: this.tick,
       blue,

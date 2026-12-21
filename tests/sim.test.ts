@@ -303,4 +303,23 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(Math.abs(drone.pos[0] - tower.pos[0])).toBeLessThan(5);
     expect(Math.abs(drone.pos[1] - tower.pos[1])).toBeLessThan(5);
   });
+
+  it("ends a stalled round early on stalemate instead of waiting 180s", async () => {
+    const idleScript = `
+      step = (state) => {
+        return { move: [0, 0], fire: false }
+      }
+    `;
+    const sim = new BattleSimulation(idleScript, idleScript);
+    sim.start();
+
+    // Advance 30 seconds of complete inactivity
+    for (let i = 0; i < 600; i++) {
+      sim.stepFrame(0.05, false);
+      if (sim.status === "finished") break;
+    }
+    expect(sim.status).toBe("finished");
+    expect(sim.elapsed).toBeLessThan(35);
+    expect(sim.summary?.stalemate).toBe(true);
+  });
 });

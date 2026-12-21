@@ -1416,6 +1416,7 @@ export function App() {
                       </span>
                       <span className="font-mono-code text-[11px] text-neutral-400">
                         {snapshot.summary.durationSec}s
+                        {snapshot.summary.stalemate ? " · stalemate" : ""}
                       </span>
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono-code flex flex-wrap gap-x-3 gap-y-1">

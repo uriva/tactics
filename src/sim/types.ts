@@ -156,6 +156,7 @@ export interface TeamTelemetry {
 export interface BattleSummary {
   round: number;
   winner: TeamId | "draw";
+  stalemate?: boolean;
   durationSec: number;
   ticks: number;
   blue: TeamTelemetry;
