@@ -6,9 +6,12 @@ import {
 import {
   MAP_PRESETS,
   createNamedMapStructures,
+  createNamedMapTerrain,
+  createRandomTerrainFeatures,
+  sampleTerrainHeight,
   type MapId,
 } from "./maps.ts";
-export { MAP_PRESETS, type MapId };
+export { MAP_PRESETS, sampleTerrainHeight, type MapId };
 import type {
   ArenaStructure,
   BattleSnapshot,
@@ -22,6 +25,7 @@ import type {
   ShipState,
   TeamId,
   TeamTelemetry,
+  TerrainFeature,
   TransmissionMessage,
   Vec2,
 } from "./types.ts";
@@ -165,6 +169,7 @@ function makeStruct(
   h: number,
   height: number,
   extra?: {
+    baseAlt?: number;
     floors?: number;
     floorHeight?: number;
     wallThickness?: number;
@@ -193,6 +198,7 @@ function makeBuilding(
   w: number,
   h: number,
   floors: number,
+  baseAlt = 0,
 ): ArenaStructure {
   const height = floors * FLOOR_HEIGHT;
   const doors: BuildingOpening[] = [
@@ -239,6 +245,7 @@ function makeBuilding(
   }
 
   return makeStruct(id, name, "building", cx, cy, w, h, height, {
+    baseAlt: Math.round(baseAlt),
     floors,
     floorHeight: FLOOR_HEIGHT,
     wallThickness: BUILDING_WALL_THICKNESS,
@@ -483,6 +490,7 @@ const PAIR_SPECS: readonly StructurePairSpec[] = [
 export function createCompoundStructures(
   spawns: readonly ShipState[] = [],
   rng: () => number = Math.random,
+  terrainFeatures: readonly TerrainFeature[] = [],
 ): ArenaStructure[] {
   // Randomized fair 180-degree rotationally symmetric layout every round:
   // Every pair (A, B) is placed at (cx, cy) and (-cx, -cy) with random orientation,
@@ -563,16 +571,22 @@ export function createCompoundStructures(
         }
         if (overlapsExisting) continue;
 
+        const altA = sampleTerrainHeight(cx, cy, terrainFeatures, ARENA_RADIUS);
+        const altB = sampleTerrainHeight(bx, by, terrainFeatures, ARENA_RADIUS);
         if (spec.kind === "building") {
           const floors = spec.floors ?? 2;
-          placed.push(makeBuilding(spec.idA, spec.nameA, cx, cy, w, h, floors));
-          placed.push(makeBuilding(spec.idB, spec.nameB, bx, by, w, h, floors));
+          placed.push(makeBuilding(spec.idA, spec.nameA, cx, cy, w, h, floors, altA));
+          placed.push(makeBuilding(spec.idB, spec.nameB, bx, by, w, h, floors, altB));
         } else {
           placed.push(
-            makeStruct(spec.idA, spec.nameA, spec.kind, cx, cy, w, h, spec.height),
+            makeStruct(spec.idA, spec.nameA, spec.kind, cx, cy, w, h, spec.height, {
+              baseAlt: Math.round(altA),
+            }),
           );
           placed.push(
-            makeStruct(spec.idB, spec.nameB, spec.kind, bx, by, w, h, spec.height),
+            makeStruct(spec.idB, spec.nameB, spec.kind, bx, by, w, h, spec.height, {
+              baseAlt: Math.round(altB),
+            }),
           );
         }
         added = true;
@@ -753,6 +767,27 @@ function segmentRectInterval(
   return t0 <= t1 ? [t0, t1] : null;
 }
 
+function segmentBlockedByTerrain(
+  a: Vec2,
+  az: number,
+  b: Vec2,
+  bz: number,
+  features: readonly TerrainFeature[],
+): boolean {
+  if (features.length === 0) return false;
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / (steps + 1);
+    const x = a[0] + (b[0] - a[0]) * t;
+    const y = a[1] + (b[1] - a[1]) * t;
+    const z = az + (bz - az) * t;
+    if (z < sampleTerrainHeight(x, y, features, ARENA_RADIUS) - 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function segmentBlockedByStructure3D(
   a: Vec2,
   az: number,
@@ -764,13 +799,18 @@ function segmentBlockedByStructure3D(
   const outerHit = segmentRectInterval(a, b, outer);
   if (!outerHit) return false;
 
-  const [t0, t1] = outerHit;
-  const z0 = az + (bz - az) * t0;
-  const z1 = az + (bz - az) * t1;
-  const minZ = Math.min(z0, z1);
+  const baseAlt = st.baseAlt ?? 0;
+  const relAz = az - baseAlt;
+  const relBz = bz - baseAlt;
 
-  // If the entire segment through the footprint is above the structure, it's clear!
-  if (minZ > st.height) return false;
+  const [t0, t1] = outerHit;
+  const z0 = relAz + (relBz - relAz) * t0;
+  const z1 = relAz + (relBz - relAz) * t1;
+  const minZ = Math.min(z0, z1);
+  const maxZ = Math.max(z0, z1);
+
+  // If the entire segment through the footprint is above the structure or below its base, it's clear
+  if (minZ > st.height || maxZ < -6) return false;
 
   if (st.kind !== "building") {
     // Solid wall or crate blocks if segment passes below its height
@@ -780,12 +820,12 @@ function segmentBlockedByStructure3D(
   const floors = st.floors ?? 1;
   const fh = st.floorHeight ?? FLOOR_HEIGHT;
 
-  // 1. Check horizontal floor slabs between floors (e.g. z = 56, 112)
-  const dz = bz - az;
+  // 1. Check horizontal floor slabs between floors (e.g. relZ = 56, 112)
+  const dz = relBz - relAz;
   if (Math.abs(dz) > 1e-4) {
     for (let f = 1; f < floors; f++) {
       const slabZ = f * fh;
-      const t = (slabZ - az) / dz;
+      const t = (slabZ - relAz) / dz;
       if (t > 0.001 && t < 0.999) {
         const hx = a[0] + (b[0] - a[0]) * t;
         const hy = a[1] + (b[1] - a[1]) * t;
@@ -811,7 +851,7 @@ function segmentBlockedByStructure3D(
     for (const seg of wallSegs) {
       const hit = segmentRectInterval(a, b, seg);
       if (!hit) continue;
-      const hz = az + (bz - az) * ((hit[0] + hit[1]) * 0.5);
+      const hz = relAz + (relBz - relAz) * ((hit[0] + hit[1]) * 0.5);
       if (hz >= f * fh - 2 && hz <= (f + 1) * fh + 2) {
         return true;
       }
@@ -1022,6 +1062,7 @@ export class BattleSimulation {
   private lastDamageSec = 0;
   private lowMovementSec = 0;
 
+  terrainFeatures: TerrainFeature[] = [];
   structures: ArenaStructure[] = [];
   ships: ShipState[] = [];
   projectiles: ProjectileState[] = [];
@@ -1063,6 +1104,10 @@ export class BattleSimulation {
     this.reset(1);
   }
 
+  getGroundHeight(x: number, y: number): number {
+    return sampleTerrainHeight(x, y, this.terrainFeatures, ARENA_RADIUS);
+  }
+
   reset(roundNumber = this.round): void {
     this.round = roundNumber;
     this.elapsed = 0;
@@ -1072,11 +1117,20 @@ export class BattleSimulation {
     this.lastActionSec = 0;
     this.lastDamageSec = 0;
     this.lowMovementSec = 0;
+    this.terrainFeatures =
+      this.mapId === "random"
+        ? createRandomTerrainFeatures()
+        : createNamedMapTerrain(this.mapId);
     this.ships = [...spawnTeamUnits("blue"), ...spawnTeamUnits("red")];
+    for (const unit of this.ships) {
+      const groundZ = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+      unit.altitude =
+        unit.role === "drone" ? groundZ + DRONE_ALTITUDE : groundZ;
+    }
     this.structures =
       this.mapId === "random"
-        ? createCompoundStructures(this.ships)
-        : createNamedMapStructures(this.mapId);
+        ? createCompoundStructures(this.ships, Math.random, this.terrainFeatures)
+        : createNamedMapStructures(this.mapId, this.terrainFeatures);
     this.projectiles = [];
     this.grenades = [];
     this.explosions = [];
@@ -1273,13 +1327,16 @@ export class BattleSimulation {
       unit.pos[0] += unit.vel[0] * dt;
       unit.pos[1] += unit.vel[1] * dt;
 
-      // Full 3D vertical flight physics for FPV drones
+      // Full 3D vertical flight physics for FPV drones (ground-relative floor & high ceiling)
       if (isDrone) {
+        const groundZ = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+        const minDroneAlt = groundZ + DRONE_MIN_ALTITUDE;
+        const maxDroneAlt = Math.max(DRONE_MAX_ALTITUDE, groundZ + DRONE_MAX_ALTITUDE);
         let vCmd = unit.climbThrust;
         if (unit.targetAltitude !== null) {
           const clampedTarget = Math.max(
-            DRONE_MIN_ALTITUDE,
-            Math.min(DRONE_MAX_ALTITUDE, unit.targetAltitude),
+            minDroneAlt,
+            Math.min(maxDroneAlt, unit.targetAltitude),
           );
           const diff = clampedTarget - unit.altitude;
           vCmd = Math.max(-1, Math.min(1, diff / 22));
@@ -1288,12 +1345,12 @@ export class BattleSimulation {
         unit.vz *= Math.exp(-DRONE_VDRAG * dt);
         unit.vz = Math.max(-DRONE_MAX_VZ, Math.min(DRONE_MAX_VZ, unit.vz));
         unit.altitude = Math.max(
-          DRONE_MIN_ALTITUDE,
-          Math.min(DRONE_MAX_ALTITUDE, unit.altitude + unit.vz * dt),
+          minDroneAlt,
+          Math.min(maxDroneAlt, unit.altitude + unit.vz * dt),
         );
         if (
-          (unit.altitude <= DRONE_MIN_ALTITUDE && unit.vz < 0) ||
-          (unit.altitude >= DRONE_MAX_ALTITUDE && unit.vz > 0)
+          (unit.altitude <= minDroneAlt && unit.vz < 0) ||
+          (unit.altitude >= maxDroneAlt && unit.vz > 0)
         ) {
           unit.vz = 0;
         }
@@ -1319,12 +1376,13 @@ export class BattleSimulation {
       // - Combatants walk through ground-floor doorways and stay contained on upper floors.
       // - Drones fly in full 3D: rooftops above (floors - 1) * FLOOR_HEIGHT are OPEN AIR so drones can dive-bomb rooftop snipers!
       for (const st of this.structures) {
+        const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
           if (isDrone) {
             const floors = st.floors ?? 1;
             const fh = st.floorHeight ?? FLOOR_HEIGHT;
             const enclosedTop =
-              floors >= 2 ? (floors - 1) * fh + 6 : st.height + 6;
+              baseAlt + (floors >= 2 ? (floors - 1) * fh + 6 : st.height + 6);
             if (unit.altitude <= enclosedTop) {
               resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
                 cx: st.pos[0],
@@ -1340,7 +1398,7 @@ export class BattleSimulation {
             }
           }
         } else {
-          if (unit.altitude >= st.height) continue;
+          if (unit.altitude >= baseAlt + st.height) continue;
           resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
             cx: st.pos[0],
             cy: st.pos[1],
@@ -1350,7 +1408,7 @@ export class BattleSimulation {
         }
       }
 
-      // Track current building & smoothly interpolate combatant floor altitude
+      // Track current building & smoothly follow ground terrain or building floor elevation
       if (!isDrone) {
         let insideBuilding: ArenaStructure | null = null;
         for (const st of this.structures) {
@@ -1363,10 +1421,17 @@ export class BattleSimulation {
         if (!insideBuilding && unit.floor > 0) {
           unit.floor = 0;
         }
-        const targetAlt = unit.floor * (insideBuilding?.floorHeight ?? FLOOR_HEIGHT);
-        if (Math.abs(unit.altitude - targetAlt) > 0.25) {
-          const stepAlt = Math.sign(targetAlt - unit.altitude) * CLIMB_SPEED * dt;
-          if (Math.abs(stepAlt) >= Math.abs(targetAlt - unit.altitude)) {
+        const targetAlt = insideBuilding
+          ? (insideBuilding.baseAlt ?? 0) +
+            unit.floor * (insideBuilding.floorHeight ?? FLOOR_HEIGHT)
+          : this.getGroundHeight(unit.pos[0], unit.pos[1]);
+        const diffAlt = targetAlt - unit.altitude;
+        if (!insideBuilding && Math.abs(diffAlt) < 18) {
+          // Hug terrain ramps smoothly without lagging behind slopes
+          unit.altitude = targetAlt;
+        } else if (Math.abs(diffAlt) > 0.25) {
+          const stepAlt = Math.sign(diffAlt) * CLIMB_SPEED * dt;
+          if (Math.abs(stepAlt) >= Math.abs(diffAlt)) {
             unit.altitude = targetAlt;
           } else {
             unit.altitude += stepAlt;
@@ -1421,7 +1486,20 @@ export class BattleSimulation {
       p.pos[1] += p.vel[1] * dt;
       p.altitude += p.vz * dt;
 
-      if (vecLen(p.pos) > ARENA_RADIUS || p.altitude < 0 || p.altitude > 320) {
+      const terrainZ = this.getGroundHeight(p.pos[0], p.pos[1]);
+      if (vecLen(p.pos) > ARENA_RADIUS || p.altitude > 420) {
+        continue;
+      }
+      if (p.altitude < terrainZ) {
+        this.explosions.push({
+          id: `exp-${this.nextId++}`,
+          pos: [p.pos[0], p.pos[1]],
+          altitude: terrainZ + 4,
+          team: p.team,
+          age: 0,
+          maxAge: 0.14,
+          scale: 10,
+        });
         continue;
       }
 
@@ -1495,9 +1573,10 @@ export class BattleSimulation {
       g.pos[1] += g.vel[1] * dt;
       g.altitude += g.vz * dt;
 
-      // Ground bounce
-      if (g.altitude <= 3) {
-        g.altitude = 3;
+      // Ground bounce (follows local terrain elevation!)
+      const groundBounceZ = this.getGroundHeight(g.pos[0], g.pos[1]) + 3;
+      if (g.altitude <= groundBounceZ) {
+        g.altitude = groundBounceZ;
         if (g.vz < -20) {
           g.vz = -g.vz * 0.38;
         } else {
@@ -1523,13 +1602,14 @@ export class BattleSimulation {
 
       // Structure & building floor/wall bounce
       for (const st of this.structures) {
+        const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
           const floors = st.floors ?? 1;
           const fh = st.floorHeight ?? FLOOR_HEIGHT;
           if (pointInsideRect(g.pos[0], g.pos[1], st, 0)) {
             // Bounce on interior floor slabs when falling onto them
             for (let f = 1; f < floors; f++) {
-              const slabZ = f * fh;
+              const slabZ = baseAlt + f * fh;
               if (prevAlt >= slabZ && g.altitude < slabZ + 3) {
                 g.altitude = slabZ + 3;
                 g.vz = g.vz < -20 ? -g.vz * 0.38 : 0;
@@ -1538,14 +1618,17 @@ export class BattleSimulation {
               }
             }
           }
-          const gFloor = Math.max(0, Math.min(floors - 1, Math.floor(g.altitude / fh)));
-          if (g.altitude < st.height) {
+          const gFloor = Math.max(
+            0,
+            Math.min(floors - 1, Math.floor((g.altitude - baseAlt) / fh)),
+          );
+          if (g.altitude >= baseAlt - 4 && g.altitude < baseAlt + st.height) {
             const wallSegs = getBuildingWallSegments(st, gFloor, true);
             for (const seg of wallSegs) {
               resolveCircleRect2DCollision(g.pos, g.vel, 5, seg, 0.45);
             }
           }
-        } else if (g.altitude < st.height) {
+        } else if (g.altitude >= baseAlt - 4 && g.altitude < baseAlt + st.height) {
           resolveCircleRect2DCollision(
             g.pos,
             g.vel,
@@ -1677,15 +1760,23 @@ export class BattleSimulation {
                     ? INFANTRY_CROUCH_EYE_HEIGHT
                     : INFANTRY_EYE_HEIGHT);
 
-            const occluded = this.structures.some((st) =>
-              segmentBlockedByStructure3D(
+            const occluded =
+              segmentBlockedByTerrain(
                 unit.pos,
                 unitEyeAlt,
                 other.pos,
                 otherEyeAlt,
-                st,
-              ),
-            );
+                this.terrainFeatures,
+              ) ||
+              this.structures.some((st) =>
+                segmentBlockedByStructure3D(
+                  unit.pos,
+                  unitEyeAlt,
+                  other.pos,
+                  otherEyeAlt,
+                  st,
+                ),
+              );
 
             const entry = {
               id: other.id,
@@ -1742,12 +1833,15 @@ export class BattleSimulation {
           const sensedStructures = this.structures
             .filter((st) => {
               if (!isDrone) return true;
+              const baseAlt = st.baseAlt ?? 0;
               if (st.kind === "building" && (st.floors ?? 1) >= 2) {
                 const enclosedTop =
-                  ((st.floors ?? 2) - 1) * (st.floorHeight ?? FLOOR_HEIGHT) + 6;
+                  baseAlt +
+                  ((st.floors ?? 2) - 1) * (st.floorHeight ?? FLOOR_HEIGHT) +
+                  6;
                 return enclosedTop >= unit.altitude - 4;
               }
-              return st.height >= unit.altitude - 6;
+              return baseAlt + st.height >= unit.altitude - 6;
             })
             .map((st) => ({
               id: st.id,
@@ -1757,6 +1851,7 @@ export class BattleSimulation {
               w: st.w,
               h: st.h,
               height: st.height,
+              baseAlt: st.baseAlt ?? 0,
               radius: st.radius,
               floors: st.floors ?? 1,
               floorHeight: st.floorHeight ?? st.height,
@@ -1807,6 +1902,7 @@ export class BattleSimulation {
               team: unit.team,
               role: unit.role,
               altitude: Math.round(unit.altitude),
+              groundAlt: Math.round(this.getGroundHeight(unit.pos[0], unit.pos[1])),
               floor: unit.floor,
               buildingId: unit.buildingId,
               pos: [unit.pos[0], unit.pos[1]],
@@ -1862,8 +1958,11 @@ export class BattleSimulation {
             unit.thrust = clampVec(moveVec, 1);
           }
 
-          // 3D vertical flight control for FPV drones: move[2], climb (-1..1), or targetAltitude (18..240)
+          // 3D vertical flight control for FPV drones: move[2], climb (-1..1), or targetAltitude
           if (isDrone) {
+            const groundZ = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+            const minDroneAlt = groundZ + DRONE_MIN_ALTITUDE;
+            const maxDroneAlt = Math.max(DRONE_MAX_ALTITUDE, groundZ + DRONE_MAX_ALTITUDE);
             const moveZ =
               Array.isArray(rawMove) && rawMove.length >= 3
                 ? Number(rawMove[2])
@@ -1877,8 +1976,8 @@ export class BattleSimulation {
 
             if (Number.isFinite(targetAltVal)) {
               unit.targetAltitude = Math.max(
-                DRONE_MIN_ALTITUDE,
-                Math.min(DRONE_MAX_ALTITUDE, targetAltVal),
+                minDroneAlt,
+                Math.min(maxDroneAlt, targetAltVal),
               );
               unit.climbThrust = 0;
             } else if (Number.isFinite(climbVal)) {
@@ -1888,8 +1987,8 @@ export class BattleSimulation {
               unit.targetAltitude = null;
               unit.climbThrust = Math.max(-1, Math.min(1, moveZ));
             } else {
-              // Backwards-compatible default: gently hold cruise altitude
-              unit.targetAltitude = DRONE_ALTITUDE;
+              // Backwards-compatible default: gently hold cruise altitude above local terrain
+              unit.targetAltitude = groundZ + DRONE_ALTITUDE;
               unit.climbThrust = 0;
             }
           }
@@ -1998,7 +2097,10 @@ export class BattleSimulation {
               const targetAlt =
                 typeof gObj.altitude === "number" && Number.isFinite(gObj.altitude)
                   ? gObj.altitude
-                  : 0;
+                  : this.getGroundHeight(
+                      unit.pos[0] + throwVec[0] * throwDist,
+                      unit.pos[1] + throwVec[1] * throwDist,
+                    );
               const startAlt = unit.altitude + 24;
               // Ballistic arc vz so grenade lands near targetAlt at flightTime
               const vz =
@@ -2249,6 +2351,7 @@ export class BattleSimulation {
       tick: this.tick,
       arenaRadius: ARENA_RADIUS,
       sensorRange: SENSOR_RANGE,
+      terrainFeatures: this.terrainFeatures,
       structures: this.structures,
       ships: this.ships,
       projectiles: this.projectiles,

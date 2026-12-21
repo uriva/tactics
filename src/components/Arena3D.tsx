@@ -6,10 +6,12 @@ import {
   FLOOR_HEIGHT,
   SENSOR_RANGE,
   getBuildingWallSegments,
+  sampleTerrainHeight,
   type BattleSimulation,
 } from "../sim/engine.ts";
+import { getMapVisualTheme, type MapId } from "../sim/maps.ts";
 import { combatSfx } from "../lib/sfx.ts";
-import type { ArenaStructure, ShipState } from "../sim/types.ts";
+import type { ArenaStructure, ShipState, TerrainFeature } from "../sim/types.ts";
 
 interface Arena3DProps {
   simRef: React.RefObject<BattleSimulation>;
@@ -330,11 +332,10 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext("2d")!;
 
-  // Arid earth / dusty tarmac base
-  ctx.fillStyle = isDark ? "#26282b" : "#b8ad9b";
+  // Neutral white-tinted mineral/paving detail map (multiplied by per-map vertex colors!)
+  ctx.fillStyle = "#e6e6e6";
   ctx.fillRect(0, 0, 512, 512);
 
-  // Fine mineral / soil noise grain
   let s = 1337;
   const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -347,16 +348,14 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
     const dark = rand() > 0.5;
     ctx.fillStyle = dark
       ? isDark
-        ? "rgba(10,12,16,0.22)"
-        : "rgba(92,80,64,0.16)"
-      : isDark
-        ? "rgba(85,82,74,0.14)"
-        : "rgba(230,220,200,0.18)";
+        ? "rgba(0,0,0,0.20)"
+        : "rgba(0,0,0,0.13)"
+      : "rgba(255,255,255,0.15)";
     ctx.fillRect(x, y, r, r);
   }
 
-  // Subtle concrete paving joint lines
-  ctx.strokeStyle = isDark ? "rgba(255,255,255,0.035)" : "rgba(60,52,42,0.08)";
+  // Subtle stone/concrete paving grid lines
+  ctx.strokeStyle = isDark ? "rgba(0,0,0,0.14)" : "rgba(0,0,0,0.09)";
   ctx.lineWidth = 1;
   for (let p = 0; p < 512; p += 64) {
     ctx.beginPath();
@@ -372,19 +371,87 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(20, 20);
+  tex.repeat.set(22, 22);
   return tex;
 }
 
-function createConcreteTexture(isDark: boolean): THREE.CanvasTexture {
+function buildTerrainMesh(
+  features: readonly TerrainFeature[],
+  mapId: MapId,
+  isDark: boolean,
+  terrainTex: THREE.CanvasTexture,
+): THREE.Mesh {
+  const visual = getMapVisualTheme(mapId, isDark);
+  const segs = 128;
+  const size = ARENA_RADIUS * 2.08;
+  const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+  geo.rotateX(-Math.PI / 2);
+
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const lowC = new THREE.Color(visual.lowColor);
+  const midC = new THREE.Color(visual.midColor);
+  const highC = new THREE.Color(visual.highColor);
+  const slopeC = new THREE.Color(visual.slopeTint);
+  const tmpC = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    const h =
+      r <= ARENA_RADIUS + 40
+        ? sampleTerrainHeight(x, z, features, ARENA_RADIUS)
+        : -2;
+    pos.setY(i, h);
+  }
+
+  geo.computeVertexNormals();
+  const norm = geo.attributes.normal as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const h = pos.getY(i);
+    const ny = norm.getY(i);
+    if (h >= 0) {
+      const t = Math.min(1, h / 82);
+      tmpC.copy(midC).lerp(highC, t);
+    } else {
+      const t = Math.min(1, -h / 58);
+      tmpC.copy(midC).lerp(lowC, t);
+    }
+    // Emphasize ramps & berms slightly so slopes pop clearly from the RTS camera
+    const slopeFactor = Math.min(1, Math.max(0, (1 - ny) * 9.5));
+    if (slopeFactor > 0.02) {
+      tmpC.lerp(slopeC, slopeFactor * 0.55);
+    }
+    colors[i * 3] = tmpC.r;
+    colors[i * 3 + 1] = tmpC.g;
+    colors[i * 3 + 2] = tmpC.b;
+  }
+
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: terrainTex,
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function createConcreteTexture(baseHex: string): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = isDark ? "#5b6068" : "#aba396";
+  ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Weathered precast concrete panel seams
+  // Weathered precast concrete / sandstone panel seams
   for (let y = 0; y < 256; y += 32) {
     ctx.fillStyle = y % 64 === 0 ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.04)";
     ctx.fillRect(0, y, 256, 2);
@@ -432,10 +499,30 @@ interface CompoundMaterials {
   textures: THREE.Texture[];
 }
 
-function createCompoundMaterials(isDark: boolean): CompoundMaterials {
-  const concreteTex = createConcreteTexture(isDark);
-  const oliveTex = createContainerTexture(isDark ? "#4a5948" : "#5d6e58");
-  const rustTex = createContainerTexture(isDark ? "#6b483d" : "#875849");
+function createCompoundMaterials(
+  isDark: boolean,
+  mapId: MapId = "random",
+): CompoundMaterials {
+  const visual = getMapVisualTheme(mapId, isDark);
+  const concreteTex = createConcreteTexture(visual.buildingHex);
+  const oliveTex = createContainerTexture(
+    mapId === "nuke"
+      ? isDark
+        ? "#2f5378"
+        : "#3b6fa1"
+      : isDark
+        ? "#4a5948"
+        : "#5d6e58",
+  );
+  const rustTex = createContainerTexture(
+    mapId === "nuke"
+      ? isDark
+        ? "#8c332d"
+        : "#b2423a"
+      : isDark
+        ? "#6b483d"
+        : "#875849",
+  );
 
   return {
     buildingMat: new THREE.MeshStandardMaterial({
@@ -448,15 +535,15 @@ function createCompoundMaterials(isDark: boolean): CompoundMaterials {
       roughness: 0.94,
     }),
     roofMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x32363d : 0x767067,
+      color: visual.roofColor,
       roughness: 0.95,
     }),
     parapetMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x565c64 : 0xa59d90,
+      color: visual.parapetColor,
       roughness: 0.9,
     }),
     wallMat: new THREE.MeshStandardMaterial({
-      color: isDark ? 0x64686e : 0x9e978b,
+      color: visual.wallColor,
       roughness: 0.94,
     }),
     stairMat: new THREE.MeshStandardMaterial({
@@ -550,6 +637,8 @@ function buildCompoundMeshes(
   const group = new THREE.Group();
 
   structures.forEach((st, idx) => {
+    const baseY0 = st.baseAlt ?? 0;
+
     if (st.kind !== "building") {
       const mat =
         st.kind === "wall"
@@ -558,11 +647,13 @@ function buildCompoundMeshes(
             ? mats.oliveCrateMat
             : mats.rustCrateMat;
 
+      // Extend base downward by 22u so walls/crates on sloped ramps never float
+      const sink = 22;
       const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(st.w, st.height, st.h),
+        new THREE.BoxGeometry(st.w, st.height + sink, st.h),
         mat,
       );
-      mesh.position.set(st.pos[0], st.height / 2, st.pos[1]);
+      mesh.position.set(st.pos[0], baseY0 + (st.height - sink) / 2, st.pos[1]);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -576,18 +667,29 @@ function buildCompoundMeshes(
     const cx = st.pos[0];
     const cy = st.pos[1];
 
+    // Solid concrete foundation plinth extending 42u below baseY0 so sloped sites never show gaps
+    const foundationH = 42;
+    const foundation = new THREE.Mesh(
+      new THREE.BoxGeometry(st.w + 4, foundationH, st.h + 4),
+      mats.wallMat,
+    );
+    foundation.position.set(cx, baseY0 - foundationH / 2, cy);
+    foundation.castShadow = true;
+    foundation.receiveShadow = true;
+    group.add(foundation);
+
     // Ground floor interior concrete slab
     const groundSlab = new THREE.Mesh(
       new THREE.BoxGeometry(st.w - 4, 2.2, st.h - 4),
       mats.interiorFloorMat,
     );
-    groundSlab.position.set(cx, 1.1, cy);
+    groundSlab.position.set(cx, baseY0 + 1.1, cy);
     groundSlab.receiveShadow = true;
     group.add(groundSlab);
 
     // Build each floor
     for (let f = 0; f < floors; f++) {
-      const baseY = f * fh;
+      const baseY = baseY0 + f * fh;
       const isTopFloor = f === floors - 1;
 
       // Floor deck slab for upper floors (with real stairwell cutout holes!)
@@ -748,7 +850,7 @@ function buildCompoundMeshes(
 
     // 3D stepped interior staircases with steel handrails
     for (const stair of st.stairs ?? []) {
-      const yFrom = stair.fromFloor * fh;
+      const yFrom = baseY0 + stair.fromFloor * fh;
       const steps = 8;
       const stepH = fh / steps;
       const stairW = 24;
@@ -861,42 +963,23 @@ export function Arena3D({
 
     // Earth terrain plain outside operational perimeter
     const terrainTex = createTerrainTexture(isDark);
+    const outerGroundMat = new THREE.MeshStandardMaterial({
+      color: isDark ? 0x1b1d20 : 0xa99c87,
+      roughness: 0.97,
+    });
     const outerGround = new THREE.Mesh(
       new THREE.PlaneGeometry(24000, 24000),
-      new THREE.MeshStandardMaterial({
-        color: isDark ? 0x1b1d20 : 0xa99c87,
-        roughness: 0.97,
-      }),
+      outerGroundMat,
     );
     outerGround.rotation.x = -Math.PI / 2;
-    outerGround.position.y = -2;
+    outerGround.position.y = -2.6;
     outerGround.receiveShadow = true;
     scene.add(outerGround);
 
-    // Circular urban operational zone with textured arid earth/concrete
-    const arenaDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(ARENA_RADIUS, 72),
-      new THREE.MeshStandardMaterial({
-        map: terrainTex,
-        roughness: 0.94,
-      }),
-    );
-    arenaDisc.rotation.x = -Math.PI / 2;
-    arenaDisc.receiveShadow = true;
-    scene.add(arenaDisc);
-
-    // Subtle ~200u tactical grid on the Earth ground plane
-    const grid = new THREE.GridHelper(
-      ARENA_RADIUS * 2,
-      24,
-      isDark ? 0x334155 : 0x94a3b8,
-      isDark ? 0x27303f : 0xb8c2cf,
-    );
-    grid.position.y = 0.8;
-    const gridMat = grid.material as THREE.Material;
-    gridMat.transparent = true;
-    gridMat.opacity = isDark ? 0.25 : 0.35;
-    scene.add(grid);
+    // Dynamic 3D elevated terrain mesh (rebuilt whenever map or terrain changes)
+    let terrainMesh: THREE.Mesh | null = null;
+    let renderedTerrain: TerrainFeature[] | null = null;
+    let renderedMapId: MapId | null = null;
 
     // Operational perimeter ring
     const ringPts: THREE.Vector3[] = [];
@@ -925,24 +1008,57 @@ export function Arena3D({
     const perimeterDecor = buildPerimeterDecor(isDark);
     scene.add(perimeterDecor);
 
-    // Shared materials for dynamic randomized compound structures
-    const compoundMats = createCompoundMaterials(isDark);
+    // Map-themed materials for dynamic structures (rebuilt when mapId changes)
+    let compoundMats = createCompoundMaterials(
+      isDark,
+      simRef.current?.mapId ?? "random",
+    );
     let compoundGroup: THREE.Group | null = null;
     let renderedStructures: ArenaStructure[] | null = null;
 
-    const syncCompoundMeshes = (structures: ArenaStructure[]) => {
-      if (renderedStructures === structures) return;
-      if (compoundGroup) {
-        scene.remove(compoundGroup);
-        disposeGroupGeometries(compoundGroup);
+    const syncTerrainAndCompounds = (
+      mapId: MapId,
+      terrainFeatures: TerrainFeature[],
+      structures: ArenaStructure[],
+    ) => {
+      const mapChanged = renderedMapId !== mapId;
+      if (mapChanged) {
+        const visual = getMapVisualTheme(mapId, isDark);
+        outerGroundMat.color.setHex(visual.outerGround);
+        disposeCompoundMaterials(compoundMats);
+        compoundMats = createCompoundMaterials(isDark, mapId);
+        renderedStructures = null; // force compound rebuild with new map palette
       }
-      compoundGroup = buildCompoundMeshes(structures, compoundMats);
-      scene.add(compoundGroup);
-      renderedStructures = structures;
+
+      if (mapChanged || renderedTerrain !== terrainFeatures) {
+        if (terrainMesh) {
+          scene.remove(terrainMesh);
+          terrainMesh.geometry.dispose();
+          (terrainMesh.material as THREE.Material).dispose();
+        }
+        terrainMesh = buildTerrainMesh(terrainFeatures, mapId, isDark, terrainTex);
+        scene.add(terrainMesh);
+        renderedTerrain = terrainFeatures;
+        renderedMapId = mapId;
+      }
+
+      if (renderedStructures !== structures) {
+        if (compoundGroup) {
+          scene.remove(compoundGroup);
+          disposeGroupGeometries(compoundGroup);
+        }
+        compoundGroup = buildCompoundMeshes(structures, compoundMats);
+        scene.add(compoundGroup);
+        renderedStructures = structures;
+      }
     };
 
     if (simRef.current) {
-      syncCompoundMeshes(simRef.current.structures);
+      syncTerrainAndCompounds(
+        simRef.current.mapId,
+        simRef.current.terrainFeatures,
+        simRef.current.structures,
+      );
     }
 
     // Selected unit sensor range ring on ground/floor
@@ -1257,8 +1373,8 @@ export function Arena3D({
           combatSfx.ingest(sim);
         }
 
-        // Rebuild 3D compound meshes automatically whenever a new round randomizes structures
-        syncCompoundMeshes(sim.structures);
+        // Rebuild 3D terrain & compound meshes automatically whenever map or round changes
+        syncTerrainAndCompounds(sim.mapId, sim.terrainFeatures, sim.structures);
 
         sensorRing.visible = false;
 
@@ -1304,10 +1420,11 @@ export function Arena3D({
               entry.group.visible = false;
               entry.corpseDecal.visible = false;
             } else {
-              // Shot-down FPV drone wreckage resting tilted on the ground (rotors stopped, beacon off)
+              // Shot-down FPV drone wreckage resting tilted on the local terrain (rotors stopped, beacon off)
               entry.group.visible = true;
               const tiltSign = unit.index % 2 === 0 ? 1 : -1;
-              entry.group.position.set(unit.pos[0], 3.2, unit.pos[1]);
+              const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
+              entry.group.position.set(unit.pos[0], groundZ + 3.2, unit.pos[1]);
               entry.group.rotation.set(
                 0.42 * tiltSign,
                 Math.atan2(unit.heading[0], unit.heading[1]) + tiltSign * 0.5,
@@ -1370,7 +1487,10 @@ export function Arena3D({
             }
           }
 
-          const markerY = unit.role === "drone" ? 1.5 : y + 1.8;
+          const markerY =
+            unit.role === "drone"
+              ? sim.getGroundHeight(unit.pos[0], unit.pos[1]) + 2.0
+              : y + 1.8;
 
           if (isSelected) {
             entry.selectRing.position.set(unit.pos[0], markerY + 0.7, unit.pos[1]);
@@ -1483,6 +1603,11 @@ export function Arena3D({
       domEl.removeEventListener("wheel", onWheel);
       domEl.removeEventListener("contextmenu", onContextMenu);
       domEl.removeEventListener("dblclick", onDblClick);
+      if (terrainMesh) {
+        terrainMesh.geometry.dispose();
+        (terrainMesh.material as THREE.Material).dispose();
+      }
+      outerGroundMat.dispose();
       if (compoundGroup) {
         disposeGroupGeometries(compoundGroup);
       }

@@ -78,9 +78,10 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
         if (st.kind === "building") {
           if (unit.role === "drone") {
             const enclosedTop =
-              (st.floors ?? 1) >= 2
+              (st.baseAlt ?? 0) +
+              ((st.floors ?? 1) >= 2
                 ? ((st.floors ?? 2) - 1) * (st.floorHeight ?? FLOOR_HEIGHT) + 6
-                : st.height + 6;
+                : st.height + 6);
             if (unit.altitude > enclosedTop) continue;
             const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
             const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
@@ -94,7 +95,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
             }
           }
         } else {
-          if (unit.altitude >= st.height) continue;
+          if (unit.altitude >= (st.baseAlt ?? 0) + st.height) continue;
           const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
           const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
           expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
@@ -180,11 +181,11 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(unit.grenades).toBe(GRENADES_PER_COMBATANT - 1);
     expect(sim.grenades.length).toBeGreaterThanOrEqual(1);
 
-    // Advance physics so combatant climbs smoothly to floor 1 altitude & grenade detonates
+    // Advance physics so combatant climbs smoothly to floor 1 altitude (baseAlt + FLOOR_HEIGHT) & grenade detonates
     for (let i = 0; i < 65; i++) {
       sim.stepFrame(0.025, false);
     }
-    expect(unit.altitude).toBeCloseTo(FLOOR_HEIGHT, 1);
+    expect(unit.altitude).toBeCloseTo((building.baseAlt ?? 0) + FLOOR_HEIGHT, 1);
     expect(sim.grenades.length).toBe(0); // fuse expired & detonated
 
     // Drain remaining magazine and verify auto-reload refills magazine from reserve
@@ -285,19 +286,22 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     }
     expect(drone.altitude).toBeGreaterThan(175);
 
-    // Dive down toward ground targets (< 50u)
+    // Dive down toward ground targets (< 50u above local terrain)
     for (let t = 0; t < 20; t++) {
       await sim.runAiTick();
       for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
     }
-    expect(drone.altitude).toBeLessThan(50);
+    expect(
+      drone.altitude - sim.getGroundHeight(drone.pos[0], drone.pos[1]),
+    ).toBeLessThan(50);
 
-    // Verify a drone can enter the open airspace directly above a 3-story rooftop (Floor 2 = 112u)
+    // Verify a drone can enter the open airspace directly above a 3-story rooftop (baseAlt + Floor 2 = 112u)
     const tower = sim.structures.find((s) => s.kind === "building" && s.floors === 3)!;
     expect(tower).toBeDefined();
+    const rooftopSniperAlt = (tower.baseAlt ?? 0) + 112 + 18;
     drone.pos = [tower.pos[0], tower.pos[1]];
-    drone.altitude = 130; // sniper height on Floor 2 (112 + 18)
-    drone.targetAltitude = 130;
+    drone.altitude = rooftopSniperAlt;
+    drone.targetAltitude = rooftopSniperAlt;
     drone.vel = [0, 0];
     sim.stepFrame(0.025, false);
     // Must NOT be shoved outside the building footprint while diving onto the open rooftop!
@@ -333,6 +337,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       sim.setMap(preset.id);
       expect(sim.mapId).toBe(preset.id);
       expect(sim.structures.length, preset.name).toBeGreaterThanOrEqual(14);
+      expect(sim.terrainFeatures.length, preset.name).toBeGreaterThanOrEqual(4);
       for (const st of sim.structures) {
         expect(
           Math.hypot(Math.abs(st.pos[0]) + st.w / 2, Math.abs(st.pos[1]) + st.h / 2),
@@ -348,5 +353,40 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
         }
       }
     }
+  });
+
+  it("models authentic ground elevation on CS maps and lets combatants follow ramps", () => {
+    const sim = new BattleSimulation(
+      DEFAULT_PLAYER_SCRIPT,
+      COMPUTER_PRESETS[0].script,
+    );
+
+    // Dust II: elevated T-Spawn & A-Site vs sunken Mid & Long A Pit
+    sim.setMap("dust2");
+    expect(sim.getGroundHeight(1520, 40)).toBeGreaterThan(50); // T-Spawn
+    expect(sim.getGroundHeight(-760, -1120)).toBeGreaterThan(50); // A-Site
+    expect(sim.getGroundHeight(-140, 40)).toBeLessThan(-20); // Sunken Mid
+    expect(sim.getGroundHeight(820, -1240)).toBeLessThan(-35); // Long A Pit
+
+    // Inferno: uphill Banana to elevated B-Site vs sunken T-Spawn
+    sim.setMap("inferno");
+    expect(sim.getGroundHeight(-840, 1040)).toBeGreaterThan(60); // High B-Site
+    expect(sim.getGroundHeight(1440, 120)).toBeLessThan(-20); // Low T-Spawn
+
+    // Nuke: elevated Yard vs sunken Lower Reactor
+    sim.setMap("nuke");
+    expect(sim.getGroundHeight(0, -900)).toBeGreaterThan(35); // Yard
+    expect(sim.getGroundHeight(-620, 1020)).toBeLessThan(-35); // Lower Reactor
+
+    // Combatant moving onto elevated plateau smoothly follows terrain height
+    sim.setMap("dust2");
+    sim.start();
+    const unit = sim.ships.find((s) => s.id === "blue-c1")!;
+    unit.pos = [-760, -1120]; // A-Site plateau
+    unit.vel = [0, 0];
+    for (let i = 0; i < 40; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-760, -1120), 1);
   });
 });

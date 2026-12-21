@@ -29,6 +29,17 @@ export interface BuildingStair {
   readonly toFloor: number;
 }
 
+export interface TerrainFeature {
+  readonly id: string;
+  readonly cx: number;
+  readonly cy: number;
+  readonly w: number;
+  readonly h: number;
+  readonly elevation: number; // positive = plateau/high ground, negative = sunken pit/underpass
+  readonly blend: number; // smooth ramp/edge transition width
+  readonly rampDir?: "north" | "south" | "east" | "west";
+}
+
 export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
@@ -36,7 +47,8 @@ export interface ArenaStructure {
   readonly pos: Vec2; // center [cx, cy] on Earth ground plane
   readonly w: number;
   readonly h: number;
-  readonly height: number; // 3D vertical height (drones fly over low cover)
+  readonly height: number; // 3D vertical height above baseAlt
+  readonly baseAlt?: number; // local ground elevation under this structure
   readonly radius: number;
   // Multi-floor enterable building metadata (present when kind === "building")
   readonly floors?: number;
@@ -181,6 +193,7 @@ export interface BattleSnapshot {
   tick: number;
   arenaRadius: number;
   sensorRange: number;
+  terrainFeatures: TerrainFeature[];
   structures: ArenaStructure[];
   ships: ShipState[];
   projectiles: ProjectileState[];
