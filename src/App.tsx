@@ -751,10 +751,24 @@ export function App() {
               spaceships
             </span>
           </a>
-          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 text-[11px] font-mono-code text-neutral-500 dark:text-neutral-400">
-            <Radio className="w-3 h-3" />
-            <span>5 combatants + 3 drones · safescript + /llms.txt</span>
-          </span>
+          <a
+            href="https://safescript.cc"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60 text-[11px] font-mono-code text-emerald-700 dark:text-emerald-400 transition-colors"
+          >
+            <ShieldCheck className="w-3 h-3" />
+            <span>Powered by SafeScript</span>
+          </a>
+          <a
+            href="https://github.com/uriva/spaceships"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] font-mono-code text-neutral-500 hover:text-black dark:hover:text-white transition-colors"
+          >
+            <Code2 className="w-3 h-3" />
+            <span>Open Source</span>
+          </a>
         </div>
 
         <div className="flex items-center gap-2">
