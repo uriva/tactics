@@ -6,7 +6,7 @@ export interface FleetPreset {
   readonly script: string;
 }
 
-export const DEFAULT_PLAYER_SCRIPT = `// CT Breach Squad — 5 Combatants + 3 FPV Suicide Drones
+export const DEFAULT_PLAYER_SCRIPT = `// CT Breach Squad — 15 Combatants + 9 FPV Suicide Drones
 // No manual control: units only read sensors, compound cover, and squad radio.
 
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
@@ -56,8 +56,9 @@ step = (state) => {
 
     if preyPos == null {
       // Sweep wide over North, Mid, and South lanes to scout for the squad
-      laneY = me.index == 5 ? -440 : (me.index == 7 ? 440 : 0)
-      sweep = vecNorm(vecSub([me.team == "blue" ? 420 : -420, laneY], me.pos))
+      lane = me.index % 3
+      laneY = lane == 0 ? -900 : (lane == 2 ? 900 : 0)
+      sweep = vecNorm(vecSub([me.team == "blue" ? 950 : -950, laneY], me.pos))
       return { move: vecAdd(sweep, safety), fire: false }
     }
 
@@ -86,8 +87,9 @@ step = (state) => {
   targetVel = target != null ? target.vel : [0, 0]
 
   if targetPos == null {
-    laneY = me.index == 1 ? -340 : (me.index == 2 ? 340 : (me.index == 3 ? -80 : 80))
-    waypoint = [me.team == "blue" ? 180 : -180, laneY]
+    lane = me.index % 5
+    laneY = lane == 0 ? -900 : (lane == 1 ? -450 : (lane == 2 ? 0 : (lane == 3 ? 450 : 900)))
+    waypoint = [me.team == "blue" ? 420 : -420, laneY]
     return { move: vecAdd(vecNorm(vecSub(waypoint, me.pos)), safety), fire: false }
   }
 
@@ -170,8 +172,9 @@ step = (state) => {
     foes = sortBy((e) => e.dist, filter((e) => e.role == "combatant", state.sensors.enemies))
     prey = foes[0] ?? (sortBy((e) => e.dist, state.sensors.enemies)[0] ?? null)
     if prey == null {
-      laneY = me.index == 5 ? -400 : (me.index == 7 ? 400 : 0)
-      return { move: vecAdd(vecNorm(vecSub([-420, laneY], me.pos)), safety) }
+      lane = me.index % 3
+      laneY = lane == 0 ? -850 : (lane == 2 ? 850 : 0)
+      return { move: vecAdd(vecNorm(vecSub([-950, laneY], me.pos)), safety) }
     }
     return {
       move: vecAdd(vecScale(vecNorm(vecSub(prey.pos, me.pos)), 1.2), safety),
@@ -185,8 +188,9 @@ step = (state) => {
   radio = find((m) => m.channel == "contact" && m.payload?.pos, state.inbox)
 
   if target == null && radio == null {
-    laneY = me.index == 1 ? -340 : (me.index == 2 ? 340 : 0)
-    return { move: vecAdd(vecNorm(vecSub([-180, laneY], me.pos)), safety), fire: false }
+    lane = me.index % 3
+    laneY = lane == 0 ? -750 : (lane == 2 ? 750 : 0)
+    return { move: vecAdd(vecNorm(vecSub([-420, laneY], me.pos)), safety), fire: false }
   }
 
   tPos = target != null ? target.pos : radio.payload.pos
@@ -252,8 +256,9 @@ step = (state) => {
     infantry = sortBy((e) => [-e.hp, e.dist], filter((e) => e.role == "combatant", state.sensors.enemies))
     prey = infantry[0] ?? (sortBy((e) => e.dist, state.sensors.enemies)[0] ?? null)
     if prey == null {
-      laneY = me.index == 5 ? -620 : (me.index == 7 ? 620 : -180)
-      return { move: vecAdd(vecNorm(vecSub([-520, laneY], me.pos)), safety) }
+      lane = me.index % 3
+      laneY = lane == 0 ? -1200 : (lane == 2 ? 1200 : -200)
+      return { move: vecAdd(vecNorm(vecSub([-1100, laneY], me.pos)), safety) }
     }
     dir = vecNorm(vecSub(prey.pos, me.pos))
     zig = vecScale([-dir[1], dir[0]], mathSin(state.tick * 0.35 + me.index) * 0.45)
@@ -280,8 +285,9 @@ step = (state) => {
     : [0, 0]
 
   if tPos == null {
-    laneY = me.index == 1 ? -400 : (me.index == 2 ? 400 : (me.index == 3 ? -120 : 120))
-    return { move: vecAdd(vecNorm(vecSub([-240, laneY], me.pos)), vecAdd(safety, sep)), fire: false }
+    lane = me.index % 5
+    laneY = lane == 0 ? -950 : (lane == 1 ? -450 : (lane == 2 ? 0 : (lane == 3 ? 450 : 950)))
+    return { move: vecAdd(vecNorm(vecSub([-520, laneY], me.pos)), vecAdd(safety, sep)), fire: false }
   }
 
   delta = vecSub(tPos, me.pos)
@@ -341,7 +347,8 @@ step = (state) => {
     prey = foes[0] ?? null
     targetPos = prey != null ? prey.pos : (sos?.payload?.enemyPos ?? null)
     if targetPos == null {
-      orbitPos = [240, me.index == 5 ? -360 : (me.index == 7 ? 360 : 0)]
+      lane = me.index % 3
+      orbitPos = [520, lane == 0 ? -820 : (lane == 2 ? 820 : 0)]
       return { move: vecAdd(vecNorm(vecSub(orbitPos, me.pos)), safety) }
     }
     return {
@@ -359,8 +366,9 @@ step = (state) => {
   dodge = threat != null ? vecScale(vecNorm([-threat.vel[1], threat.vel[0]]), 1.5) : [0, 0]
 
   if target == null {
-    laneY = me.index == 1 ? -320 : (me.index == 2 ? 320 : (me.index == 3 ? -70 : 70))
-    return { move: vecAdd(vecNorm(vecSub([140, laneY], me.pos)), vecAdd(safety, dodge)), fire: false }
+    lane = me.index % 5
+    laneY = lane == 0 ? -820 : (lane == 1 ? -400 : (lane == 2 ? 0 : (lane == 3 ? 400 : 820)))
+    return { move: vecAdd(vecNorm(vecSub([320, laneY], me.pos)), vecAdd(safety, dodge)), fire: false }
   }
 
   delta = vecSub(target.pos, me.pos)

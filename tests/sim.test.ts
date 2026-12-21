@@ -63,8 +63,8 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const snap = sim.getSnapshot();
     expect(snap.tick).toBeGreaterThanOrEqual(30);
     expect(snap.structures.length).toBeGreaterThanOrEqual(10);
-    expect(snap.blueStats.total).toBe(8); // 5 combatants + 3 suicide drones
-    expect(snap.redStats.total).toBe(8);
+    expect(snap.blueStats.total).toBe(24); // 15 combatants + 9 suicide drones
+    expect(snap.redStats.total).toBe(24);
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
@@ -97,8 +97,8 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     }
 
-    // Ships should have engaged with weapons or radio transmissions (run longer if needed to cross R=1200)
-    for (let i = 0; i < 40; i++) {
+    // Ships should have engaged with weapons or radio transmissions (run longer to cross 5x-area R=2460)
+    for (let i = 0; i < 80; i++) {
       await sim.runAiTick();
       for (let f = 0; f < 4; f++) {
         sim.stepFrame(0.025, false);

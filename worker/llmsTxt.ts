@@ -1,6 +1,6 @@
 export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Protocol
 
-> Tilted-3D modern combat arena (Counter-Terrorists vs Terrorists, 5 combatants + 3 FPV suicide drones per side).
+> Tilted-3D modern combat arena (Blue vs Red, 15 combatants + 9 FPV suicide drones per side).
 > No manual unit control — units run statically verified SafeScript, read sensors, and coordinate over squad radio.
 > Any local LLM, CLI agent, or harness can connect to a player's live room over plain HTTP, read round telemetry and user chat instructions, and push updated SafeScript straight into the browser.
 
@@ -54,13 +54,13 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
 - Compound objects (multi-story buildings, blast walls, cargo containers) are **randomized in location every round** with fair 180-degree symmetry.
 - \`state.tick\`: integer tick (10 ticks/sec)
 - \`state.round\`: current round number
-- \`state.self\`: \`{ id, name, index (0..4 combatants, 5..7 drones), team ("blue"|"red"), role ("combatant"|"drone"), altitude (0 outside, floor*56 inside, 54 for drones), floor (0=ground, 1=2nd, 2=rooftop), buildingId (string|null), pos: [x,y], vel: [x,y], heading: [x,y], hp (100 combatant / 35 drone), maxHp, energy, maxEnergy, ammo (12/mag), maxAmmo, reserveAmmo (48), reloading (bool), reloadTimer (sec), grenades (2 frag grenades), grenadeCooldown, cooldown, radius, arenaRadius (1100) }\`
-- \`state.sensors.enemies\`: enemies within 780u: \`[{ id, name, role ("combatant"|"drone"), pos: [x,y], vel: [x,y], heading, altitude, floor, hp, dist, occluded }]\`
+- \`state.self\`: \`{ id, name, index (0..14 combatants, 15..23 drones), team ("blue"|"red"), role ("combatant"|"drone"), altitude (0 outside, floor*56 inside, 54 for drones), floor (0=ground, 1=2nd, 2=rooftop), buildingId (string|null), pos: [x,y], vel: [x,y], heading: [x,y], hp (100 combatant / 35 drone), maxHp, energy, maxEnergy, ammo (12/mag), maxAmmo, reserveAmmo (48), reloading (bool), reloadTimer (sec), grenades (2 frag grenades), grenadeCooldown, cooldown, radius, arenaRadius (2460) }\`
+- \`state.sensors.enemies\`: enemies within 1100u: \`[{ id, name, role ("combatant"|"drone"), pos: [x,y], vel: [x,y], heading, altitude, floor, hp, dist, occluded }]\`
   - 3D line-of-sight: low walls/crates (height <= 38) do NOT block drones or upper-floor combatants; ground-floor doorways, upper-floor windows, and open rooftops provide clear sightlines; floor slabs block straight vertical fire except through stair shafts.
-- \`state.sensors.allies\`: allies within 780u: \`[{ id, name, role, pos, vel, heading, altitude, floor, hp, dist, occluded }]\`
-- \`state.sensors.projectiles\`: nearby rifle tracers within 507u: \`[{ pos: [x,y], vel: [x,y], altitude, team, dist }]\`
-- \`state.sensors.grenades\`: live frag grenades within 507u: \`[{ id, pos: [x,y], vel: [x,y], altitude, team, fuseLeft, dist }]\`
-- \`state.sensors.structures\`: nearby structures within 780u: \`[{ id, name, kind: "building"|"wall"|"crate", pos: [cx,cy], w, h, height, radius, floors, floorHeight, doors: [{ side, pos, width }], stairs: [{ pos, radius, fromFloor, toFloor }], dist }]\`
+- \`state.sensors.allies\`: allies within 1100u: \`[{ id, name, role, pos, vel, heading, altitude, floor, hp, dist, occluded }]\`
+- \`state.sensors.projectiles\`: nearby rifle tracers within 715u: \`[{ pos: [x,y], vel: [x,y], altitude, team, dist }]\`
+- \`state.sensors.grenades\`: live frag grenades within 715u: \`[{ id, pos: [x,y], vel: [x,y], altitude, team, fuseLeft, dist }]\`
+- \`state.sensors.structures\`: nearby structures within 1100u: \`[{ id, name, kind: "building"|"wall"|"crate", pos: [cx,cy], w, h, height, radius, floors, floorHeight, doors: [{ side, pos, width }], stairs: [{ pos, radius, fromFloor, toFloor }], dist }]\`
 - \`state.inbox\`: squad radio transmissions sent last tick: \`[{ from, channel, payload, tick }]\`
 - \`state.memory\`: persisted object returned by previous tick's \`memory\` field.
 

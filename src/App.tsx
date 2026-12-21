@@ -1137,10 +1137,14 @@ export function App() {
 
                 <button
                   type="button"
-                  onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
-                  title="Simulation speed"
+                  onClick={() =>
+                    setSpeedMultiplier((s) =>
+                      s === 1 ? 2 : s === 2 ? 5 : s === 5 ? 10 : 1,
+                    )
+                  }
+                  title="Simulation speed (1×, 2×, 5×, 10×)"
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-mono-code transition-colors cursor-pointer ${
-                    speedMultiplier === 2
+                    speedMultiplier > 1
                       ? "border-black dark:border-white text-black dark:text-white"
                       : "border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-black dark:hover:text-white"
                   }`}

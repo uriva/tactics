@@ -20,11 +20,11 @@ import type {
   Vec2,
 } from "./types.ts";
 
-export const ARENA_RADIUS = 1100;
-export const SENSOR_RANGE = 780;
-export const COMBATANTS_PER_TEAM = 5;
-export const DRONES_PER_TEAM = 3;
-export const ROUND_DURATION_SEC = 90;
+export const ARENA_RADIUS = 2460; // 5x area of original R=1100
+export const SENSOR_RANGE = 1100;
+export const COMBATANTS_PER_TEAM = 15;
+export const DRONES_PER_TEAM = 9;
+export const ROUND_DURATION_SEC = 180;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
 
 // Building & multi-floor constants (1m ≈ 19.4u; combatant height ≈ 35u)
@@ -276,34 +276,60 @@ interface StructurePairSpec {
 }
 
 const PAIR_SPECS: readonly StructurePairSpec[] = [
-  // Realistic multi-story enterable tactical buildings (2x 3-story + 2x 2-story)
+  // Realistic multi-story enterable tactical buildings (4x 3-story + 4x 2-story)
   {
-    idA: "b-tower-a",
+    idA: "b-tower-1a",
     nameA: "North Operations Block",
-    idB: "b-tower-b",
+    idB: "b-tower-1b",
     nameB: "South Operations Block",
+    kind: "building",
+    w: 340,
+    h: 230,
+    height: 3 * FLOOR_HEIGHT,
+    floors: 3,
+    minRadius: 240,
+    maxRadius: 1150,
+  },
+  {
+    idA: "b-tower-2a",
+    nameA: "West Command Tower",
+    idB: "b-tower-2b",
+    nameB: "East Command Tower",
     kind: "building",
     w: 320,
     h: 220,
     height: 3 * FLOOR_HEIGHT,
     floors: 3,
-    minRadius: 210,
-    maxRadius: 680,
+    minRadius: 650,
+    maxRadius: 1650,
   },
   {
-    idA: "b-house-a",
-    nameA: "West Tactical House",
-    idB: "b-house-b",
-    nameB: "East Tactical House",
+    idA: "b-house-1a",
+    nameA: "Inner Tactical House A",
+    idB: "b-house-1b",
+    nameB: "Inner Tactical House B",
+    kind: "building",
+    w: 260,
+    h: 190,
+    height: 2 * FLOOR_HEIGHT,
+    floors: 2,
+    minRadius: 200,
+    maxRadius: 1200,
+  },
+  {
+    idA: "b-house-2a",
+    nameA: "Outer Tactical House A",
+    idB: "b-house-2b",
+    nameB: "Outer Tactical House B",
     kind: "building",
     w: 250,
     h: 185,
     height: 2 * FLOOR_HEIGHT,
     floors: 2,
-    minRadius: 170,
-    maxRadius: 720,
+    minRadius: 750,
+    maxRadius: 1850,
   },
-  // Concrete blast walls (ground cover; drones & upper-floor combatants see/shoot over)
+  // Concrete blast walls (8 total)
   {
     idA: "w-barricade-1a",
     nameA: "Blast Wall Alpha",
@@ -311,10 +337,10 @@ const PAIR_SPECS: readonly StructurePairSpec[] = [
     nameB: "Blast Wall Bravo",
     kind: "wall",
     w: 38,
-    h: 190,
+    h: 210,
     height: 38,
-    minRadius: 120,
-    maxRadius: 760,
+    minRadius: 160,
+    maxRadius: 1200,
   },
   {
     idA: "w-barricade-2a",
@@ -323,47 +349,107 @@ const PAIR_SPECS: readonly StructurePairSpec[] = [
     nameB: "Blast Wall Delta",
     kind: "wall",
     w: 38,
-    h: 175,
+    h: 195,
     height: 38,
-    minRadius: 140,
-    maxRadius: 800,
+    minRadius: 420,
+    maxRadius: 1550,
   },
-  // Realistic shipping containers & supply crates
+  {
+    idA: "w-barricade-3a",
+    nameA: "Blast Wall Echo",
+    idB: "w-barricade-3b",
+    nameB: "Blast Wall Foxtrot",
+    kind: "wall",
+    w: 38,
+    h: 190,
+    height: 38,
+    minRadius: 750,
+    maxRadius: 1900,
+  },
+  {
+    idA: "w-barricade-4a",
+    nameA: "Blast Wall Golf",
+    idB: "w-barricade-4b",
+    nameB: "Blast Wall Hotel",
+    kind: "wall",
+    w: 38,
+    h: 185,
+    height: 38,
+    minRadius: 950,
+    maxRadius: 2050,
+  },
+  // Realistic shipping containers & supply crates (12 total)
   {
     idA: "c-container-1a",
-    nameA: "Cargo Container A",
+    nameA: "Cargo Container 1A",
     idB: "c-container-1b",
-    nameB: "Cargo Container B",
+    nameB: "Cargo Container 1B",
+    kind: "crate",
+    w: 80,
+    h: 145,
+    height: 34,
+    minRadius: 140,
+    maxRadius: 1100,
+  },
+  {
+    idA: "c-container-2a",
+    nameA: "Cargo Container 2A",
+    idB: "c-container-2b",
+    nameB: "Cargo Container 2B",
     kind: "crate",
     w: 80,
     h: 140,
     height: 34,
-    minRadius: 110,
-    maxRadius: 760,
+    minRadius: 450,
+    maxRadius: 1500,
   },
   {
-    idA: "c-container-2a",
-    nameA: "Supply Crates A",
-    idB: "c-container-2b",
-    nameB: "Supply Crates B",
+    idA: "c-container-3a",
+    nameA: "Supply Crates 3A",
+    idB: "c-container-3b",
+    nameB: "Supply Crates 3B",
     kind: "crate",
     w: 120,
     h: 72,
     height: 32,
-    minRadius: 150,
-    maxRadius: 830,
+    minRadius: 260,
+    maxRadius: 1400,
   },
   {
-    idA: "c-container-3a",
-    nameA: "Flank Crates A",
-    idB: "c-container-3b",
-    nameB: "Flank Crates B",
+    idA: "c-container-4a",
+    nameA: "Supply Crates 4A",
+    idB: "c-container-4b",
+    nameB: "Supply Crates 4B",
+    kind: "crate",
+    w: 120,
+    h: 72,
+    height: 32,
+    minRadius: 700,
+    maxRadius: 1850,
+  },
+  {
+    idA: "c-container-5a",
+    nameA: "Flank Crates 5A",
+    idB: "c-container-5b",
+    nameB: "Flank Crates 5B",
     kind: "crate",
     w: 110,
     h: 68,
     height: 32,
-    minRadius: 220,
-    maxRadius: 860,
+    minRadius: 950,
+    maxRadius: 2050,
+  },
+  {
+    idA: "c-container-6a",
+    nameA: "Flank Crates 6A",
+    idB: "c-container-6b",
+    nameB: "Flank Crates 6B",
+    kind: "crate",
+    w: 110,
+    h: 68,
+    height: 32,
+    minRadius: 1150,
+    maxRadius: 2100,
   },
 ];
 
@@ -763,24 +849,35 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
   const prefix = team === "blue" ? "B" : "R";
 
-  // 5 ground combatants
-  const combatantOffsets: Vec2[] = [
+  // 15 ground combatants arranged in 3 tactical fireteams (Center, North flank, South flank)
+  const fireteamCenters: Vec2[] = [
+    [sign * 1650, 0],
+    [sign * 1500, -520],
+    [sign * 1500, 520],
+  ];
+  const localSquad: Vec2[] = [
     [0, 0],
-    [-35 * sign, -120],
-    [-35 * sign, 120],
-    [35 * sign, -65],
-    [35 * sign, 65],
+    [-40 * sign, -110],
+    [-40 * sign, 110],
+    [40 * sign, -60],
+    [40 * sign, 60],
   ];
+  const combatantPositions: Vec2[] = [];
+  for (const [fx, fy] of fireteamCenters) {
+    for (const [ox, oy] of localSquad) {
+      combatantPositions.push([fx + ox, fy + oy]);
+    }
+  }
 
-  // 3 aerial FPV suicide drones hovering behind/flanking the squad
-  const droneOffsets: Vec2[] = [
-    [-95 * sign, -165],
-    [-95 * sign, 0],
-    [-95 * sign, 165],
-  ];
+  // 9 aerial FPV suicide drones in 3 flights hovering behind/flanking the fireteams
+  const dronePositions: Vec2[] = [];
+  for (const [fx, fy] of fireteamCenters) {
+    for (const dy of [-145, 0, 145]) {
+      dronePositions.push([fx - 105 * sign, fy + dy]);
+    }
+  }
 
-  const combatants: ShipState[] = combatantOffsets.map((off, index) => {
-    const pos: Vec2 = [sign * 720 + off[0], off[1]];
+  const combatants: ShipState[] = combatantPositions.map((pos, index) => {
     return {
       id: `${team}-c${index + 1}`,
       name: `${prefix}-${index + 1}`,
@@ -823,8 +920,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     };
   });
 
-  const drones: ShipState[] = droneOffsets.map((off, i) => {
-    const pos: Vec2 = [sign * 720 + off[0], off[1]];
+  const drones: ShipState[] = dronePositions.map((pos, i) => {
     return {
       id: `${team}-d${i + 1}`,
       name: `${prefix}-D${i + 1}`,
@@ -1344,6 +1440,9 @@ export class BattleSimulation {
     }
 
     // 6. Trigger SafeScript AI tick at 10 Hz
+    if (this.aiAccum > AI_TICK_INTERVAL * 2) {
+      this.aiAccum = AI_TICK_INTERVAL * 2;
+    }
     if (triggerAi && this.aiAccum >= AI_TICK_INTERVAL && !this.aiBusy) {
       this.aiAccum -= AI_TICK_INTERVAL;
       void this.runAiTick();

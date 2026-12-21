@@ -370,7 +370,7 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 9);
+  tex.repeat.set(20, 20);
   return tex;
 }
 
@@ -513,9 +513,9 @@ function buildPerimeterDecor(isDark: boolean): THREE.Group {
     roughness: 0.95,
     flatShading: true,
   });
-  for (let i = 0; i < 34; i++) {
-    const angle = (i / 34) * Math.PI * 2 + (i % 3) * 0.12;
-    const dist = ARENA_RADIUS + 45 + (i % 5) * 95;
+  for (let i = 0; i < 64; i++) {
+    const angle = (i / 64) * Math.PI * 2 + (i % 3) * 0.08;
+    const dist = ARENA_RADIUS + 60 + (i % 5) * 140;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
     if (i % 2 === 0) {
@@ -780,13 +780,13 @@ export function Arena3D({
     const scene = new THREE.Scene();
     const skyColor = isDark ? 0x141922 : 0xd5dce6;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(skyColor, 0.00014);
+    scene.fog = new THREE.FogExp2(skyColor, 0.000065);
 
     const camera = new THREE.PerspectiveCamera(
       42,
       container.clientWidth / Math.max(1, container.clientHeight),
-      10,
-      12000,
+      15,
+      24000,
     );
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -806,13 +806,13 @@ export function Arena3D({
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xfff7ed, isDark ? 1.45 : 1.55);
-    sun.position.set(-900, 1400, -700);
+    sun.position.set(-1800, 2600, -1400);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
     sun.shadow.camera.near = 200;
-    sun.shadow.camera.far = 4200;
-    const dShadow = 1350;
+    sun.shadow.camera.far = 8500;
+    const dShadow = 2850;
     sun.shadow.camera.left = -dShadow;
     sun.shadow.camera.right = dShadow;
     sun.shadow.camera.top = dShadow;
@@ -823,7 +823,7 @@ export function Arena3D({
     // Earth terrain plain outside operational perimeter
     const terrainTex = createTerrainTexture(isDark);
     const outerGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(12000, 12000),
+      new THREE.PlaneGeometry(24000, 24000),
       new THREE.MeshStandardMaterial({
         color: isDark ? 0x1b1d20 : 0xa99c87,
         roughness: 0.97,
@@ -846,10 +846,10 @@ export function Arena3D({
     arenaDisc.receiveShadow = true;
     scene.add(arenaDisc);
 
-    // Subtle 200u tactical grid on the Earth ground plane
+    // Subtle ~200u tactical grid on the Earth ground plane
     const grid = new THREE.GridHelper(
       ARENA_RADIUS * 2,
-      11,
+      24,
       isDark ? 0x334155 : 0x94a3b8,
       isDark ? 0x27303f : 0xb8c2cf,
     );
@@ -969,7 +969,7 @@ export function Arena3D({
     // Tilted 3D RTS camera on Earth
     let yaw = 0.0;
     let pitch = 0.88;
-    let radius = 2150;
+    let radius = 4400;
     const target = new THREE.Vector3(0, 0, 0);
 
     let dragging = false;
@@ -1010,8 +1010,8 @@ export function Arena3D({
         const sinY = Math.sin(yaw);
         target.x -= (dx * cosY + dy * sinY) * panScale;
         target.z -= (-dx * sinY + dy * cosY) * panScale;
-        target.x = Math.max(-900, Math.min(900, target.x));
-        target.z = Math.max(-900, Math.min(900, target.z));
+        target.x = Math.max(-2100, Math.min(2100, target.x));
+        target.z = Math.max(-2100, Math.min(2100, target.z));
       } else {
         yaw -= dx * 0.0055;
         pitch = Math.max(0.28, Math.min(1.45, pitch + dy * 0.005));
@@ -1044,7 +1044,7 @@ export function Arena3D({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      radius = Math.max(550, Math.min(3800, radius + e.deltaY * 1.4));
+      radius = Math.max(550, Math.min(8400, radius + e.deltaY * 2.2));
       updateCamera();
     };
 
@@ -1053,7 +1053,7 @@ export function Arena3D({
     const onDblClick = () => {
       yaw = 0;
       pitch = 0.88;
-      radius = 2150;
+      radius = 4400;
       target.set(0, 0, 0);
       updateCamera();
     };
