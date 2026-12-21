@@ -355,7 +355,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     }
   });
 
-  it("models authentic ground elevation on CS maps and lets combatants follow ramps", () => {
+  it("models authentic ground elevation on CS maps and lets combatants follow ramps", async () => {
     const sim = new BattleSimulation(
       DEFAULT_PLAYER_SCRIPT,
       COMPUTER_PRESETS[0].script,
@@ -388,5 +388,38 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       sim.stepFrame(0.025, false);
     }
     expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-760, -1120), 1);
+
+    // Long-range downhill shot with explicit targetAltitude must use real horizontal distance (not hardcoded 350u!)
+    const shootScript = `
+      step = (state) => {
+        me = state.self
+        if me.id != "blue-c1" { return { move: [0, 0] } }
+        e = state.sensors.enemies[0]
+        if e == null { return { move: [0, 0] } }
+        dx = e.pos[0] - me.pos[0]
+        dy = e.pos[1] - me.pos[1]
+        return { move: [0, 0], crouch: true, fire: { aim: [dx, dy], targetAltitude: e.altitude + 18 } }
+      }
+    `;
+    const sim2 = new BattleSimulation(shootScript, shootScript);
+    sim2.setMap("dust2");
+    sim2.start();
+    const shooter = sim2.ships.find((s) => s.id === "blue-c1")!;
+    const target = sim2.ships.find((s) => s.id === "red-c1")!;
+    // Move all other enemies far away so red-c1 is the sole aligned target
+    for (const s of sim2.ships) {
+      if (s.team === "red" && s.id !== "red-c1") s.alive = false;
+    }
+    shooter.pos = [1520, 40]; // Elevated T-Spawn (+74u)
+    shooter.altitude = sim2.getGroundHeight(1520, 40);
+    shooter.cooldown = 0;
+    target.pos = [620, 40]; // 900u west, lower down Suicide ramp
+    target.altitude = sim2.getGroundHeight(620, 40);
+    await sim2.runAiTick();
+    expect(sim2.projectiles.length).toBe(1);
+    const p = sim2.projectiles[0];
+    const expectedVz = ((target.altitude + 18 - (shooter.altitude + 14)) / 900) * 1100;
+    // Should be close to true 900u pitch (within dispersion), nowhere near the old buggy 350u pitch!
+    expect(Math.abs(p.vz - expectedVz)).toBeLessThan(45);
   });
 });

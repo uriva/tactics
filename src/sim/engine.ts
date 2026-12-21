@@ -775,13 +775,14 @@ function segmentBlockedByTerrain(
   features: readonly TerrainFeature[],
 ): boolean {
   if (features.length === 0) return false;
-  const steps = 8;
+  const dist2d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const steps = Math.min(28, Math.max(8, Math.ceil(dist2d / 55)));
   for (let i = 1; i <= steps; i++) {
     const t = i / (steps + 1);
     const x = a[0] + (b[0] - a[0]) * t;
     const y = a[1] + (b[1] - a[1]) * t;
     const z = az + (bz - az) * t;
-    if (z < sampleTerrainHeight(x, y, features, ARENA_RADIUS) - 2) {
+    if (z < sampleTerrainHeight(x, y, features, ARENA_RADIUS) + 1) {
       return true;
     }
   }
@@ -2155,33 +2156,33 @@ export class BattleSimulation {
               }
             }
 
-            // Auto-pitch rifle vertically toward the closest aligned enemy so upper-floor & anti-drone fire works seamlessly
+            // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
             const muzzleAlt = unit.altitude + (unit.crouching ? 14 : 22);
             let vz = 0;
+            let bestDot = 0.88;
+            let bestDist = Infinity;
+            let bestTargetAlt: number | null = null;
+            for (const other of livingUnits) {
+              if (other.team === unit.team) continue;
+              const dx = other.pos[0] - unit.pos[0];
+              const dy = other.pos[1] - unit.pos[1];
+              const d = Math.hypot(dx, dy);
+              if (d < 1 || d > SENSOR_RANGE * 1.2) continue;
+              const dot = (dx * aimDir[0] + dy * aimDir[1]) / d;
+              if (dot > bestDot && d < bestDist) {
+                bestDot = dot;
+                bestDist = d;
+                bestTargetAlt =
+                  other.role === "drone"
+                    ? other.altitude
+                    : other.altitude + (other.crouching ? 12 : 18);
+              }
+            }
             if (aimTargetAlt !== null) {
-              const estDist = 350;
-              vz = ((aimTargetAlt - muzzleAlt) / estDist) * BULLET_SPEED;
-            } else {
-              let bestDot = 0.9;
-              let bestDist = Infinity;
-              let bestTargetAlt: number | null = null;
-              for (const other of livingUnits) {
-                if (other.team === unit.team) continue;
-                const dx = other.pos[0] - unit.pos[0];
-                const dy = other.pos[1] - unit.pos[1];
-                const d = Math.hypot(dx, dy);
-                if (d < 1 || d > SENSOR_RANGE) continue;
-                const dot = (dx * aimDir[0] + dy * aimDir[1]) / d;
-                if (dot > bestDot && d < bestDist) {
-                  bestDot = dot;
-                  bestDist = d;
-                  bestTargetAlt =
-                    other.role === "drone" ? other.altitude : other.altitude + 18;
-                }
-              }
-              if (bestTargetAlt !== null && bestDist < Infinity) {
-                vz = ((bestTargetAlt - muzzleAlt) / bestDist) * BULLET_SPEED;
-              }
+              const useDist = bestDist < Infinity ? bestDist : 350;
+              vz = ((aimTargetAlt - muzzleAlt) / useDist) * BULLET_SPEED;
+            } else if (bestTargetAlt !== null && bestDist < Infinity) {
+              vz = ((bestTargetAlt - muzzleAlt) / bestDist) * BULLET_SPEED;
             }
 
             // Realistic angular dispersion (accuracy degrades naturally with distance & movement/sprinting; crouching tightens aim!)
