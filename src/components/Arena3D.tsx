@@ -975,7 +975,6 @@ export function Arena3D({
         weaponGroup: THREE.Group | null;
         rotors: THREE.Mesh[];
         droneBeacon: THREE.Mesh | null;
-        groundMarker: THREE.Mesh;
         corpseDecal: THREE.Mesh;
         selectRing: THREE.Mesh;
         hpBarBg: THREE.Mesh;
@@ -1149,22 +1148,7 @@ export function Arena3D({
       group.userData.unitId = unit.id;
       scene.add(group);
 
-      // Ground/floor marker ring
-      const markerGeo = new THREE.RingGeometry(10, 14, 20);
-      markerGeo.rotateX(-Math.PI / 2);
-      const groundMarker = new THREE.Mesh(
-        markerGeo,
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: unit.role === "drone" ? 0.5 : 0.28,
-          side: THREE.DoubleSide,
-        }),
-      );
-      groundMarker.position.y = 1.5;
-      scene.add(groundMarker);
-
-      // Subtle ground decal for fallen combatants (crimson) or downed drones (charred scorch)
+      // Subtle ground decal for fallen combatants (crimson)
       const decalGeo = new THREE.CircleGeometry(
         unit.role === "drone" ? 16 : 14,
         14,
@@ -1239,7 +1223,6 @@ export function Arena3D({
         weaponGroup,
         rotors,
         droneBeacon,
-        groundMarker,
         corpseDecal,
         selectRing,
         hpBarBg,
@@ -1281,7 +1264,6 @@ export function Arena3D({
 
         for (const unit of sim.ships) {
           const entry = ensureUnitEntry(unit);
-          entry.groundMarker.visible = unit.alive;
           const isSelected = unit.alive && selectedRef.current === unit.id;
           entry.selectRing.visible = isSelected;
 
@@ -1385,7 +1367,6 @@ export function Arena3D({
           }
 
           const markerY = unit.role === "drone" ? 1.5 : y + 1.8;
-          entry.groundMarker.position.set(unit.pos[0], markerY, unit.pos[1]);
 
           if (isSelected) {
             entry.selectRing.position.set(unit.pos[0], markerY + 0.7, unit.pos[1]);
