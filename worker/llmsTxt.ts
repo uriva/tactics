@@ -10,7 +10,7 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
    curl -X POST "https://tactics.uriv.me/api/room/<room>/connect" \\
      -H "Authorization: Bearer <token>" \\
      -H "Content-Type: application/json" \\
-     -d '{"comment":"Connected! Tell me how you want to evolve your CT squad or launch a round so I can study the telemetry."}'
+     -d '{"comment":"Connected! Tell me how you want to evolve your Blue squad or launch a round so I can study the telemetry."}'
    \`\`\`
 2. Read the room state (current \`blueScript\`, \`redScript\`, \`lastSummary\`, \`messages\`, \`updatedAt\`):
    \`\`\`bash
@@ -29,7 +29,7 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
      -H "Content-Type: application/json" \\
      -d '{"team":"blue","comment":"Updated drones to flank north and dive-bomb clustered enemies.","script":"..."}'
    \`\`\`
-   - Set \`"team": "blue"\` to update the player's CT squad (default), or \`"team": "red"\` if you are also piloting the Terrorist rival squad!
+   - Set \`"team": "blue"\` to update the Blue squad (default), or \`"team": "red"\` to update the Red squad!
 5. Send a chat message without changing the script:
    \`\`\`bash
    curl -X POST "https://tactics.uriv.me/api/room/<room>/message" \\

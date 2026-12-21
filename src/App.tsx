@@ -48,6 +48,7 @@ import {
   type SavedFleet,
 } from "./lib/api.ts";
 import { compileShipScript } from "./safescript/engine.ts";
+import { getBrainId } from "./safescript/brainId.ts";
 import {
   COMPUTER_PRESETS,
   DEFAULT_PLAYER_SCRIPT,
@@ -74,14 +75,6 @@ interface BrainVersion {
 function calcEloDelta(myElo: number, oppElo: number, score: number): number {
   const expected = 1 / (1 + Math.pow(10, (oppElo - myElo) / 400));
   return Math.round(32 * (score - expected));
-}
-
-function getBrainTag(v: BrainVersion | undefined, fallbackNum: number): string {
-  if (!v) return `v${fallbackNum}`;
-  const firstLine = v.script.split("\n")[0] ?? "";
-  const match = firstLine.match(/\b(v\d+[a-z]?)\b/i);
-  if (match) return match[1].toLowerCase();
-  return `v${v.version}`;
 }
 
 function getBrainTitle(v: BrainVersion): string {
@@ -159,15 +152,19 @@ function getInitialTheme(): Theme {
 
 function loadGuestFleet(): { name: string; script: string } {
   if (typeof window === "undefined") {
-    return { name: "CT Breach Squad", script: DEFAULT_PLAYER_SCRIPT };
+    return { name: "Blue", script: DEFAULT_PLAYER_SCRIPT };
   }
   try {
     const raw = window.localStorage.getItem(GUEST_FLEET_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as { name?: string; script?: string };
       if (parsed.script && compileShipScript(parsed.script).ok) {
+        const cleanName =
+          !parsed.name || parsed.name === "CT Breach Squad"
+            ? "Blue"
+            : parsed.name;
         return {
-          name: parsed.name || "CT Breach Squad",
+          name: cleanName,
           script: parsed.script,
         };
       }
@@ -175,7 +172,7 @@ function loadGuestFleet(): { name: string; script: string } {
   } catch {
     // ignore
   }
-  return { name: "CT Breach Squad", script: DEFAULT_PLAYER_SCRIPT };
+  return { name: "Blue", script: DEFAULT_PLAYER_SCRIPT };
 }
 
 const QUICK_PROMPTS = [
@@ -1010,7 +1007,7 @@ export function App() {
                 <div className="flex items-center gap-2 relative">
                   <div className="inline-flex items-center gap-1.5 font-medium text-sky-600 dark:text-sky-400">
                     <span className="w-2 h-2 rounded-full bg-sky-500" />
-                    <span className="truncate max-w-[110px]">{fleetName}</span>
+                    <span>Blue</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1018,11 +1015,11 @@ export function App() {
                           cur === "blue" ? null : "blue",
                         )
                       }
-                      title="Switch CT brain version"
+                      title="Switch Blue brain"
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>{getBrainTag(activeBlueBrain, blueVersionNum)}</span>
+                      <span>{getBrainId(blueScript)}</span>
                       <span className="opacity-70">
                         · {activeBlueBrain?.elo ?? 1200}
                       </span>
@@ -1037,9 +1034,7 @@ export function App() {
                   </span>
                   <div className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
                     <span className="w-2 h-2 rounded-full bg-red-500" />
-                    <span className="truncate max-w-[110px]">
-                      {opponentName}
-                    </span>
+                    <span>Red</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1047,11 +1042,11 @@ export function App() {
                           cur === "red" ? null : "red",
                         )
                       }
-                      title="Switch Red brain version"
+                      title="Switch Red brain"
                       className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
-                      <span>{getBrainTag(activeRedBrain, redVersionNum)}</span>
+                      <span>{getBrainId(redScript)}</span>
                       <span className="opacity-70">
                         · {activeRedBrain?.elo ?? 1200}
                       </span>
@@ -1106,7 +1101,7 @@ export function App() {
                               >
                                 <div className="min-w-0">
                                   <div className="font-mono-code font-semibold">
-                                    {getBrainTag(v, v.version)}{" "}
+                                    {getBrainId(v.script)}{" "}
                                     <span className="font-normal opacity-80">
                                       ({v.elo} ELO · {v.wins}W-{v.losses}L)
                                     </span>
@@ -1164,12 +1159,22 @@ export function App() {
                   type="button"
                   onClick={() =>
                     setSpeedMultiplier((s) =>
-                      s === 1 ? 2 : s === 2 ? 5 : s === 5 ? 10 : 1,
+                      s === 1
+                        ? 2
+                        : s === 2
+                          ? 5
+                          : s === 5
+                            ? 10
+                            : s === 10
+                              ? 0.25
+                              : s === 0.25
+                                ? 0.5
+                                : 1,
                     )
                   }
-                  title="Simulation speed (1×, 2×, 5×, 10×)"
+                  title="Simulation speed (0.25×, 0.5×, 1×, 2×, 5×, 10×)"
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-mono-code transition-colors cursor-pointer ${
-                    speedMultiplier > 1
+                    speedMultiplier !== 1
                       ? "border-black dark:border-white text-black dark:text-white"
                       : "border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-black dark:hover:text-white"
                   }`}
@@ -1626,9 +1631,11 @@ export function App() {
                           }`}
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-medium truncate">
-                            {b.team === "blue" ? "Blue" : "Red"} v{b.version} ·{" "}
-                            {b.label}
+                          <div className="text-xs font-medium truncate font-mono-code">
+                            {getBrainId(b.script)}{" "}
+                            <span className="font-sans font-normal text-neutral-500">
+                              ({b.team === "blue" ? "Blue" : "Red"})
+                            </span>
                           </div>
                           <div className="font-mono-code text-[10px] text-neutral-400">
                             {b.wins}W–{b.losses}L
@@ -1681,7 +1688,7 @@ export function App() {
 
               <div className="space-y-2">
                 <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
-                  vs Computer (Base SafeScript)
+                  vs Computer Presets
                 </div>
                 <div className="space-y-2">
                   {COMPUTER_PRESETS.map((preset) => {

@@ -1263,8 +1263,13 @@ export function Arena3D({
       const sim = simRef.current;
       if (sim) {
         if (sim.status === "running") {
-          for (let i = 0; i < speedRef.current; i++) {
-            sim.stepFrame(dt);
+          const spd = speedRef.current;
+          if (spd < 1) {
+            sim.stepFrame(dt * spd);
+          } else {
+            for (let i = 0; i < spd; i++) {
+              sim.stepFrame(dt);
+            }
           }
           combatSfx.ingest(sim);
         }

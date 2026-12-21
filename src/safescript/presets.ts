@@ -2,11 +2,11 @@ export interface FleetPreset {
   readonly id: string;
   readonly name: string;
   readonly tagline: string;
-  readonly difficulty: "Base" | "Tactical" | "Hard";
+  readonly difficulty: "Starter" | "Tactical" | "Hard";
   readonly script: string;
 }
 
-export const DEFAULT_PLAYER_SCRIPT = `// CT Breach Squad — 15 Combatants + 9 FPV Suicide Drones
+export const DEFAULT_PLAYER_SCRIPT = `// Blue Squad — 15 Combatants + 9 FPV Suicide Drones
 // No manual control: units only read sensors, compound cover, and squad radio.
 
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
@@ -146,11 +146,11 @@ step = (state) => {
 
 export const COMPUTER_PRESETS: readonly FleetPreset[] = [
   {
-    id: "base-insurgents",
-    name: "Base Insurgents",
-    tagline: "Default T-side squad — 5 infantry + 3 FPV suicide drones pushing mid & flanks.",
-    difficulty: "Base",
-    script: `// Base Insurgents — Default T-Side Opponent (5 Combatants + 3 Suicide Drones)
+    id: "red-standard",
+    name: "Red Standard",
+    tagline: "Default Red squad — 15 infantry + 9 FPV suicide drones pushing mid & flanks.",
+    difficulty: "Starter",
+    script: `// Red Standard — Default Red Opponent (15 Combatants + 9 Suicide Drones)
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
 vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
 vecScale = (v, s) => [v[0] * s, v[1] * s]
@@ -229,7 +229,7 @@ step = (state) => {
   {
     id: "drone-swarm-breach",
     name: "Drone Swarm Breach",
-    tagline: "FPV drones flank wide to ambush CTs while infantry focus-fire the weakest target.",
+    tagline: "FPV drones flank wide to ambush Blue while infantry focus-fire the weakest target.",
     difficulty: "Tactical",
     script: `// Drone Swarm Breach — Coordinated FPV Ambush + Focus-Fire
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]

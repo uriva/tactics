@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { compileShipScript } from "../src/safescript/engine.ts";
+import { getBrainId } from "../src/safescript/brainId.ts";
 import { LLMS_TXT } from "./llmsTxt.ts";
 import type { AccountRow, Env, FleetRow, RoomRow } from "./types.ts";
 
@@ -171,9 +172,9 @@ app.post("/api/room", async (c) => {
     .bind(
       id,
       token,
-      (body.blueName || "CT Breach Squad").slice(0, 40),
+      (body.blueName || "Blue").slice(0, 40),
       body.blueScript || "",
-      (body.redName || "Base Insurgents").slice(0, 40),
+      (body.redName || "Red").slice(0, 40),
       body.redScript || "",
       JSON.stringify(initialMessages),
       now,
@@ -384,8 +385,8 @@ app.post("/api/room/:room/script", async (c) => {
   const comment =
     body.comment?.trim() ||
     (team === "blue"
-      ? "Updated your CT squad SafeScript."
-      : "Updated rival Terrorist SafeScript.");
+      ? "Updated Blue squad SafeScript."
+      : "Updated Red squad SafeScript.");
 
   messages.push({
     id: `ag-${now}`,
@@ -412,6 +413,7 @@ app.post("/api/room/:room/script", async (c) => {
   return c.json({
     ok: true,
     team,
+    brainId: getBrainId(body.script),
     verified: true,
     complexity: check.compiled.complexity,
     updatedAt: now,
@@ -530,7 +532,7 @@ app.post("/api/auth/email", async (c) => {
       if ((existingCount?.cnt ?? 0) === 0) {
         const fleetId = randomId("flt");
         const shareCode = randomShareCode();
-        const name = (body.currentFleet.name || "CT Breach Squad")
+        const name = (body.currentFleet.name || "Blue")
           .trim()
           .slice(0, 40);
         await c.env.DB.prepare(
