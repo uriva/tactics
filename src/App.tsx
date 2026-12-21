@@ -498,10 +498,10 @@ export function App() {
         () => null,
       );
       if (!state) return;
+      setAgentConnected(state.agentConnected);
       if (state.updatedAt <= lastRoomUpdatedAtRef.current) return;
 
       lastRoomUpdatedAtRef.current = state.updatedAt;
-      setAgentConnected(state.agentConnected);
       setChatMessages(state.messages);
 
       if (

@@ -7,6 +7,7 @@ import type { AccountRow, Env, FleetRow, RoomRow } from "./types.ts";
 const app = new Hono<{ Bindings: Env }>();
 const SESSION_COOKIE = "tactics_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const AGENT_HEARTBEAT_TTL_MS = 45_000; // Agent must poll/connect/push within 45s to count as live
 
 interface RoomMessage {
   id: string;
@@ -115,7 +116,9 @@ function formatRoomPublic(row: RoomRow) {
     redScript: row.red_script,
     lastSummary,
     messages: parseRoomMessages(row.messages_json),
-    agentConnected: row.agent_connected === 1,
+    agentConnected:
+      row.agent_connected > 1 &&
+      Date.now() - row.agent_connected <= AGENT_HEARTBEAT_TTL_MS,
     updatedAt: row.updated_at,
   };
 }
@@ -206,6 +209,7 @@ app.get("/api/room/:room/poll", async (c) => {
     Math.min(25, Number(c.req.query("timeout") ?? "25") || 25),
   );
   const deadline = Date.now() + timeoutSec * 1000;
+  let lastHeartbeat = 0;
 
   while (true) {
     const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
@@ -215,6 +219,17 @@ app.get("/api/room/:room/poll", async (c) => {
     if (!checkBearerToken(c, row.token)) {
       return c.json({ error: "Invalid Bearer token" }, 401);
     }
+
+    // Record live agent heartbeat without bumping updated_at
+    const now = Date.now();
+    if (now - lastHeartbeat >= 15_000) {
+      lastHeartbeat = now;
+      await c.env.DB.prepare(`UPDATE rooms SET agent_connected = ? WHERE id = ?`)
+        .bind(now, roomId)
+        .run();
+      row.agent_connected = now;
+    }
+
     if (row.updated_at > since || Date.now() >= deadline) {
       return c.json({
         changed: row.updated_at > since,
@@ -250,9 +265,9 @@ app.post("/api/room/:room/connect", async (c) => {
   });
 
   await c.env.DB.prepare(
-    `UPDATE rooms SET agent_connected = 1, messages_json = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE rooms SET agent_connected = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
   )
-    .bind(JSON.stringify(messages.slice(-50)), now, roomId)
+    .bind(now, JSON.stringify(messages.slice(-50)), now, roomId)
     .run();
 
   return c.json({ ok: true, updatedAt: now });
@@ -382,15 +397,15 @@ app.post("/api/room/:room/script", async (c) => {
 
   if (team === "blue") {
     await c.env.DB.prepare(
-      `UPDATE rooms SET agent_connected = 1, blue_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE rooms SET agent_connected = ?, blue_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
     )
-      .bind(body.script, JSON.stringify(messages.slice(-50)), now, roomId)
+      .bind(now, body.script, JSON.stringify(messages.slice(-50)), now, roomId)
       .run();
   } else {
     await c.env.DB.prepare(
-      `UPDATE rooms SET agent_connected = 1, red_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE rooms SET agent_connected = ?, red_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
     )
-      .bind(body.script, JSON.stringify(messages.slice(-50)), now, roomId)
+      .bind(now, body.script, JSON.stringify(messages.slice(-50)), now, roomId)
       .run();
   }
 
@@ -427,9 +442,9 @@ app.post("/api/room/:room/message", async (c) => {
   });
 
   await c.env.DB.prepare(
-    `UPDATE rooms SET agent_connected = 1, messages_json = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE rooms SET agent_connected = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
   )
-    .bind(JSON.stringify(messages.slice(-50)), now, roomId)
+    .bind(now, JSON.stringify(messages.slice(-50)), now, roomId)
     .run();
 
   return c.json({ ok: true, updatedAt: now });
