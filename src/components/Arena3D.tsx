@@ -430,7 +430,7 @@ function buildTerrainMesh(
   terrainTex: THREE.CanvasTexture,
 ): THREE.Mesh {
   const visual = getMapVisualTheme(mapId);
-  const segs = 128;
+  const segs = 84;
   const size = ARENA_RADIUS * 2.08;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
@@ -565,7 +565,6 @@ function carveTerrainCrater(
   if (dirty) {
     pos.needsUpdate = true;
     col.needsUpdate = true;
-    geo.computeVertexNormals();
   }
 }
 
@@ -1290,7 +1289,7 @@ export function Arena3D({
     };
 
     const spawnScorchDecal = (x: number, y: number, z: number, r: number, isBullet: boolean) => {
-      if (scorchGroup.children.length >= 160) {
+      if (scorchGroup.children.length >= 64) {
         scorchGroup.remove(scorchGroup.children[0]);
       }
       const decal = new THREE.Mesh(
@@ -1308,39 +1307,39 @@ export function Arena3D({
     ) => {
       const [ex, ez] = exp.pos;
       const isCrash = exp.id.startsWith("crash-");
+      const nearGround = exp.altitude <= groundZ + 26;
 
       if (exp.isBlast) {
-        // Real 3D crater deformation + soot on terrain if blast is near ground
-        if (terrainMesh && exp.altitude <= groundZ + 70) {
-          const craterR = Math.min(105, Math.max(68, exp.scale * 0.72));
-          carveTerrainCrater(terrainMesh, ex, ez, craterR, 9.5, 0.78);
+        // Real 3D crater deformation + soot ONLY when the blast is near the ground (never floating in mid-air!)
+        if (nearGround) {
+          if (terrainMesh) {
+            const craterR = Math.min(96, Math.max(64, exp.scale * 0.68));
+            carveTerrainCrater(terrainMesh, ex, ez, craterR, 8.5, 0.78);
+          }
+          spawnScorchDecal(ex, groundZ + 1.1, ez, Math.min(52, exp.scale * 0.4), false);
         }
-        // Persistent scorch decal on ground or rooftop/floor
-        const decalY = exp.altitude <= groundZ + 28 ? groundZ + 1.1 : exp.altitude - 8;
-        spawnScorchDecal(ex, decalY, ez, Math.min(58, exp.scale * 0.44), false);
 
         // Warm blast flash light illuminating nearby walls & terrain
         blastFlashLight.position.set(ex, exp.altitude + 18, ez);
-        blastFlashIntensity = 4.2;
+        blastFlashIntensity = 4.0;
 
-        // Launch tumbling 3D concrete/earth debris chunks
-        const debrisCount = Math.min(14, Math.max(0, 220 - envParticles.length));
+        // Launch tumbling 3D concrete/earth debris chunks (no shadow casting for 60fps!)
+        const debrisCount = Math.min(8, Math.max(0, 90 - envParticles.length));
         for (let i = 0; i < debrisCount; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const spd = 65 + Math.random() * 175;
+          const spd = 65 + Math.random() * 170;
           const m = new THREE.Mesh(debrisGeo, debrisMat);
-          const sc = 0.7 + Math.random() * 1.4;
+          const sc = 0.7 + Math.random() * 1.3;
           m.scale.setScalar(sc);
           m.position.set(ex, exp.altitude + 4, ez);
-          m.castShadow = true;
           debrisGroup.add(m);
           envParticles.push({
             mesh: m,
             vx: Math.cos(ang) * spd,
-            vy: 110 + Math.random() * 185,
+            vy: 105 + Math.random() * 175,
             vz: Math.sin(ang) * spd,
             age: 0,
-            maxAge: 0.9 + Math.random() * 0.7,
+            maxAge: 0.8 + Math.random() * 0.6,
             kind: "debris",
             baseScale: sc,
             spinX: (Math.random() - 0.5) * 14,
@@ -1349,28 +1348,28 @@ export function Arena3D({
         }
 
         // Rising dark smoke plume puffs
-        const smokeCount = Math.min(6, Math.max(0, 220 - envParticles.length));
+        const smokeCount = Math.min(4, Math.max(0, 90 - envParticles.length));
         for (let i = 0; i < smokeCount; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const off = Math.random() * 24;
+          const off = Math.random() * 20;
           const sMat = new THREE.MeshBasicMaterial({
             color: i % 2 === 0 ? 0x292524 : 0x44403c,
             transparent: true,
-            opacity: 0.52,
+            opacity: 0.5,
             depthWrite: false,
           });
           const m = new THREE.Mesh(smokeGeo, sMat);
-          const sc = 12 + Math.random() * 14;
+          const sc = 12 + Math.random() * 12;
           m.scale.setScalar(sc);
           m.position.set(ex + Math.cos(ang) * off, exp.altitude + 6, ez + Math.sin(ang) * off);
           debrisGroup.add(m);
           envParticles.push({
             mesh: m,
-            vx: (Math.random() - 0.5) * 28,
-            vy: 38 + Math.random() * 44,
-            vz: (Math.random() - 0.5) * 28,
+            vx: (Math.random() - 0.5) * 24,
+            vy: 38 + Math.random() * 40,
+            vz: (Math.random() - 0.5) * 24,
             age: 0,
-            maxAge: 1.5 + Math.random() * 1.1,
+            maxAge: 1.3 + Math.random() * 0.9,
             kind: "smoke",
             baseScale: sc,
             spinX: 0,
@@ -1378,50 +1377,49 @@ export function Arena3D({
           });
         }
       } else if (isCrash) {
-        if (terrainMesh) {
-          carveTerrainCrater(terrainMesh, ex, ez, 42, 3.5, 0.5);
+        if (nearGround) {
+          spawnScorchDecal(ex, groundZ + 1.1, ez, 18, false);
         }
-        spawnScorchDecal(ex, groundZ + 1.1, ez, 20, false);
-        for (let i = 0; i < 6 && envParticles.length < 220; i++) {
+        for (let i = 0; i < 4 && envParticles.length < 90; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const spd = 40 + Math.random() * 90;
+          const spd = 40 + Math.random() * 85;
           const m = new THREE.Mesh(debrisGeo, debrisMat);
           m.position.set(ex, groundZ + 5, ez);
           debrisGroup.add(m);
           envParticles.push({
             mesh: m,
             vx: Math.cos(ang) * spd,
-            vy: 60 + Math.random() * 95,
+            vy: 55 + Math.random() * 85,
             vz: Math.sin(ang) * spd,
             age: 0,
-            maxAge: 0.75 + Math.random() * 0.4,
+            maxAge: 0.65 + Math.random() * 0.35,
             kind: "debris",
-            baseScale: 0.75,
+            baseScale: 0.7,
             spinX: 8,
             spinZ: -7,
           });
         }
       } else {
-        // Bullet impact on wall, crate, terrain, or hit: dust chips + ricochet sparks + subtle impact mark
-        if (exp.altitude <= groundZ + 12) {
-          spawnScorchDecal(ex, groundZ + 0.9, ez, 6.5, true);
+        // Bullet impact: dust chip + ricochet spark + subtle ground mark
+        if (exp.altitude <= groundZ + 10) {
+          spawnScorchDecal(ex, groundZ + 0.9, ez, 5.5, true);
         }
-        for (let i = 0; i < 3 && envParticles.length < 220; i++) {
+        for (let i = 0; i < 2 && envParticles.length < 90; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const spd = 45 + Math.random() * 115;
+          const spd = 45 + Math.random() * 105;
           const isSpark = i === 0;
           const m = new THREE.Mesh(debrisGeo, isSpark ? sparkMat : debrisMat);
-          const sc = isSpark ? 0.38 : 0.48;
+          const sc = isSpark ? 0.36 : 0.45;
           m.scale.setScalar(sc);
           m.position.set(ex, exp.altitude, ez);
           debrisGroup.add(m);
           envParticles.push({
             mesh: m,
             vx: Math.cos(ang) * spd,
-            vy: 45 + Math.random() * 95,
+            vy: 45 + Math.random() * 85,
             vz: Math.sin(ang) * spd,
             age: 0,
-            maxAge: isSpark ? 0.24 : 0.45,
+            maxAge: isSpark ? 0.2 : 0.38,
             kind: isSpark ? "spark" : "debris",
             baseScale: sc,
             spinX: 12,
@@ -1681,9 +1679,11 @@ export function Arena3D({
     let animId = 0;
     let lastTime = performance.now();
     let uiSyncAccum = 0;
+    let frameCount = 0;
 
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
+      frameCount += 1;
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
@@ -1781,7 +1781,7 @@ export function Arena3D({
           }
 
           entry.group.visible = true;
-          if (entry.xrayGroup) {
+          if (entry.xrayGroup && frameCount % 4 === 0) {
             const cam2d: [number, number] = [camera.position.x, camera.position.z];
             const occludedFromCam = sim.structures.some((st) =>
               segmentBlockedByStructure3D(
