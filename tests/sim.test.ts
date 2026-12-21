@@ -10,6 +10,7 @@ import {
   FLOOR_HEIGHT,
   GRENADES_PER_COMBATANT,
   MAG_SIZE,
+  MAP_PRESETS,
   RESERVE_AMMO,
   getBuildingWallSegments,
 } from "../src/sim/engine.ts";
@@ -321,5 +322,31 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(sim.status).toBe("finished");
     expect(sim.elapsed).toBeLessThan(35);
     expect(sim.summary?.stalemate).toBe(true);
+  });
+
+  it("loads all famous Counter-Strike map presets + random inside arena and clear of spawns", () => {
+    const sim = new BattleSimulation(
+      DEFAULT_PLAYER_SCRIPT,
+      COMPUTER_PRESETS[0].script,
+    );
+    for (const preset of MAP_PRESETS) {
+      sim.setMap(preset.id);
+      expect(sim.mapId).toBe(preset.id);
+      expect(sim.structures.length, preset.name).toBeGreaterThanOrEqual(14);
+      for (const st of sim.structures) {
+        expect(
+          Math.hypot(Math.abs(st.pos[0]) + st.w / 2, Math.abs(st.pos[1]) + st.h / 2),
+          `${preset.name}:${st.id} inside arena`,
+        ).toBeLessThanOrEqual(ARENA_RADIUS);
+        for (const u of sim.ships) {
+          const dx = Math.max(Math.abs(u.pos[0] - st.pos[0]) - st.w / 2, 0);
+          const dy = Math.max(Math.abs(u.pos[1] - st.pos[1]) - st.h / 2, 0);
+          expect(
+            Math.hypot(dx, dy),
+            `${preset.name}:${st.id} clear of ${u.id}`,
+          ).toBeGreaterThanOrEqual(45);
+        }
+      }
+    }
   });
 });

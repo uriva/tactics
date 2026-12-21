@@ -3,6 +3,12 @@ import {
   runShipStep,
   type CompiledShipScript,
 } from "../safescript/engine.ts";
+import {
+  MAP_PRESETS,
+  createNamedMapStructures,
+  type MapId,
+} from "./maps.ts";
+export { MAP_PRESETS, type MapId };
 import type {
   ArenaStructure,
   BattleSnapshot,
@@ -72,17 +78,17 @@ const GRENADE_BLAST_DAMAGE = 68;
 const DRONE_ALTITUDE = 54; // default cruise altitude (flies over walls & crates)
 export const DRONE_MIN_ALTITUDE = 18;
 export const DRONE_MAX_ALTITUDE = 240; // can soar over 3-story rooftops (168u) and dive-bomb!
-const DRONE_MAX_SPEED = 250;
-const DRONE_MAX_ACCEL = 520;
+const DRONE_MAX_SPEED = 295;
+const DRONE_MAX_ACCEL = 640;
 const DRONE_DRAG = 1.65;
 const DRONE_MAX_VZ = 260;
 const DRONE_MAX_VACCEL = 780;
 const DRONE_VDRAG = 2.4;
 const DRONE_RADIUS = 14;
-const DRONE_MAX_HP = 35;
+const DRONE_MAX_HP = 55;
 const DRONE_DETONATE_TRIGGER = 56;
-const DRONE_BLAST_RADIUS = 130;
-const DRONE_BLAST_DAMAGE = 80;
+const DRONE_BLAST_RADIUS = 135;
+const DRONE_BLAST_DAMAGE = 82;
 
 const UNIT_MAX_ENERGY = 100;
 const ENERGY_REGEN = 32;
@@ -1005,6 +1011,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
 
 export class BattleSimulation {
   status: "idle" | "running" | "paused" | "finished" = "idle";
+  mapId: MapId = "random";
   round = 1;
   elapsed = 0;
   tick = 0;
@@ -1051,6 +1058,11 @@ export class BattleSimulation {
     };
   }
 
+  setMap(mapId: MapId): void {
+    this.mapId = mapId;
+    this.reset(1);
+  }
+
   reset(roundNumber = this.round): void {
     this.round = roundNumber;
     this.elapsed = 0;
@@ -1061,7 +1073,10 @@ export class BattleSimulation {
     this.lastDamageSec = 0;
     this.lowMovementSec = 0;
     this.ships = [...spawnTeamUnits("blue"), ...spawnTeamUnits("red")];
-    this.structures = createCompoundStructures(this.ships);
+    this.structures =
+      this.mapId === "random"
+        ? createCompoundStructures(this.ships)
+        : createNamedMapStructures(this.mapId);
     this.projectiles = [];
     this.grenades = [];
     this.explosions = [];
@@ -1097,10 +1112,10 @@ export class BattleSimulation {
     this.explosions.push({
       id: `blast-${this.nextId++}`,
       pos: [drone.pos[0], drone.pos[1]],
-      altitude: Math.max(16, drone.altitude * 0.5),
+      altitude: Math.max(16, drone.altitude),
       team: drone.team,
       age: 0,
-      maxAge: 0.75,
+      maxAge: 0.85,
       scale: DRONE_BLAST_RADIUS,
       isBlast: true,
     });
@@ -2227,6 +2242,7 @@ export class BattleSimulation {
   getSnapshot(): BattleSnapshot {
     return {
       status: this.status,
+      mapId: this.mapId,
       round: this.round,
       elapsed: this.elapsed,
       duration: ROUND_DURATION_SEC,

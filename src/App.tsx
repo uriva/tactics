@@ -57,7 +57,7 @@ import {
   COMPUTER_PRESETS,
   DEFAULT_PLAYER_SCRIPT,
 } from "./safescript/presets.ts";
-import { BattleSimulation } from "./sim/engine.ts";
+import { BattleSimulation, MAP_PRESETS, type MapId } from "./sim/engine.ts";
 import type { BattleSnapshot } from "./sim/types.ts";
 
 type Theme = "light" | "dark";
@@ -337,6 +337,7 @@ export function App() {
     simRef.current.getSnapshot(),
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
+  const [mapId, setMapId] = useState<MapId>("random");
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(true);
@@ -774,6 +775,15 @@ export function App() {
     setSnapshot(sim.getSnapshot());
   };
 
+  const handleSelectMap = (nextMap: MapId) => {
+    setMapId(nextMap);
+    radioTts.reset();
+    combatSfx.reset();
+    simRef.current.setMap(nextMap);
+    lastRecordedRoundRef.current = 0;
+    setSnapshot(simRef.current.getSnapshot());
+  };
+
   const handleReset = () => {
     radioTts.reset();
     combatSfx.reset();
@@ -1091,6 +1101,23 @@ export function App() {
                 <span className="font-mono-code font-medium px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300">
                   R{snapshot.round}
                 </span>
+
+                <select
+                  aria-label="Select arena map"
+                  value={mapId}
+                  onChange={(e) => handleSelectMap(e.target.value as MapId)}
+                  title={
+                    MAP_PRESETS.find((m) => m.id === mapId)?.subtitle ??
+                    "Select arena map"
+                  }
+                  className="font-mono-code text-[11px] px-2 py-1 rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141414] text-neutral-700 dark:text-neutral-200 hover:border-black dark:hover:border-white transition-colors cursor-pointer outline-none"
+                >
+                  {MAP_PRESETS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
 
                 <div className="flex items-center gap-2 relative">
                   <div className="inline-flex items-center gap-1.5 font-medium text-sky-600 dark:text-sky-400">

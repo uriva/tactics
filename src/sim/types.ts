@@ -1,3 +1,5 @@
+import type { MapId } from "./maps.ts";
+
 export type TeamId = "blue" | "red";
 export type UnitRole = "combatant" | "drone";
 
@@ -172,6 +174,7 @@ export interface BattleSummary {
 
 export interface BattleSnapshot {
   status: "idle" | "running" | "paused" | "finished";
+  mapId: MapId;
   round: number;
   elapsed: number;
   duration: number;
