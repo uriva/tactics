@@ -343,6 +343,37 @@ export function App() {
   const [score, setScore] = useState({ blue: 0, red: 0, draws: 0 });
   const lastRecordedRoundRef = useRef<number>(0);
 
+  // Keyboard shortcuts: Shift + > speeds up, Shift + < slows down (like YouTube)
+  useEffect(() => {
+    const SPEEDS = [0.25, 0.5, 1, 2, 5, 10];
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === ">" || (e.shiftKey && e.code === "Period")) {
+        e.preventDefault();
+        setSpeedMultiplier((cur) => {
+          const idx = SPEEDS.indexOf(cur);
+          return SPEEDS[Math.min(SPEEDS.length - 1, (idx < 0 ? 2 : idx) + 1)];
+        });
+      } else if (e.key === "<" || (e.shiftKey && e.code === "Comma")) {
+        e.preventDefault();
+        setSpeedMultiplier((cur) => {
+          const idx = SPEEDS.indexOf(cur);
+          return SPEEDS[Math.max(0, (idx < 0 ? 2 : idx) - 1)];
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const blueCompile = useMemo(
     () => compileShipScript(blueScript),
     [blueScript],
