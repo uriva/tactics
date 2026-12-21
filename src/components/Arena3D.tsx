@@ -936,6 +936,7 @@ export function Arena3D({
         weaponGroup: THREE.Group | null;
         rotors: THREE.Mesh[];
         groundMarker: THREE.Mesh;
+        corpseDecal: THREE.Mesh;
         selectRing: THREE.Mesh;
         hpBarBg: THREE.Mesh;
         hpBarFill: THREE.Mesh;
@@ -1028,9 +1029,12 @@ export function Arena3D({
         pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointerNdc, camera);
-        const roots = [...unitEntries.values()]
-          .filter((u) => u.group.visible)
-          .map((u) => u.group);
+        const aliveIds = new Set(
+          (simRef.current?.ships ?? []).filter((s) => s.alive).map((s) => s.id),
+        );
+        const roots = [...unitEntries.entries()]
+          .filter(([id, u]) => aliveIds.has(id) && u.group.visible)
+          .map(([, u]) => u.group);
         const hits = raycaster.intersectObjects(roots, true);
         if (hits.length > 0) {
           let obj: THREE.Object3D | null = hits[0].object;
@@ -1118,6 +1122,24 @@ export function Arena3D({
       groundMarker.position.y = 1.5;
       scene.add(groundMarker);
 
+      // Subtle ground decal for fallen combatants (crimson) or downed drones (charred scorch)
+      const decalGeo = new THREE.CircleGeometry(
+        unit.role === "drone" ? 16 : 14,
+        14,
+      );
+      decalGeo.rotateX(-Math.PI / 2);
+      const corpseDecal = new THREE.Mesh(
+        decalGeo,
+        new THREE.MeshBasicMaterial({
+          color: unit.role === "drone" ? 0x18181b : 0x5c1118,
+          transparent: true,
+          opacity: unit.role === "drone" ? 0.55 : 0.65,
+          depthWrite: false,
+        }),
+      );
+      corpseDecal.visible = false;
+      scene.add(corpseDecal);
+
       // Selection halo
       const selGeo = new THREE.RingGeometry(22, 26, 28);
       selGeo.rotateX(-Math.PI / 2);
@@ -1175,6 +1197,7 @@ export function Arena3D({
         weaponGroup,
         rotors,
         groundMarker,
+        corpseDecal,
         selectRing,
         hpBarBg,
         hpBarFill,
@@ -1209,7 +1232,6 @@ export function Arena3D({
 
         for (const unit of sim.ships) {
           const entry = ensureUnitEntry(unit);
-          entry.group.visible = unit.alive;
           entry.groundMarker.visible = unit.alive;
           const isSelected = unit.alive && selectedRef.current === unit.id;
           entry.selectRing.visible = isSelected;
@@ -1221,7 +1243,43 @@ export function Arena3D({
           const isReloading = unit.alive && unit.role === "combatant" && unit.reloadTimer > 0;
           entry.reloadBar.visible = isReloading;
 
-          if (!unit.alive) continue;
+          if (!unit.alive) {
+            if (unit.role === "combatant") {
+              // Fallen soldier corpse lying on the ground/floor where they died
+              entry.group.visible = true;
+              const fallSide = unit.index % 2 === 0 ? 1 : -1;
+              entry.group.position.set(unit.pos[0], unit.altitude + 4.5, unit.pos[1]);
+              entry.group.rotation.set(
+                (Math.PI / 2) * fallSide,
+                Math.atan2(unit.heading[0], unit.heading[1]) + fallSide * 0.35,
+                0,
+              );
+              if (entry.leftLeg && entry.rightLeg) {
+                entry.leftLeg.rotation.x = 0.25;
+                entry.rightLeg.rotation.x = -0.18;
+              }
+              if (entry.weaponGroup) {
+                entry.weaponGroup.rotation.x = 0.6;
+              }
+              entry.corpseDecal.visible = true;
+              entry.corpseDecal.position.set(
+                unit.pos[0],
+                unit.altitude + 1.3,
+                unit.pos[1],
+              );
+            } else {
+              // Destroyed drone leaves a charred scorch mark on the ground
+              entry.group.visible = false;
+              entry.corpseDecal.visible = true;
+              entry.corpseDecal.position.set(unit.pos[0], 1.2, unit.pos[1]);
+            }
+            continue;
+          }
+
+          entry.group.visible = true;
+          entry.corpseDecal.visible = false;
+          entry.group.rotation.x = 0;
+          entry.group.rotation.z = 0;
 
           const y = unit.altitude;
           entry.group.position.set(unit.pos[0], y, unit.pos[1]);
