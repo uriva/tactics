@@ -21,9 +21,12 @@ import {
   Swords,
   Terminal,
   Users,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
+import { radioTts } from "./lib/radioTts.ts";
 import {
   createRoom,
   fetchFleetByCode,
@@ -104,17 +107,6 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function formatPayloadShort(payload: unknown): string {
-  if (payload === null || payload === undefined) return "null";
-  if (typeof payload === "string") return payload;
-  try {
-    const s = JSON.stringify(payload);
-    return s.length > 76 ? `${s.slice(0, 76)}…` : s;
-  } catch {
-    return String(payload);
-  }
-}
-
 export function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [tab, setTab] = useState<PanelTab>("coach");
@@ -169,6 +161,7 @@ export function App() {
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(true);
   const [score, setScore] = useState({ blue: 0, red: 0, draws: 0 });
   const lastRecordedRoundRef = useRef<number>(0);
 
@@ -337,10 +330,14 @@ export function App() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages]);
 
-  // Sync simulation snapshot into React UI (~8 Hz)
+  // Sync simulation snapshot into React UI (~8 Hz) & drive radio TTS
   const handleFrameUiSync = useCallback(() => {
     const snap = simRef.current.getSnapshot();
     setSnapshot(snap);
+
+    if (snap.status === "running" && snap.recentTransmissions.length > 0) {
+      radioTts.ingest(snap.recentTransmissions);
+    }
 
     if (
       snap.status === "finished" &&
@@ -401,8 +398,15 @@ export function App() {
   };
 
   const handleReset = () => {
+    radioTts.reset();
     simRef.current.reset(simRef.current.round);
     setSnapshot(simRef.current.getSnapshot());
+  };
+
+  const toggleTts = () => {
+    const next = !ttsEnabled;
+    setTtsEnabled(next);
+    radioTts.setEnabled(next);
   };
 
   // Send instruction to your connected local LLM via the live room
@@ -544,9 +548,9 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#0a0a0a] dark:bg-[#0a0a0a] dark:text-neutral-100">
-      {/* Header — Crush-inspired minimal hairline bar */}
-      <header className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 pt-5 pb-3 flex items-center justify-between gap-3">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#0a0a0a] dark:bg-[#0a0a0a] dark:text-neutral-100">
+      {/* Header — full-width responsive landscape */}
+      <header className="w-full px-4 sm:px-6 pt-3.5 pb-2.5 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <a href="/" className="inline-flex items-center gap-2 shrink-0">
             <img
@@ -630,11 +634,11 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Workspace */}
-      <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 pb-6 pt-2 grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Column: Tilted 3D Earth Battlefield + Live Squad Radio */}
-        <section className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden bg-white dark:bg-[#111111] flex flex-col">
+      {/* Main Workspace — full-bleed landscape on large screens */}
+      <main className="flex-1 min-h-0 w-full px-4 sm:px-6 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left Column: Full-height Tilted 3D Earth Battlefield */}
+        <section className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0">
+          <div className="flex-1 min-h-0 border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden bg-white dark:bg-[#111111] flex flex-col">
             {/* Arena Top Bar */}
             <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 text-xs">
@@ -716,6 +720,24 @@ export function App() {
 
                 <button
                   type="button"
+                  onClick={toggleTts}
+                  title={ttsEnabled ? "Mute radio TTS" : "Unmute radio TTS"}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs transition-colors cursor-pointer ${
+                    ttsEnabled
+                      ? "border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:border-black dark:hover:border-white"
+                      : "border-neutral-200 dark:border-neutral-800 text-neutral-400"
+                  }`}
+                >
+                  {ttsEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">Radio</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleReset}
                   title="Reset round"
                   className="p-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
@@ -726,7 +748,7 @@ export function App() {
             </div>
 
             {/* Tilted 3D Earth Battlefield Viewport */}
-            <div className="relative h-[460px] sm:h-[540px] w-full">
+            <div className="relative flex-1 min-h-[460px] lg:min-h-0 w-full">
               <Arena3D
                 simRef={simRef}
                 theme={theme}
@@ -847,57 +869,10 @@ export function App() {
               )}
             </div>
           </div>
-
-          {/* Live Squad Radio Transmissions Feed */}
-          <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] overflow-hidden">
-            <div className="px-4 py-2 border-b border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300">
-                <Radio className="w-3.5 h-3.5 text-neutral-400" />
-                <span>Live Squad Radio</span>
-              </span>
-              <span className="font-mono-code text-[11px] text-neutral-400">
-                CT {snapshot.blueStats.transmissionsSent} tx · T{" "}
-                {snapshot.redStats.transmissionsSent} tx
-              </span>
-            </div>
-            <div className="px-4 py-2.5 h-28 overflow-y-auto space-y-1.5 font-mono-code text-[11px]">
-              {snapshot.recentTransmissions.length === 0 ? (
-                <div className="text-neutral-400 dark:text-neutral-500 py-4 text-center">
-                  Launch a round to intercept squad &amp; drone radio callouts.
-                </div>
-              ) : (
-                snapshot.recentTransmissions.slice(0, 14).map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex items-baseline gap-2 text-neutral-600 dark:text-neutral-400"
-                  >
-                    <span className="text-neutral-400 shrink-0">
-                      t{m.tick}
-                    </span>
-                    <span
-                      className={`font-medium shrink-0 ${
-                        m.team === "blue"
-                          ? "text-sky-600 dark:text-sky-400"
-                          : "text-amber-600 dark:text-amber-400"
-                      }`}
-                    >
-                      {m.from}
-                    </span>
-                    <span className="px-1.5 py-0.2 rounded bg-neutral-100 dark:bg-neutral-900 text-neutral-500 shrink-0">
-                      #{m.channel}
-                    </span>
-                    <span className="truncate text-neutral-500 dark:text-neutral-400">
-                      {formatPayloadShort(m.payload)}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </section>
 
         {/* Right Column: Crush-styled Local LLM Coach / SafeScript / Opponents Panel */}
-        <section className="lg:col-span-5 xl:col-span-4 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex flex-col overflow-hidden h-[660px] lg:h-[708px]">
+        <section className="lg:col-span-4 xl:col-span-3 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex flex-col overflow-hidden h-[580px] lg:h-full min-h-0">
           <div className="p-2 border-b border-neutral-100 dark:border-neutral-800/80 grid grid-cols-3 gap-1">
             {(
               [
