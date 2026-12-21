@@ -4,7 +4,6 @@ import {
   SENSOR_RANGE,
   type BattleSimulation,
 } from "../sim/engine.ts";
-import type { ArenaStructure } from "../sim/types.ts";
 
 interface Arena2DProps {
   simRef: React.RefObject<BattleSimulation>;
@@ -12,79 +11,6 @@ interface Arena2DProps {
   onSelectShip: (shipId: string | null) => void;
   onFrameUiSync: () => void;
   speedMultiplier: number;
-}
-
-interface AsteroidPoly {
-  points: Array<[number, number]>;
-  craters: Array<{ x: number; y: number; r: number }>;
-  shade: string;
-  highlight: string;
-}
-
-function buildAsteroidPoly(st: ArenaStructure): AsteroidPoly {
-  const verts = 20;
-  const points: Array<[number, number]> = [];
-  const p1 = st.seed * 0.19;
-  const p2 = st.seed * 0.41;
-
-  for (let i = 0; i < verts; i++) {
-    const a = (i / verts) * Math.PI * 2;
-    const n1 = Math.sin(a * 3 + p1) * 0.11;
-    const n2 = Math.cos(a * 5 - p2) * 0.06;
-    const n3 = Math.sin(a * 7 + p1 * 2) * 0.03;
-    const r = st.radius * (0.94 + n1 + n2 + n3);
-    points.push([Math.cos(a) * r, Math.sin(a) * r]);
-  }
-
-  const craters: Array<{ x: number; y: number; r: number }> = [];
-  const craterCount = st.radius > 75 ? 4 : 2;
-  for (let c = 0; c < craterCount; c++) {
-    const angle = st.seed * 0.7 + c * 2.1;
-    const dist = st.radius * (0.24 + ((c * 19 + st.seed) % 30) / 100);
-    craters.push({
-      x: Math.cos(angle) * dist,
-      y: Math.sin(angle) * dist,
-      r: st.radius * (0.12 + ((c * 7 + st.seed) % 10) / 100),
-    });
-  }
-
-  const tone = 34 + (st.seed % 14);
-  return {
-    points,
-    craters,
-    shade: `rgb(${tone}, ${tone + 4}, ${tone + 12})`,
-    highlight: `rgb(${tone + 26}, ${tone + 31}, ${tone + 42})`,
-  };
-}
-
-interface Star {
-  x: number;
-  y: number;
-  r: number;
-  alpha: number;
-  color: string;
-  parallax: number;
-}
-
-function createStarfield(): Star[] {
-  const stars: Star[] = [];
-  const palette = ["#ffffff", "#bae6fd", "#fde68a", "#c7d2fe", "#fecdd3"];
-  let s = 90210;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-  for (let i = 0; i < 360; i++) {
-    stars.push({
-      x: (rand() - 0.5) * 4400,
-      y: (rand() - 0.5) * 4400,
-      r: 0.7 + rand() * 1.6,
-      alpha: 0.25 + rand() * 0.65,
-      color: palette[i % palette.length],
-      parallax: 0.15 + rand() * 0.35,
-    });
-  }
-  return stars;
 }
 
 export function Arena2D({
@@ -111,10 +37,6 @@ export function Arena2D({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const stars = createStarfield();
-    const asteroidCache = new Map<string, AsteroidPoly>();
-
-    // Camera state in world coordinates (pan + zoom)
     let camX = 0;
     let camY = 0;
     let zoom = 1;
@@ -122,7 +44,7 @@ export function Arena2D({
     let height = Math.max(1, canvas.clientHeight);
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const fitScale = () => Math.min(width, height) / (ARENA_RADIUS * 2.18);
+    const fitScale = () => Math.min(width, height) / (ARENA_RADIUS * 2.16);
 
     const resize = () => {
       width = canvas.clientWidth;
@@ -176,13 +98,13 @@ export function Arena2D({
         const sim = simRef.current;
         if (sim) {
           let bestId: string | null = null;
-          let bestDist = 55 / zoom;
-          for (const ship of sim.ships) {
-            if (!ship.alive) continue;
-            const d = Math.hypot(ship.pos[0] - wx, ship.pos[1] - wy);
+          let bestDist = 52 / zoom;
+          for (const unit of sim.ships) {
+            if (!unit.alive) continue;
+            const d = Math.hypot(unit.pos[0] - wx, unit.pos[1] - wy);
             if (d < bestDist) {
               bestDist = d;
-              bestId = ship.id;
+              bestId = unit.id;
             }
           }
           onSelectRef.current(bestId);
@@ -234,151 +156,162 @@ export function Arena2D({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // 1. Deep cosmic space backdrop + subtle nebula atmosphere
-      ctx.fillStyle = "#05070f";
-      ctx.fillRect(0, 0, width, height);
-
-      const neb1 = ctx.createRadialGradient(
-        width * 0.22,
-        height * 0.28,
-        10,
-        width * 0.22,
-        height * 0.28,
-        width * 0.55,
-      );
-      neb1.addColorStop(0, "rgba(56, 189, 248, 0.085)");
-      neb1.addColorStop(0.55, "rgba(30, 58, 138, 0.035)");
-      neb1.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = neb1;
-      ctx.fillRect(0, 0, width, height);
-
-      const neb2 = ctx.createRadialGradient(
-        width * 0.78,
-        height * 0.72,
-        10,
-        width * 0.78,
-        height * 0.72,
-        width * 0.5,
-      );
-      neb2.addColorStop(0, "rgba(244, 63, 94, 0.07)");
-      neb2.addColorStop(0.55, "rgba(88, 28, 135, 0.03)");
-      neb2.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = neb2;
+      // 1. Aerial drone overwatch outer backdrop
+      ctx.fillStyle = "#0b0e13";
       ctx.fillRect(0, 0, width, height);
 
       const scale = fitScale() * zoom;
 
-      // 2. Parallax stars
-      for (const star of stars) {
-        const sx = width / 2 + (star.x - camX * star.parallax) * fitScale();
-        const sy = height / 2 + (star.y - camY * star.parallax) * fitScale();
-        if (sx < -4 || sx > width + 4 || sy < -4 || sy > height + 4) continue;
-        ctx.globalAlpha = star.alpha;
-        ctx.fillStyle = star.color;
-        ctx.beginPath();
-        ctx.arc(sx, sy, star.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // Enter world space transform
       ctx.translate(width / 2, height / 2);
       ctx.scale(scale, scale);
       ctx.translate(-camX, -camY);
 
-      // 3. Slightly transparent circular containment dome + subtle polar grid
-      const domeGrad = ctx.createRadialGradient(
+      // 2. Circular operational zone ground (tactical matte asphalt/concrete)
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
+      ctx.clip();
+
+      const groundGrad = ctx.createRadialGradient(
         0,
         0,
-        ARENA_RADIUS * 0.55,
+        120,
         0,
         0,
         ARENA_RADIUS,
       );
-      domeGrad.addColorStop(0, "rgba(14, 165, 233, 0.015)");
-      domeGrad.addColorStop(0.85, "rgba(56, 189, 248, 0.04)");
-      domeGrad.addColorStop(1, "rgba(125, 211, 252, 0.11)");
-      ctx.fillStyle = domeGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
-      ctx.fill();
+      groundGrad.addColorStop(0, "#191e26");
+      groundGrad.addColorStop(0.75, "#151920");
+      groundGrad.addColorStop(1, "#10141a");
+      ctx.fillStyle = groundGrad;
+      ctx.fillRect(-ARENA_RADIUS, -ARENA_RADIUS, ARENA_RADIUS * 2, ARENA_RADIUS * 2);
 
-      // Subtle range rings & axes inside container
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.09)";
-      ctx.lineWidth = 1.5 / scale;
-      for (const frac of [0.33, 0.66]) {
+      // Subtle 200u tactical map grid
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.065)";
+      ctx.lineWidth = 1.2 / scale;
+      for (let g = -1000; g <= 1000; g += 200) {
         ctx.beginPath();
-        ctx.arc(0, 0, ARENA_RADIUS * frac, 0, Math.PI * 2);
+        ctx.moveTo(g, -ARENA_RADIUS);
+        ctx.lineTo(g, ARENA_RADIUS);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-ARENA_RADIUS, g);
+        ctx.lineTo(ARENA_RADIUS, g);
         ctx.stroke();
       }
-      ctx.beginPath();
-      ctx.moveTo(-ARENA_RADIUS, 0);
-      ctx.lineTo(ARENA_RADIUS, 0);
-      ctx.moveTo(0, -ARENA_RADIUS);
-      ctx.lineTo(0, ARENA_RADIUS);
-      ctx.stroke();
 
-      // Outer luminous rim
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.34)";
+      // Subtle tactical sector labels painted on the ground
+      ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+      ctx.font = `600 32px "JetBrains Mono", monospace`;
+      ctx.textAlign = "center";
+      ctx.fillText("CT ZONE", -720, -210);
+      ctx.fillText("T ZONE", 720, -210);
+      ctx.fillText("NORTH LANE", 0, -700);
+      ctx.fillText("SOUTH LANE", 0, 740);
+      ctx.fillText("MID", 0, 12);
+
+      // Subtle road/corridor lane markings
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.045)";
+      ctx.lineWidth = 2.5 / scale;
+      ctx.setLineDash([28, 22]);
+      ctx.beginPath();
+      ctx.moveTo(-980, 0);
+      ctx.lineTo(980, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.restore();
+
+      // 3. Slightly transparent drone-overwatch perimeter ring + compass ticks
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.34)";
       ctx.lineWidth = 2.2 / scale;
       ctx.beginPath();
       ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
       ctx.stroke();
 
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+      ctx.lineWidth = 1.5 / scale;
+      for (let deg = 0; deg < 360; deg += 15) {
+        const rad = (deg * Math.PI) / 180;
+        const len = deg % 90 === 0 ? 34 : 16;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(rad) * ARENA_RADIUS, Math.sin(rad) * ARENA_RADIUS);
+        ctx.lineTo(
+          Math.cos(rad) * (ARENA_RADIUS + len),
+          Math.sin(rad) * (ARENA_RADIUS + len),
+        );
+        ctx.stroke();
+      }
+
       if (sim) {
-        // 4. Craggy 2D rocky asteroids
+        // 4. Architectural top-down buildings, concrete walls, and cargo crates
         for (const st of sim.structures) {
-          let poly = asteroidCache.get(st.id);
-          if (!poly) {
-            poly = buildAsteroidPoly(st);
-            asteroidCache.set(st.id, poly);
+          const x = st.pos[0] - st.w / 2;
+          const y = st.pos[1] - st.h / 2;
+
+          // Cast aerial drop-shadow (sun from top-left)
+          const shadowOff = st.kind === "building" ? 20 : st.kind === "wall" ? 11 : 10;
+          ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+          ctx.fillRect(x + shadowOff, y + shadowOff, st.w, st.h);
+
+          if (st.kind === "building") {
+            // Concrete roof
+            ctx.fillStyle = "#2b323d";
+            ctx.fillRect(x, y, st.w, st.h);
+            // Parapet inner roof recess
+            ctx.fillStyle = "#222832";
+            ctx.fillRect(x + 12, y + 12, st.w - 24, st.h - 24);
+            // Roof outline
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.22)";
+            ctx.lineWidth = 1.6 / scale;
+            ctx.strokeRect(x, y, st.w, st.h);
+            // Subtle rooftop HVAC detail
+            ctx.fillStyle = "#313a47";
+            ctx.fillRect(x + 26, y + 24, 34, 24);
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
+            ctx.strokeRect(x + 26, y + 24, 34, 24);
+          } else if (st.kind === "wall") {
+            // Reinforced concrete blast wall
+            ctx.fillStyle = "#39414e";
+            ctx.fillRect(x, y, st.w, st.h);
+            ctx.strokeStyle = "rgba(226, 232, 240, 0.26)";
+            ctx.lineWidth = 1.4 / scale;
+            ctx.strokeRect(x, y, st.w, st.h);
+          } else {
+            // Tactical shipping container / crate
+            ctx.fillStyle = "#3b443b";
+            ctx.fillRect(x, y, st.w, st.h);
+            ctx.strokeStyle = "rgba(203, 213, 225, 0.24)";
+            ctx.lineWidth = 1.4 / scale;
+            ctx.strokeRect(x, y, st.w, st.h);
+            // Corrugation ribs
+            ctx.strokeStyle = "rgba(15, 23, 42, 0.32)";
+            ctx.lineWidth = 1.2 / scale;
+            if (st.w >= st.h) {
+              for (let rx = x + 16; rx < x + st.w - 10; rx += 16) {
+                ctx.beginPath();
+                ctx.moveTo(rx, y + 4);
+                ctx.lineTo(rx, y + st.h - 4);
+                ctx.stroke();
+              }
+            } else {
+              for (let ry = y + 16; ry < y + st.h - 10; ry += 16) {
+                ctx.beginPath();
+                ctx.moveTo(x + 4, ry);
+                ctx.lineTo(x + st.w - 4, ry);
+                ctx.stroke();
+              }
+            }
           }
-
-          ctx.save();
-          ctx.translate(st.pos[0], st.pos[1]);
-
-          const grad = ctx.createRadialGradient(
-            -st.radius * 0.32,
-            -st.radius * 0.32,
-            st.radius * 0.1,
-            0,
-            0,
-            st.radius * 1.08,
-          );
-          grad.addColorStop(0, poly.highlight);
-          grad.addColorStop(0.65, poly.shade);
-          grad.addColorStop(1, "#111521");
-
-          ctx.beginPath();
-          poly.points.forEach(([px, py], i) => {
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          });
-          ctx.closePath();
-          ctx.fillStyle = grad;
-          ctx.fill();
-          ctx.strokeStyle = "rgba(226, 232, 240, 0.18)";
-          ctx.lineWidth = 1.4 / scale;
-          ctx.stroke();
-
-          // Subtle craters
-          ctx.fillStyle = "rgba(8, 11, 20, 0.38)";
-          for (const c of poly.craters) {
-            ctx.beginPath();
-            ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          ctx.restore();
         }
 
-        // 5. Radio transmission waves (expanding circles + #channel tag)
+        // 5. Encrypted squad radio callout pulses
         for (const pulse of sim.radioPulses) {
           const t = pulse.age / pulse.maxAge;
-          const r = 24 + t * 280;
-          const alpha = (1 - t) * 0.62;
+          const r = 24 + t * 250;
+          const alpha = (1 - t) * 0.65;
           const rgb =
-            pulse.team === "blue" ? "56, 189, 248" : "251, 113, 133";
+            pulse.team === "blue" ? "56, 189, 248" : "245, 158, 11";
 
           ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
           ctx.lineWidth = 2.0 / scale;
@@ -386,9 +319,10 @@ export function Arena2D({
           ctx.arc(pulse.pos[0], pulse.pos[1], r, 0, Math.PI * 2);
           ctx.stroke();
 
-          if (t < 0.65) {
-            ctx.fillStyle = `rgba(${rgb}, ${alpha * 1.25})`;
-            ctx.font = `${Math.max(10, 11 / scale)}px "JetBrains Mono", monospace`;
+          if (t < 0.7) {
+            ctx.fillStyle = `rgba(${rgb}, ${alpha * 1.3})`;
+            ctx.font = `500 ${Math.max(11, 11 / scale)}px "JetBrains Mono", monospace`;
+            ctx.textAlign = "left";
             ctx.fillText(
               `#${pulse.channel}`,
               pulse.pos[0] + r * 0.65,
@@ -397,7 +331,7 @@ export function Arena2D({
           }
         }
 
-        // 6. Selected ship sensor radius ring
+        // 6. Selected operative sensor range circle
         if (selectedRef.current) {
           const sel = sim.ships.find(
             (s) => s.id === selectedRef.current && s.alive,
@@ -406,8 +340,8 @@ export function Arena2D({
             ctx.save();
             ctx.strokeStyle =
               sel.team === "blue"
-                ? "rgba(56, 189, 248, 0.28)"
-                : "rgba(251, 113, 133, 0.28)";
+                ? "rgba(56, 189, 248, 0.32)"
+                : "rgba(245, 158, 11, 0.32)";
             ctx.setLineDash([12 / scale, 10 / scale]);
             ctx.lineWidth = 1.5 / scale;
             ctx.beginPath();
@@ -417,74 +351,93 @@ export function Arena2D({
           }
         }
 
-        // 7. Ship trails & sleek delta hulls
-        for (const ship of sim.ships) {
-          if (!ship.alive) continue;
-          const isBlue = ship.team === "blue";
-          const color = isBlue ? "#38bdf8" : "#fb7185";
-          const rgb = isBlue ? "56, 189, 248" : "251, 113, 133";
+        // 7. Operatives (CT = Blue, T = Amber)
+        for (const unit of sim.ships) {
+          const isBlue = unit.team === "blue";
+          const color = isBlue ? "#38bdf8" : "#f59e0b";
+          const rgb = isBlue ? "56, 189, 248" : "245, 158, 11";
 
-          // Flight trail
-          if (ship.trail.length > 1) {
-            for (let i = 1; i < ship.trail.length; i++) {
-              const a = (i / ship.trail.length) * 0.45;
+          // Subtle KIA marker for fallen operatives
+          if (!unit.alive) {
+            ctx.strokeStyle = `rgba(${rgb}, 0.25)`;
+            ctx.lineWidth = 2.2 / scale;
+            const s = 10;
+            ctx.beginPath();
+            ctx.moveTo(unit.pos[0] - s, unit.pos[1] - s);
+            ctx.lineTo(unit.pos[0] + s, unit.pos[1] + s);
+            ctx.moveTo(unit.pos[0] + s, unit.pos[1] - s);
+            ctx.lineTo(unit.pos[0] - s, unit.pos[1] + s);
+            ctx.stroke();
+            continue;
+          }
+
+          // Subtle tactical movement trail
+          if (unit.trail.length > 1) {
+            for (let i = 1; i < unit.trail.length; i++) {
+              const a = (i / unit.trail.length) * 0.28;
               ctx.strokeStyle = `rgba(${rgb}, ${a})`;
-              ctx.lineWidth = (2.2 * (i / ship.trail.length)) / scale;
+              ctx.lineWidth = 2.0 / scale;
               ctx.beginPath();
-              ctx.moveTo(ship.trail[i - 1][0], ship.trail[i - 1][1]);
-              ctx.lineTo(ship.trail[i][0], ship.trail[i][1]);
+              ctx.moveTo(unit.trail[i - 1][0], unit.trail[i - 1][1]);
+              ctx.lineTo(unit.trail[i][0], unit.trail[i][1]);
               ctx.stroke();
             }
           }
 
-          // Ship body
-          const angle = Math.atan2(ship.heading[1], ship.heading[0]);
+          // Top-down tactical operative silhouette
+          const angle = Math.atan2(unit.heading[1], unit.heading[0]);
           ctx.save();
-          ctx.translate(ship.pos[0], ship.pos[1]);
+          ctx.translate(unit.pos[0], unit.pos[1]);
           ctx.rotate(angle);
 
-          // Subtle thruster flame when thrusting
-          const thrustMag = Math.hypot(ship.thrust[0], ship.thrust[1]);
-          if (thrustMag > 0.15) {
-            ctx.fillStyle = isBlue
-              ? "rgba(186, 230, 253, 0.75)"
-              : "rgba(254, 205, 211, 0.75)";
-            ctx.beginPath();
-            ctx.moveTo(-14, -4.5);
-            ctx.lineTo(-14 - 16 * thrustMag, 0);
-            ctx.lineTo(-14, 4.5);
-            ctx.closePath();
-            ctx.fill();
-          }
+          // Rifle barrel pointing forward
+          ctx.strokeStyle = "#e2e8f0";
+          ctx.lineWidth = 3.4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(4, 5);
+          ctx.lineTo(26, 5);
+          ctx.stroke();
 
-          // Sleek interceptor silhouette
+          // Shoulders / tactical vest
           ctx.fillStyle = color;
           ctx.beginPath();
-          ctx.moveTo(22, 0);
-          ctx.lineTo(-15, -13);
-          ctx.lineTo(-9, 0);
-          ctx.lineTo(-15, 13);
-          ctx.closePath();
+          ctx.ellipse(0, 0, 12, 16, 0, 0, Math.PI * 2);
           ctx.fill();
+          ctx.strokeStyle = "#0f172a";
+          ctx.lineWidth = 2;
+          ctx.stroke();
 
+          // Helmet
+          ctx.fillStyle = isBlue ? "#0c4a6e" : "#78350f";
+          ctx.beginPath();
+          ctx.arc(2, 0, 8.5, 0, Math.PI * 2);
+          ctx.fill();
           ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.2 / scale;
-          ctx.globalAlpha = 0.7;
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.75;
           ctx.stroke();
           ctx.globalAlpha = 1;
+
           ctx.restore();
 
-          // HP arc around damaged ship
-          if (ship.hp < ship.maxHp) {
-            const pct = Math.max(0, ship.hp / ship.maxHp);
+          // Compact unit callsign
+          ctx.fillStyle = "rgba(241, 245, 249, 0.72)";
+          ctx.font = `500 ${Math.max(10, 10 / scale)}px "JetBrains Mono", monospace`;
+          ctx.textAlign = "center";
+          ctx.fillText(unit.name, unit.pos[0], unit.pos[1] - 25);
+
+          // HP arc around wounded operative
+          if (unit.hp < unit.maxHp) {
+            const pct = Math.max(0, unit.hp / unit.maxHp);
             ctx.strokeStyle =
-              pct > 0.45 ? "rgba(52, 211, 153, 0.8)" : "rgba(251, 113, 133, 0.9)";
-            ctx.lineWidth = 2.4 / scale;
+              pct > 0.45 ? "rgba(52, 211, 153, 0.85)" : "rgba(251, 113, 133, 0.95)";
+            ctx.lineWidth = 2.6 / scale;
             ctx.beginPath();
             ctx.arc(
-              ship.pos[0],
-              ship.pos[1],
-              27,
+              unit.pos[0],
+              unit.pos[1],
+              22,
               -Math.PI / 2,
               -Math.PI / 2 + Math.PI * 2 * pct,
             );
@@ -492,24 +445,24 @@ export function Arena2D({
           }
 
           // Selection ring
-          if (selectedRef.current === ship.id) {
+          if (selectedRef.current === unit.id) {
             ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
             ctx.lineWidth = 2 / scale;
             ctx.beginPath();
-            ctx.arc(ship.pos[0], ship.pos[1], 33, 0, Math.PI * 2);
+            ctx.arc(unit.pos[0], unit.pos[1], 29, 0, Math.PI * 2);
             ctx.stroke();
           }
         }
 
-        // 8. Plasma projectiles
+        // 8. High-velocity rifle tracer rounds
         for (const p of sim.projectiles) {
           const isBlue = p.team === "blue";
           const speed = Math.hypot(p.vel[0], p.vel[1]) || 1;
-          const tailX = p.pos[0] - (p.vel[0] / speed) * 28;
-          const tailY = p.pos[1] - (p.vel[1] / speed) * 28;
+          const tailX = p.pos[0] - (p.vel[0] / speed) * 34;
+          const tailY = p.pos[1] - (p.vel[1] / speed) * 34;
 
-          ctx.strokeStyle = isBlue ? "#7dd3fc" : "#fda4af";
-          ctx.lineWidth = 3.2 / scale;
+          ctx.strokeStyle = isBlue ? "#bae6fd" : "#fde68a";
+          ctx.lineWidth = 2.4 / scale;
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.moveTo(tailX, tailY);
@@ -518,18 +471,18 @@ export function Arena2D({
 
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
-          ctx.arc(p.pos[0], p.pos[1], 2.5 / scale, 0, Math.PI * 2);
+          ctx.arc(p.pos[0], p.pos[1], 2 / scale, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // 9. Explosions & impact sparks
+        // 9. Concrete ricochet sparks & elimination bursts
         for (const exp of sim.explosions) {
           const t = exp.age / exp.maxAge;
-          const r = 6 + t * exp.scale;
-          const rgb = exp.team === "blue" ? "56, 189, 248" : "251, 113, 133";
+          const r = 4 + t * exp.scale;
+          const rgb = exp.team === "blue" ? "125, 211, 252" : "251, 191, 36";
           ctx.strokeStyle = `rgba(${rgb}, ${(1 - t) * 0.9})`;
           ctx.fillStyle = `rgba(${rgb}, ${(1 - t) * 0.25})`;
-          ctx.lineWidth = 2 / scale;
+          ctx.lineWidth = 1.8 / scale;
           ctx.beginPath();
           ctx.arc(exp.pos[0], exp.pos[1], r, 0, Math.PI * 2);
           ctx.fill();
@@ -563,7 +516,7 @@ export function Arena2D({
     <canvas
       ref={canvasRef}
       className="w-full h-full block cursor-grab active:cursor-grabbing select-none"
-      aria-label="2D circular space battle arena"
+      aria-label="Aerial modern combat tactical arena"
     />
   );
 }

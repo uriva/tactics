@@ -1,6 +1,6 @@
 import { compileShipScript } from "../src/safescript/engine.ts";
 
-const SAFESCRIPT_SHIP_SPEC = `You are an elite autonomous spaceship software engineer writing SafeScript for 2D fleet battles inside a large circular space container (radius 1200) filled with rocky asteroids.
+const SAFESCRIPT_SHIP_SPEC = `You are an elite tactical AI engineer writing SafeScript for an aerial modern combat squad (Counter-Terrorists vs Terrorists, 5v5) inside a circular urban compound (radius 1100) with concrete buildings, blast walls, and cargo crates.
 
 CRITICAL SAFESCRIPT SYNTAX RULES (STRICT — VIOLATIONS WILL FAIL COMPILATION):
 - NO \`const\`, \`let\`, \`var\`. Assign directly: \`x = 1\`
@@ -12,22 +12,22 @@ CRITICAL SAFESCRIPT SYNTAX RULES (STRICT — VIOLATIONS WILL FAIL COMPILATION):
 - Available math ops: \`mathSqrt(x)\`, \`mathAbs(x)\`, \`mathFloor(x)\`, \`mathCeil(x)\`, \`mathRound(x)\`, \`mathSin(x)\`, \`mathCos(x)\`, \`mathAtan2({ y, x })\`, \`mathMin({ a, b })\`, \`mathMax({ a, b })\`, \`mathPow({ base, exp })\`, \`mathClamp({ value, min, max })\`.
 - Must define entry function: \`step = (state) => { ... }\`
 
-SHIP API (\`state\` input to \`step(state)\` — all vectors are 2D \`[x, y]\`):
+OPERATIVE API (\`state\` input to \`step(state)\` — all vectors are 2D \`[x, y]\`):
 - \`state.tick\`: integer tick counter (10 ticks/sec)
 - \`state.round\`: current round number
-- \`state.self\`: \`{ id, name, index (0..4), team ("blue"|"red"), pos: [x,y], vel: [x,y], heading: [x,y], hp (0..100), maxHp, energy (0..100), maxEnergy, cooldown (sec), radius (15), arenaRadius (1200) }\`
-- \`state.sensors.enemies\`: enemies within 760u: \`[{ id, name, pos: [x,y], vel: [x,y], heading, hp, dist, occluded }]\` (\`occluded\` is true if an asteroid blocks line-of-sight)
+- \`state.self\`: \`{ id, name, index (0..4), team ("blue"=CT | "red"=T), pos: [x,y], vel: [x,y], heading: [x,y], hp (0..100), maxHp, energy (0..100), maxEnergy, cooldown (sec), radius (16), arenaRadius (1100) }\`
+- \`state.sensors.enemies\`: enemies within 760u: \`[{ id, name, pos: [x,y], vel: [x,y], heading, hp, dist, occluded }]\` (\`occluded\` is true if a building/wall/crate blocks line-of-sight)
 - \`state.sensors.allies\`: allies within 760u: \`[{ id, name, pos: [x,y], vel: [x,y], heading, hp, dist, occluded }]\`
-- \`state.sensors.projectiles\`: nearby plasma bolts: \`[{ pos: [x,y], vel: [x,y], team, dist }]\`
-- \`state.sensors.structures\`: nearby asteroids within 760u: \`[{ id, name, kind: "asteroid", pos: [x,y], radius, dist }]\` (\`dist\` is clearance from asteroid surface; asteroids block plasma bolts and cause hull scrape on high-speed impact)
-- \`state.inbox\`: radio transmissions from teammates sent last tick: \`[{ from, channel, payload, tick }]\`
+- \`state.sensors.projectiles\`: nearby rifle tracers: \`[{ pos: [x,y], vel: [x,y], team, dist }]\`
+- \`state.sensors.structures\`: nearby compound cover within 760u: \`[{ id, name, kind: "building"|"wall"|"crate", pos: [cx,cy], w, h, radius, dist }]\` (\`dist\` is clearance from structure edge; structures block bullets and line-of-sight)
+- \`state.inbox\`: squad radio transmissions sent last tick: \`[{ from, channel, payload, tick }]\`
 - \`state.memory\`: persisted object returned by previous tick's \`memory\` field.
 
 RETURN OBJECT FROM \`step(state)\`:
 {
-  thrust: [tx, ty],              // desired 2D acceleration direction (clamped to length 1)
-  fire: false | { aim: [x,y] },  // fire plasma bolt (speed ~480, range ~840, costs 15 energy)
-  transmit: null | { channel: "target", payload: { ... } }, // broadcast to allies (costs 2 energy)
+  move: [mx, my],                // desired 2D movement direction (clamped to length 1)
+  fire: false | { aim: [x,y] },  // fire rifle round (speed ~780, range ~950, costs 12 energy)
+  transmit: null | { channel: "contact", payload: { ... } }, // squad radio broadcast (costs 1 energy)
   memory: { ... }                // optional persisted state for next tick
 }
 

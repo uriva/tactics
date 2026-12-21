@@ -56,7 +56,7 @@ interface ChatMessage {
 }
 
 const THEME_STORAGE_KEY = "spaceships-theme";
-const GUEST_FLEET_KEY = "spaceships-guest-fleet-v3";
+const GUEST_FLEET_KEY = "spaceships-guest-fleet-v4";
 
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "dark";
@@ -74,7 +74,7 @@ function getInitialTheme(): Theme {
 
 function loadGuestFleet(): { name: string; script: string } {
   if (typeof window === "undefined") {
-    return { name: "Vanguard Comms", script: DEFAULT_PLAYER_SCRIPT };
+    return { name: "CT Breach Squad", script: DEFAULT_PLAYER_SCRIPT };
   }
   try {
     const raw = window.localStorage.getItem(GUEST_FLEET_KEY);
@@ -82,7 +82,7 @@ function loadGuestFleet(): { name: string; script: string } {
       const parsed = JSON.parse(raw) as { name?: string; script?: string };
       if (parsed.script && compileShipScript(parsed.script).ok) {
         return {
-          name: parsed.name || "Vanguard Comms",
+          name: parsed.name || "CT Breach Squad",
           script: parsed.script,
         };
       }
@@ -90,14 +90,14 @@ function loadGuestFleet(): { name: string; script: string } {
   } catch {
     // ignore
   }
-  return { name: "Vanguard Comms", script: DEFAULT_PLAYER_SCRIPT };
+  return { name: "CT Breach Squad", script: DEFAULT_PLAYER_SCRIPT };
 }
 
 const QUICK_PROMPTS = [
-  "Use nearby asteroids as cover when HP drops under 50 and broadcast SOS",
-  "Focus fire the lowest-HP clear-LOS enemy and relay coords every 4 ticks",
-  "Have ships 0 & 1 scout around the central asteroid while 2-4 flank wide",
-  "Dodge incoming enemy projectiles perpendicular to their velocity",
+  "Hold cover behind mid crates and crossfire anyone pushing mid",
+  "Have CT-1 & CT-2 scout mid and radio #contact while CT-3..5 flank north/south",
+  "Focus fire the lowest-HP visible terrorist and sidestep incoming tracers",
+  "Fall back behind nearest wall and radio #sos when HP drops under 45",
 ];
 
 function formatTime(sec: number): string {
@@ -161,7 +161,7 @@ export function App() {
     {
       id: "welcome",
       role: "coach",
-      text: "Your 5 ships run autonomous SafeScript inside the sphere — no manual piloting. Tell me how to evolve their sensors, flight doctrine, or radio transmissions between rounds.",
+      text: "Your 5 Counter-Terrorists run autonomous SafeScript — no manual control. Tell me how to adjust their lanes, cover peeking, crossfires, or squad radio callouts between rounds.",
     },
   ]);
   const [coachInput, setCoachInput] = useState("");
@@ -580,8 +580,8 @@ export function App() {
                   <span className="text-neutral-300 dark:text-neutral-700">
                     vs
                   </span>
-                  <span className="inline-flex items-center gap-1.5 font-medium text-rose-600 dark:text-rose-400">
-                    <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
                     <span className="truncate max-w-[100px]">
                       {opponentName}
                     </span>
@@ -668,7 +668,7 @@ export function App() {
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
                 <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-300">
-                  Drag to pan · Scroll to zoom · Click ship for sensor ring · Double-click to reset
+                  Drag to pan · Scroll to zoom · Click unit for sensor ring · Double-click to reset
                 </div>
               </div>
 
@@ -680,7 +680,7 @@ export function App() {
                       className={`font-semibold ${
                         selectedShip.team === "blue"
                           ? "text-sky-600 dark:text-sky-400"
-                          : "text-rose-600 dark:text-rose-400"
+                          : "text-amber-600 dark:text-amber-400"
                       }`}
                     >
                       {selectedShip.name}
@@ -744,11 +744,11 @@ export function App() {
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono-code flex flex-wrap gap-x-3 gap-y-1">
                       <span>
-                        Blue dmg {snapshot.summary.blue.damageDealt} · tx{" "}
+                        CT dmg {snapshot.summary.blue.damageDealt} · tx{" "}
                         {snapshot.summary.blue.transmissionsSent}
                       </span>
                       <span>
-                        Red dmg {snapshot.summary.red.damageDealt} · tx{" "}
+                        T dmg {snapshot.summary.red.damageDealt} · tx{" "}
                         {snapshot.summary.red.transmissionsSent}
                       </span>
                     </div>
@@ -796,7 +796,7 @@ export function App() {
                 <span>Live Radio Transmissions</span>
               </span>
               <span className="font-mono-code text-[11px] text-neutral-400">
-                Blue {snapshot.blueStats.transmissionsSent} tx · Red{" "}
+                CT {snapshot.blueStats.transmissionsSent} tx · T{" "}
                 {snapshot.redStats.transmissionsSent} tx
               </span>
             </div>
@@ -818,7 +818,7 @@ export function App() {
                       className={`font-medium shrink-0 ${
                         m.team === "blue"
                           ? "text-sky-600 dark:text-sky-400"
-                          : "text-rose-600 dark:text-rose-400"
+                          : "text-amber-600 dark:text-amber-400"
                       }`}
                     >
                       {m.from}
@@ -935,7 +935,7 @@ export function App() {
                   type="text"
                   value={coachInput}
                   onChange={(e) => setCoachInput(e.target.value)}
-                  placeholder="Tell your LLM how to change your ships..."
+                  placeholder="Tell your LLM how to change your squad..."
                   className="flex-1 px-3.5 py-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] text-sm outline-none focus:border-black dark:focus:border-white transition-colors"
                 />
                 <button

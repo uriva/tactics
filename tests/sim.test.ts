@@ -54,20 +54,18 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
 
     const snap = sim.getSnapshot();
     expect(snap.tick).toBeGreaterThanOrEqual(30);
-    expect(snap.structures.length).toBeGreaterThanOrEqual(15);
+    expect(snap.structures.length).toBeGreaterThanOrEqual(10);
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
-    // Every living ship must stay within the circular container and outside every asteroid
-    for (const ship of snap.ships) {
-      const r = Math.hypot(ship.pos[0], ship.pos[1]);
+    // Every living operative must stay within the operational perimeter and outside walls/buildings
+    for (const unit of snap.ships) {
+      const r = Math.hypot(unit.pos[0], unit.pos[1]);
       expect(r).toBeLessThanOrEqual(ARENA_RADIUS + 0.01);
-      for (const ast of snap.structures) {
-        const d = Math.hypot(
-          ship.pos[0] - ast.pos[0],
-          ship.pos[1] - ast.pos[1],
-        );
-        expect(d).toBeGreaterThanOrEqual(ast.radius + ship.radius - 0.1);
+      for (const st of snap.structures) {
+        const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
+        const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
+        expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
       }
     }
 

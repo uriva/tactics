@@ -16,10 +16,11 @@ export interface TransmissionMessage {
 export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
-  readonly kind: "asteroid";
-  readonly pos: Vec2;
-  readonly radius: number;
-  readonly seed: number;
+  readonly kind: "building" | "wall" | "crate";
+  readonly pos: Vec2; // center [cx, cy]
+  readonly w: number;
+  readonly h: number;
+  readonly radius: number; // bounding half-diagonal / approx clearance
 }
 
 export interface ShipState {
