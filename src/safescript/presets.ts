@@ -19,8 +19,9 @@ vecNorm = (v) => {
   return d < 0.001 ? [0, 0] : [v[0] / d, v[1] / d]
 }
 
-avoidCover = (pos, structures, index) => {
-  near = sortBy((s) => s.dist, structures)[0] ?? null
+avoidCover = (pos, structures, index, isDrone) => {
+  blockers = isDrone ? structures : filter((s) => s.kind != "building", structures)
+  near = sortBy((s) => s.dist, blockers)[0] ?? null
   if near == null || near.dist > 85 {
     return [0, 0]
   }
@@ -40,8 +41,10 @@ step = (state) => {
   wallPull = distFromCenter > me.arenaRadius * 0.85
     ? vecScale(vecNorm(me.pos), -1.6)
     : [0, 0]
-  coverSlide = avoidCover(me.pos, state.sensors.structures, me.index)
-  safety = vecAdd(wallPull, coverSlide)
+  coverSlide = avoidCover(me.pos, state.sensors.structures, me.index, me.role == "drone")
+  liveNade = sortBy((g) => g.dist, filter((g) => g.dist < 165, state.sensors.grenades))[0] ?? null
+  nadeDodge = liveNade != null ? vecScale(vecNorm(vecSub(me.pos, liveNade.pos)), 2.2) : [0, 0]
+  safety = vecAdd(vecAdd(wallPull, coverSlide), nadeDodge)
 
   // ── FPV SUICIDE DRONE DOCTRINE (flies over walls/crates, hunts enemy combatants) ──
   if me.role == "drone" {
@@ -103,7 +106,18 @@ step = (state) => {
   leadTime = mathClamp({ value: dist / 800, min: 0.02, max: 0.6 })
   aimPoint = vecAdd(targetPos, vecScale(targetVel, leadTime))
   aimDir = vecNorm(vecSub(aimPoint, me.pos))
-  shouldFire = target != null && !target.occluded && dist < 740 && me.cooldown <= 0
+  shouldFire = target != null && !target.occluded && dist < 740 && me.cooldown <= 0 && me.ammo > 0 && !me.reloading
+
+  // Throw frag grenade at enemy combatants within 120..410u (great for flushing cover!)
+  throwGrenade = target != null && target.role == "combatant" && me.grenades > 0 && me.grenadeCooldown <= 0 && dist > 120 && dist < 410 && (target.occluded || dist < 300)
+    ? { target: target.pos, altitude: target.altitude }
+    : null
+
+  // Tactical reload when low on ammo and no clear shot
+  wantReload = !me.reloading && me.ammo <= 3 && me.reserveAmmo > 0 && (target == null || target.occluded)
+
+  // Climb to high ground if inside a multi-story building near stairs
+  wantFloor = me.buildingId != null && me.floor == 0 ? "up" : null
 
   tx = target != null && (state.tick % 8 == 0)
     ? { channel: "contact", payload: { id: target.id, pos: target.pos, hp: target.hp } }
@@ -112,6 +126,9 @@ step = (state) => {
   return {
     move: vecAdd(moveVec, safety),
     fire: shouldFire ? { aim: aimDir } : false,
+    grenade: throwGrenade,
+    reload: wantReload,
+    floor: wantFloor,
     transmit: tx
   }
 }

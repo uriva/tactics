@@ -2,7 +2,10 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import {
   ARENA_RADIUS,
+  BUILDING_WALL_THICKNESS,
+  FLOOR_HEIGHT,
   SENSOR_RANGE,
+  getBuildingWallSegments,
   type BattleSimulation,
 } from "../sim/engine.ts";
 import type { ArenaStructure, ShipState } from "../sim/types.ts";
@@ -16,50 +19,229 @@ interface Arena3DProps {
   speedMultiplier: number;
 }
 
-function createCombatantMesh(colorHex: number, helmetHex: number): THREE.Group {
+interface CombatantRig {
+  group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  weaponGroup: THREE.Group;
+}
+
+function createCombatantMesh(
+  teamHex: number,
+  helmetHex: number,
+  isDark: boolean,
+): CombatantRig {
   const group = new THREE.Group();
 
-  // Tactical torso / vest
-  const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(8.5, 10, 22, 10),
-    new THREE.MeshStandardMaterial({
-      color: colorHex,
-      roughness: 0.55,
-      metalness: 0.15,
-    }),
-  );
-  torso.position.y = 13;
+  const bduColor = isDark ? 0x2b333d : 0x3b444f;
+  const vestColor = 0x1e242b;
+  const bootColor = 0x14171a;
+  const skinColor = 0xd6a98a;
+  const gunMetal = 0x262c34;
+  const gunAccent = 0x64748b;
+
+  const bduMat = new THREE.MeshStandardMaterial({
+    color: bduColor,
+    roughness: 0.85,
+    metalness: 0.05,
+  });
+  const vestMat = new THREE.MeshStandardMaterial({
+    color: vestColor,
+    roughness: 0.72,
+    metalness: 0.12,
+  });
+  const teamMat = new THREE.MeshStandardMaterial({
+    color: teamHex,
+    roughness: 0.45,
+    metalness: 0.2,
+  });
+  const helmetMat = new THREE.MeshStandardMaterial({
+    color: helmetHex,
+    roughness: 0.5,
+    metalness: 0.22,
+  });
+  const bootMat = new THREE.MeshStandardMaterial({
+    color: bootColor,
+    roughness: 0.9,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: skinColor,
+    roughness: 0.75,
+  });
+  const gunMat = new THREE.MeshStandardMaterial({
+    color: gunMetal,
+    roughness: 0.4,
+    metalness: 0.65,
+  });
+  const gunAccentMat = new THREE.MeshStandardMaterial({
+    color: gunAccent,
+    roughness: 0.35,
+    metalness: 0.7,
+  });
+
+  // Articulated legs (pivoted at hip y = 13)
+  const makeLeg = (xOff: number): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(xOff, 13, 0);
+
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 7.2, 4.4), bduMat);
+    thigh.position.y = -3.4;
+    thigh.castShadow = true;
+    leg.add(thigh);
+
+    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2.2, 1.4), vestMat);
+    kneePad.position.set(0, -6.8, 2.0);
+    leg.add(kneePad);
+
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 3.8), bduMat);
+    shin.position.y = -9.4;
+    shin.castShadow = true;
+    leg.add(shin);
+
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.8, 6.2), bootMat);
+    boot.position.set(0, -11.6, 1.0);
+    boot.castShadow = true;
+    leg.add(boot);
+
+    return leg;
+  };
+
+  const leftLeg = makeLeg(-2.9);
+  const rightLeg = makeLeg(2.9);
+  group.add(leftLeg, rightLeg);
+
+  // Pelvis / tactical belt
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.6, 6.2), vestMat);
+  belt.position.y = 13.6;
+  belt.castShadow = true;
+  group.add(belt);
+
+  // Torso (BDU + Plate Carrier Vest)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(11.2, 11.5, 6.6), bduMat);
+  torso.position.y = 20.2;
   torso.castShadow = true;
   torso.receiveShadow = true;
   group.add(torso);
 
-  // Helmet
-  const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(6.8, 12, 10),
-    new THREE.MeshStandardMaterial({
-      color: helmetHex,
-      roughness: 0.4,
-      metalness: 0.25,
-    }),
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(10.2, 9.4, 7.6), vestMat);
+  vest.position.y = 20.6;
+  vest.castShadow = true;
+  group.add(vest);
+
+  // Chest mag pouches (3x)
+  for (let i = -1; i <= 1; i++) {
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.4, 1.4), teamMat);
+    pouch.position.set(i * 2.6, 18.8, 4.1);
+    group.add(pouch);
+  }
+
+  // Team-colored shoulder pads / IFF patches (readable from RTS camera)
+  const shoulderGeo = new THREE.BoxGeometry(3.2, 3.6, 5.2);
+  const leftShoulder = new THREE.Mesh(shoulderGeo, teamMat);
+  leftShoulder.position.set(-6.8, 23.6, 0.2);
+  leftShoulder.castShadow = true;
+  const rightShoulder = new THREE.Mesh(shoulderGeo, teamMat);
+  rightShoulder.position.set(6.8, 23.6, 0.2);
+  rightShoulder.castShadow = true;
+  group.add(leftShoulder, rightShoulder);
+
+  // Tactical backpack + comms antenna
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(8.2, 9.2, 4.2), vestMat);
+  pack.position.set(0, 20.6, -5.0);
+  pack.castShadow = true;
+  group.add(pack);
+
+  const antenna = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.36, 11, 5),
+    gunAccentMat,
   );
-  helmet.position.y = 28;
+  antenna.position.set(-2.8, 28.5, -5.5);
+  group.add(antenna);
+
+  // Head + Ballistic FAST Helmet + Visor Goggles + Ear-Pro
+  const head = new THREE.Mesh(new THREE.SphereGeometry(4.1, 10, 8), skinMat);
+  head.position.set(0, 29.2, 0.3);
+  head.castShadow = true;
+  group.add(head);
+
+  const helmet = new THREE.Mesh(
+    new THREE.SphereGeometry(4.9, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    helmetMat,
+  );
+  helmet.position.set(0, 29.9, 0);
   helmet.castShadow = true;
   group.add(helmet);
 
-  // Rifle barrel pointing along +Z
-  const rifle = new THREE.Mesh(
-    new THREE.BoxGeometry(2.8, 3.0, 26),
+  // Team IFF helmet band (clear top-down team identification)
+  const helmetBand = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.95, 5.05, 1.4, 12),
+    teamMat,
+  );
+  helmetBand.position.set(0, 30.6, 0);
+  group.add(helmetBand);
+
+  // Dark ballistic goggles / visor
+  const goggles = new THREE.Mesh(
+    new THREE.BoxGeometry(6.6, 2.0, 2.2),
     new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.35,
-      metalness: 0.65,
+      color: 0x0f172a,
+      roughness: 0.15,
+      metalness: 0.8,
     }),
   );
-  rifle.position.set(5.5, 19, 12);
-  rifle.castShadow = true;
-  group.add(rifle);
+  goggles.position.set(0, 29.6, 3.6);
+  group.add(goggles);
 
-  return group;
+  // Arms & Tactical Carbine Rifle (pointing along +Z)
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(0, 21.0, 2.0);
+
+  const rightArm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 7.6), bduMat);
+  rightArm.position.set(5.4, -0.8, 3.2);
+  rightArm.rotation.y = -0.22;
+  rightArm.castShadow = true;
+  weaponGroup.add(rightArm);
+
+  const leftArm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 9.2), bduMat);
+  leftArm.position.set(-2.6, -1.2, 6.2);
+  leftArm.rotation.y = 0.58;
+  leftArm.castShadow = true;
+  weaponGroup.add(leftArm);
+
+  // Carbine receiver + stock + handguard + barrel + optic + magazine
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.8, 10.5), gunMat);
+  receiver.position.set(3.2, -0.4, 7.5);
+  receiver.castShadow = true;
+  weaponGroup.add(receiver);
+
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.0, 6.2), vestMat);
+  stock.position.set(4.0, -0.6, 0.2);
+  weaponGroup.add(stock);
+
+  const handguard = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.2, 8.2), gunAccentMat);
+  handguard.position.set(3.2, -0.2, 16.0);
+  weaponGroup.add(handguard);
+
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.65, 8.5, 6),
+    gunMat,
+  );
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(3.2, -0.1, 23.2);
+  weaponGroup.add(barrel);
+
+  const mag = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.4, 2.4), vestMat);
+  mag.position.set(3.2, -3.4, 9.6);
+  mag.rotation.x = 0.22;
+  weaponGroup.add(mag);
+
+  const optic = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.5, 3.4), gunAccentMat);
+  optic.position.set(3.2, 1.6, 7.8);
+  weaponGroup.add(optic);
+
+  group.add(weaponGroup);
+
+  return { group, leftLeg, rightLeg, weaponGroup };
 }
 
 function createDroneMesh(colorHex: number): {
@@ -68,24 +250,41 @@ function createDroneMesh(colorHex: number): {
 } {
   const group = new THREE.Group();
 
-  // Central FPV chassis + payload
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(14, 6, 18),
-    new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.4,
-      metalness: 0.5,
-    }),
-  );
+  const carbonMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.35,
+    metalness: 0.55,
+  });
+
+  // Central carbon-fiber FPV chassis
+  const body = new THREE.Mesh(new THREE.BoxGeometry(13, 5.2, 18), carbonMat);
   body.castShadow = true;
   group.add(body);
 
+  // Front FPV camera lens
+  const cam = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.2, 2.2, 3.2, 10),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.8 }),
+  );
+  cam.rotation.x = Math.PI / 2;
+  cam.position.set(0, 0.4, 9.8);
+  group.add(cam);
+
+  // Underslung warhead payload
+  const warhead = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.6, 2.2, 12, 8),
+    new THREE.MeshStandardMaterial({ color: 0x3f4f3c, roughness: 0.65, metalness: 0.25 }),
+  );
+  warhead.rotation.x = Math.PI / 2;
+  warhead.position.set(0, -4.4, 1.5);
+  group.add(warhead);
+
   // Team beacon LED on top
   const beacon = new THREE.Mesh(
-    new THREE.SphereGeometry(4.2, 10, 8),
+    new THREE.SphereGeometry(3.6, 10, 8),
     new THREE.MeshBasicMaterial({ color: colorHex }),
   );
-  beacon.position.y = 4.2;
+  beacon.position.y = 4.0;
   group.add(beacon);
 
   // X-frame arms + 4 spinning rotor discs
@@ -93,10 +292,10 @@ function createDroneMesh(colorHex: number): {
     color: 0x475569,
     roughness: 0.5,
   });
-  const arm1 = new THREE.Mesh(new THREE.BoxGeometry(34, 2.2, 2.6), armMat);
+  const arm1 = new THREE.Mesh(new THREE.BoxGeometry(34, 2.0, 2.4), armMat);
   arm1.rotation.y = Math.PI / 4;
   group.add(arm1);
-  const arm2 = new THREE.Mesh(new THREE.BoxGeometry(34, 2.2, 2.6), armMat);
+  const arm2 = new THREE.Mesh(new THREE.BoxGeometry(34, 2.0, 2.4), armMat);
   arm2.rotation.y = -Math.PI / 4;
   group.add(arm2);
 
@@ -183,16 +382,14 @@ function createConcreteTexture(isDark: boolean): THREE.CanvasTexture {
   ctx.fillStyle = isDark ? "#5b6068" : "#aba396";
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle weathered concrete panels & window slits
+  // Weathered precast concrete panel seams
   for (let y = 0; y < 256; y += 32) {
-    ctx.fillStyle = y % 64 === 0 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.04)";
+    ctx.fillStyle = y % 64 === 0 ? "rgba(0,0,0,0.10)" : "rgba(255,255,255,0.04)";
     ctx.fillRect(0, y, 256, 2);
   }
-  ctx.fillStyle = isDark ? "rgba(15,20,28,0.55)" : "rgba(45,50,58,0.45)";
-  for (let row = 44; row < 210; row += 76) {
-    for (let col = 20; col < 230; col += 48) {
-      ctx.fillRect(col, row, 24, 18);
-    }
+  for (let x = 0; x < 256; x += 64) {
+    ctx.fillStyle = "rgba(0,0,0,0.07)";
+    ctx.fillRect(x, 0, 2, 256);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -220,108 +417,94 @@ function createContainerTexture(baseHex: string): THREE.CanvasTexture {
   return tex;
 }
 
-function buildCompoundMeshes(
-  structures: ArenaStructure[],
-  isDark: boolean,
-): THREE.Group {
-  const group = new THREE.Group();
+interface CompoundMaterials {
+  buildingMat: THREE.MeshStandardMaterial;
+  interiorFloorMat: THREE.MeshStandardMaterial;
+  roofMat: THREE.MeshStandardMaterial;
+  parapetMat: THREE.MeshStandardMaterial;
+  wallMat: THREE.MeshStandardMaterial;
+  stairMat: THREE.MeshStandardMaterial;
+  stairGlowMat: THREE.MeshBasicMaterial;
+  oliveCrateMat: THREE.MeshStandardMaterial;
+  rustCrateMat: THREE.MeshStandardMaterial;
+  textures: THREE.Texture[];
+}
 
+function createCompoundMaterials(isDark: boolean): CompoundMaterials {
   const concreteTex = createConcreteTexture(isDark);
-  const buildingMat = new THREE.MeshStandardMaterial({
-    map: concreteTex,
-    roughness: 0.9,
-    metalness: 0.05,
-  });
-  const roofMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x383c42 : 0x7a756c,
-    roughness: 0.95,
-  });
-  const parapetMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x565c64 : 0xa59d90,
-    roughness: 0.9,
-  });
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: isDark ? 0x64686e : 0x9e978b,
-    roughness: 0.94,
-  });
-  const oliveCrateMat = new THREE.MeshStandardMaterial({
-    map: createContainerTexture(isDark ? "#4a5948" : "#5d6e58"),
-    roughness: 0.78,
-    metalness: 0.22,
-  });
-  const rustCrateMat = new THREE.MeshStandardMaterial({
-    map: createContainerTexture(isDark ? "#6b483d" : "#875849"),
-    roughness: 0.8,
-    metalness: 0.2,
-  });
+  const oliveTex = createContainerTexture(isDark ? "#4a5948" : "#5d6e58");
+  const rustTex = createContainerTexture(isDark ? "#6b483d" : "#875849");
 
-  structures.forEach((st, idx) => {
-    const mat =
-      st.kind === "building"
-        ? buildingMat
-        : st.kind === "wall"
-          ? wallMat
-          : idx % 2 === 0
-            ? oliveCrateMat
-            : rustCrateMat;
+  return {
+    buildingMat: new THREE.MeshStandardMaterial({
+      map: concreteTex,
+      roughness: 0.9,
+      metalness: 0.05,
+    }),
+    interiorFloorMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x3b4048 : 0x8f887d,
+      roughness: 0.94,
+    }),
+    roofMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x32363d : 0x767067,
+      roughness: 0.95,
+    }),
+    parapetMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x565c64 : 0xa59d90,
+      roughness: 0.9,
+    }),
+    wallMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x64686e : 0x9e978b,
+      roughness: 0.94,
+    }),
+    stairMat: new THREE.MeshStandardMaterial({
+      color: isDark ? 0x78716c : 0xa8a29e,
+      roughness: 0.8,
+      metalness: 0.25,
+    }),
+    stairGlowMat: new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+    }),
+    oliveCrateMat: new THREE.MeshStandardMaterial({
+      map: oliveTex,
+      roughness: 0.78,
+      metalness: 0.22,
+    }),
+    rustCrateMat: new THREE.MeshStandardMaterial({
+      map: rustTex,
+      roughness: 0.8,
+      metalness: 0.2,
+    }),
+    textures: [concreteTex, oliveTex, rustTex],
+  };
+}
 
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(st.w, st.height, st.h),
-      mat,
-    );
-    mesh.position.set(st.pos[0], st.height / 2, st.pos[1]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
+function disposeCompoundMaterials(mats: CompoundMaterials): void {
+  mats.buildingMat.dispose();
+  mats.interiorFloorMat.dispose();
+  mats.roofMat.dispose();
+  mats.parapetMat.dispose();
+  mats.wallMat.dispose();
+  mats.stairMat.dispose();
+  mats.stairGlowMat.dispose();
+  mats.oliveCrateMat.dispose();
+  mats.rustCrateMat.dispose();
+  for (const t of mats.textures) t.dispose();
+}
 
-    if (st.kind === "building") {
-      // Dark gravel roof + raised parapet walls + rooftop HVAC & comms mast
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(st.w - 14, 3, st.h - 14),
-        roofMat,
-      );
-      roof.position.set(st.pos[0], st.height + 1.5, st.pos[1]);
-      roof.receiveShadow = true;
-      group.add(roof);
-
-      const pH = 7;
-      const pT = 7;
-      const pN = new THREE.Mesh(new THREE.BoxGeometry(st.w, pH, pT), parapetMat);
-      pN.position.set(st.pos[0], st.height + pH / 2, st.pos[1] - st.h / 2 + pT / 2);
-      const pS = pN.clone();
-      pS.position.z = st.pos[1] + st.h / 2 - pT / 2;
-      const pW = new THREE.Mesh(new THREE.BoxGeometry(pT, pH, st.h), parapetMat);
-      pW.position.set(st.pos[0] - st.w / 2 + pT / 2, st.height + pH / 2, st.pos[1]);
-      const pE = pW.clone();
-      pE.position.x = st.pos[0] + st.w / 2 - pT / 2;
-      group.add(pN, pS, pW, pE);
-
-      const hvac = new THREE.Mesh(
-        new THREE.BoxGeometry(36, 14, 24),
-        wallMat,
-      );
-      hvac.position.set(
-        st.pos[0] - st.w * 0.24,
-        st.height + 9,
-        st.pos[1] - st.h * 0.16,
-      );
-      hvac.castShadow = true;
-      group.add(hvac);
-
-      const mast = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.2, 1.8, 36, 6),
-        wallMat,
-      );
-      mast.position.set(
-        st.pos[0] + st.w * 0.3,
-        st.height + 18,
-        st.pos[1] + st.h * 0.2,
-      );
-      group.add(mast);
+function disposeGroupGeometries(group: THREE.Group): void {
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.geometry) {
+      obj.geometry.dispose();
     }
   });
+}
 
-  // Subtle decorative arid scrub & boulders around outer perimeter for Earth realism
+function buildPerimeterDecor(isDark: boolean): THREE.Group {
+  const group = new THREE.Group();
   const bushMat = new THREE.MeshStandardMaterial({
     color: isDark ? 0x354032 : 0x5c6b4d,
     roughness: 0.95,
@@ -356,6 +539,206 @@ function buildCompoundMeshes(
       group.add(rock);
     }
   }
+  return group;
+}
+
+function buildCompoundMeshes(
+  structures: ArenaStructure[],
+  mats: CompoundMaterials,
+): THREE.Group {
+  const group = new THREE.Group();
+
+  structures.forEach((st, idx) => {
+    if (st.kind !== "building") {
+      const mat =
+        st.kind === "wall"
+          ? mats.wallMat
+          : idx % 2 === 0
+            ? mats.oliveCrateMat
+            : mats.rustCrateMat;
+
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(st.w, st.height, st.h),
+        mat,
+      );
+      mesh.position.set(st.pos[0], st.height / 2, st.pos[1]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return;
+    }
+
+    // Enterable multi-floor architectural building
+    const floors = st.floors ?? 2;
+    const fh = st.floorHeight ?? FLOOR_HEIGHT;
+    const t = st.wallThickness ?? BUILDING_WALL_THICKNESS;
+    const cx = st.pos[0];
+    const cy = st.pos[1];
+
+    // Ground floor interior concrete slab
+    const groundSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(st.w - 4, 2.2, st.h - 4),
+      mats.interiorFloorMat,
+    );
+    groundSlab.position.set(cx, 1.1, cy);
+    groundSlab.receiveShadow = true;
+    group.add(groundSlab);
+
+    // Build each floor
+    for (let f = 0; f < floors; f++) {
+      const baseY = f * fh;
+      const isTopFloor = f === floors - 1;
+
+      // Floor deck slab for upper floors
+      if (f > 0) {
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(st.w - 4, 3.6, st.h - 4),
+          isTopFloor ? mats.roofMat : mats.interiorFloorMat,
+        );
+        slab.position.set(cx, baseY - 1.8, cy);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+
+      if (f === 0) {
+        // Ground floor exterior walls with wide open doorways
+        const segs = getBuildingWallSegments(st, 0, false);
+        for (const seg of segs) {
+          const wall = new THREE.Mesh(
+            new THREE.BoxGeometry(seg.w, fh, seg.h),
+            mats.buildingMat,
+          );
+          wall.position.set(seg.cx, baseY + fh / 2, seg.cy);
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          group.add(wall);
+        }
+
+        // Doorway lintel headers above each ground-floor door
+        const lintelH = Math.max(8, fh - 40);
+        for (const door of st.doors ?? []) {
+          const isHoriz = door.side === "north" || door.side === "south";
+          const lx =
+            door.side === "west"
+              ? cx - st.w / 2 + t / 2
+              : door.side === "east"
+                ? cx + st.w / 2 - t / 2
+                : cx + door.offset;
+          const lz =
+            door.side === "north"
+              ? cy - st.h / 2 + t / 2
+              : door.side === "south"
+                ? cy + st.h / 2 - t / 2
+                : cy + door.offset;
+          const lintel = new THREE.Mesh(
+            new THREE.BoxGeometry(
+              isHoriz ? door.width : t,
+              lintelH,
+              isHoriz ? t : door.width,
+            ),
+            mats.parapetMat,
+          );
+          lintel.position.set(lx, baseY + fh - lintelH / 2, lz);
+          lintel.castShadow = true;
+          group.add(lintel);
+        }
+      } else if (!isTopFloor) {
+        // Interior upper floor: corner pillars + waist-high window sills + top headers so you can see inside!
+        const pillars = getBuildingWallSegments(st, f, true);
+        for (const seg of pillars) {
+          const pillar = new THREE.Mesh(
+            new THREE.BoxGeometry(seg.w, fh, seg.h),
+            mats.buildingMat,
+          );
+          pillar.position.set(seg.cx, baseY + fh / 2, seg.cy);
+          pillar.castShadow = true;
+          pillar.receiveShadow = true;
+          group.add(pillar);
+        }
+
+        const sillH = 15;
+        const headerH = 9;
+        const nSill = new THREE.Mesh(new THREE.BoxGeometry(st.w, sillH, t), mats.parapetMat);
+        nSill.position.set(cx, baseY + sillH / 2, cy - st.h / 2 + t / 2);
+        const sSill = nSill.clone();
+        sSill.position.z = cy + st.h / 2 - t / 2;
+        const wSill = new THREE.Mesh(new THREE.BoxGeometry(t, sillH, st.h), mats.parapetMat);
+        wSill.position.set(cx - st.w / 2 + t / 2, baseY + sillH / 2, cy);
+        const eSill = wSill.clone();
+        eSill.position.x = cx + st.w / 2 - t / 2;
+        group.add(nSill, sSill, wSill, eSill);
+
+        const nHead = new THREE.Mesh(new THREE.BoxGeometry(st.w, headerH, t), mats.buildingMat);
+        nHead.position.set(cx, baseY + fh - headerH / 2, cy - st.h / 2 + t / 2);
+        const sHead = nHead.clone();
+        sHead.position.z = cy + st.h / 2 - t / 2;
+        const wHead = new THREE.Mesh(new THREE.BoxGeometry(t, headerH, st.h), mats.buildingMat);
+        wHead.position.set(cx - st.w / 2 + t / 2, baseY + fh - headerH / 2, cy);
+        const eHead = wHead.clone();
+        eHead.position.x = cx + st.w / 2 - t / 2;
+        group.add(nHead, sHead, wHead, eHead);
+      } else {
+        // Open rooftop with waist-high tactical parapet walls
+        const pH = 16;
+        const pN = new THREE.Mesh(new THREE.BoxGeometry(st.w, pH, t), mats.parapetMat);
+        pN.position.set(cx, baseY + pH / 2, cy - st.h / 2 + t / 2);
+        pN.castShadow = true;
+        const pS = pN.clone();
+        pS.position.z = cy + st.h / 2 - t / 2;
+        const pW = new THREE.Mesh(new THREE.BoxGeometry(t, pH, st.h), mats.parapetMat);
+        pW.position.set(cx - st.w / 2 + t / 2, baseY + pH / 2, cy);
+        pW.castShadow = true;
+        const pE = pW.clone();
+        pE.position.x = cx + st.w / 2 - t / 2;
+        group.add(pN, pS, pW, pE);
+
+        // Rooftop HVAC + comms mast tucked near edge
+        const hvac = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 24), mats.wallMat);
+        hvac.position.set(cx, baseY + 7, cy - st.h / 2 + 28);
+        hvac.castShadow = true;
+        group.add(hvac);
+
+        const mast = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.1, 1.7, 36, 6),
+          mats.wallMat,
+        );
+        mast.position.set(cx + st.w * 0.34, baseY + 18, cy + st.h * 0.32);
+        group.add(mast);
+      }
+    }
+
+    // 3D stepped interior staircases + amber floor beacon rings
+    for (const stair of st.stairs ?? []) {
+      const yFrom = stair.fromFloor * fh;
+      const steps = 6;
+      const stepH = fh / steps;
+      const stairW = 24;
+      const stairLen = 40;
+      for (let s = 0; s < steps; s++) {
+        const tread = new THREE.Mesh(
+          new THREE.BoxGeometry(stairW, stepH * (s + 1) * 0.45 + 3, stairLen / steps + 1),
+          mats.stairMat,
+        );
+        tread.position.set(
+          stair.pos[0],
+          yFrom + stepH * (s + 0.5),
+          stair.pos[1] - stairLen / 2 + (s + 0.5) * (stairLen / steps),
+        );
+        tread.castShadow = true;
+        tread.receiveShadow = true;
+        group.add(tread);
+      }
+
+      const ringGeo = new THREE.RingGeometry(18, 22, 20);
+      ringGeo.rotateX(-Math.PI / 2);
+      const bottomRing = new THREE.Mesh(ringGeo, mats.stairGlowMat);
+      bottomRing.position.set(stair.pos[0], yFrom + 2.4, stair.pos[1]);
+      const topRing = new THREE.Mesh(ringGeo.clone(), mats.stairGlowMat);
+      topRing.position.set(stair.pos[0], stair.toFloor * fh + 2.4, stair.pos[1]);
+      group.add(bottomRing, topRing);
+    }
+  });
 
   return group;
 }
@@ -453,31 +836,6 @@ export function Arena3D({
     arenaDisc.receiveShadow = true;
     scene.add(arenaDisc);
 
-    // Weathered mid asphalt road strip with center dashes
-    const midRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(ARENA_RADIUS * 1.9, 104),
-      new THREE.MeshStandardMaterial({
-        color: isDark ? 0x1a1d22 : 0x5c5b59,
-        roughness: 0.96,
-      }),
-    );
-    midRoad.rotation.x = -Math.PI / 2;
-    midRoad.position.y = 0.5;
-    midRoad.receiveShadow = true;
-    scene.add(midRoad);
-
-    const dashMat = new THREE.MeshBasicMaterial({
-      color: isDark ? 0x9ca3af : 0xe5dec9,
-      transparent: true,
-      opacity: 0.35,
-    });
-    for (let dx = -920; dx <= 920; dx += 110) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(52, 6), dashMat);
-      dash.rotation.x = -Math.PI / 2;
-      dash.position.set(dx, 0.9, 0);
-      scene.add(dash);
-    }
-
     // Subtle 200u tactical grid on the Earth ground plane
     const grid = new THREE.GridHelper(
       ARENA_RADIUS * 2,
@@ -514,12 +872,31 @@ export function Arena3D({
       ),
     );
 
-    // 3D compound buildings, walls, and cargo crates
+    // Outer perimeter arid scrub & rocks (static)
+    const perimeterDecor = buildPerimeterDecor(isDark);
+    scene.add(perimeterDecor);
+
+    // Shared materials for dynamic randomized compound structures
+    const compoundMats = createCompoundMaterials(isDark);
+    let compoundGroup: THREE.Group | null = null;
+    let renderedStructures: ArenaStructure[] | null = null;
+
+    const syncCompoundMeshes = (structures: ArenaStructure[]) => {
+      if (renderedStructures === structures) return;
+      if (compoundGroup) {
+        scene.remove(compoundGroup);
+        disposeGroupGeometries(compoundGroup);
+      }
+      compoundGroup = buildCompoundMeshes(structures, compoundMats);
+      scene.add(compoundGroup);
+      renderedStructures = structures;
+    };
+
     if (simRef.current) {
-      scene.add(buildCompoundMeshes(simRef.current.structures, isDark));
+      syncCompoundMeshes(simRef.current.structures);
     }
 
-    // Selected unit sensor range ring on ground
+    // Selected unit sensor range ring on ground/floor
     const sensorRingGeo = new THREE.RingGeometry(
       SENSOR_RANGE - 4,
       SENSOR_RANGE,
@@ -544,28 +921,44 @@ export function Arena3D({
       string,
       {
         group: THREE.Group;
+        leftLeg: THREE.Group | null;
+        rightLeg: THREE.Group | null;
+        weaponGroup: THREE.Group | null;
         rotors: THREE.Mesh[];
         groundMarker: THREE.Mesh;
         selectRing: THREE.Mesh;
         hpBarBg: THREE.Mesh;
         hpBarFill: THREE.Mesh;
+        reloadBar: THREE.Mesh;
+        stridePhase: number;
       }
     >();
 
     const projGroup = new THREE.Group();
+    const grenadeGroup = new THREE.Group();
     const fxGroup = new THREE.Group();
     scene.add(projGroup);
+    scene.add(grenadeGroup);
     scene.add(fxGroup);
 
     const tracerGeo = new THREE.CylinderGeometry(1.4, 1.4, 28, 6);
     tracerGeo.rotateX(Math.PI / 2);
     const blueTracerMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
     const redTracerMat = new THREE.MeshBasicMaterial({ color: 0xfca5a5 });
+    const grenadeBodyGeo = new THREE.SphereGeometry(4.2, 10, 8);
+    const grenadeBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x3f4f3a,
+      roughness: 0.65,
+      metalness: 0.3,
+    });
+    const grenadeLedGeo = new THREE.SphereGeometry(2.1, 8, 6);
+    const grenadeLedOnMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+    const grenadeLedOffMat = new THREE.MeshBasicMaterial({ color: 0x7c2d12 });
     const blastGeo = new THREE.SphereGeometry(1, 18, 14);
 
-    // Tilted 3D RTS camera on Earth (looking south-to-north at ~52 deg tilt)
+    // Tilted 3D RTS camera on Earth
     let yaw = 0.0;
-    let pitch = 0.88; // ~50 deg tilted view down onto the Earth compound
+    let pitch = 0.88;
     let radius = 2150;
     const target = new THREE.Vector3(0, 0, 0);
 
@@ -682,18 +1075,25 @@ export function Arena3D({
       const helmetColor = unit.team === "blue" ? 0x0c4a6e : 0x7f1d1d;
 
       let group: THREE.Group;
+      let leftLeg: THREE.Group | null = null;
+      let rightLeg: THREE.Group | null = null;
+      let weaponGroup: THREE.Group | null = null;
       let rotors: THREE.Mesh[] = [];
       if (unit.role === "drone") {
         const built = createDroneMesh(color);
         group = built.group;
         rotors = built.rotors;
       } else {
-        group = createCombatantMesh(color, helmetColor);
+        const rig = createCombatantMesh(color, helmetColor, isDark);
+        group = rig.group;
+        leftLeg = rig.leftLeg;
+        rightLeg = rig.rightLeg;
+        weaponGroup = rig.weaponGroup;
       }
       group.userData.unitId = unit.id;
       scene.add(group);
 
-      // Ground marker dot (crucial for reading drone altitude & ground position)
+      // Ground/floor marker ring
       const markerGeo = new THREE.RingGeometry(10, 14, 20);
       markerGeo.rotateX(-Math.PI / 2);
       const groundMarker = new THREE.Mesh(
@@ -701,14 +1101,14 @@ export function Arena3D({
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: unit.role === "drone" ? 0.5 : 0.25,
+          opacity: unit.role === "drone" ? 0.5 : 0.28,
           side: THREE.DoubleSide,
         }),
       );
       groundMarker.position.y = 1.5;
       scene.add(groundMarker);
 
-      // Selection halo on ground
+      // Selection halo
       const selGeo = new THREE.RingGeometry(22, 26, 28);
       selGeo.rotateX(-Math.PI / 2);
       const selectRing = new THREE.Mesh(
@@ -724,7 +1124,7 @@ export function Arena3D({
       selectRing.visible = false;
       scene.add(selectRing);
 
-      // Compact floating HP bar above damaged unit
+      // Floating HP bar above damaged unit
       const hpBarBg = new THREE.Mesh(
         new THREE.PlaneGeometry(28, 3.6),
         new THREE.MeshBasicMaterial({
@@ -747,13 +1147,29 @@ export function Arena3D({
       hpBarFill.visible = false;
       scene.add(hpBarFill);
 
+      // Amber reload indicator bar when reloading
+      const reloadBar = new THREE.Mesh(
+        new THREE.PlaneGeometry(22, 2.0),
+        new THREE.MeshBasicMaterial({
+          color: 0xf59e0b,
+          side: THREE.DoubleSide,
+        }),
+      );
+      reloadBar.visible = false;
+      scene.add(reloadBar);
+
       const entry = {
         group,
+        leftLeg,
+        rightLeg,
+        weaponGroup,
         rotors,
         groundMarker,
         selectRing,
         hpBarBg,
         hpBarFill,
+        reloadBar,
+        stridePhase: unit.index * 1.1,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -776,6 +1192,9 @@ export function Arena3D({
           }
         }
 
+        // Rebuild 3D compound meshes automatically whenever a new round randomizes structures
+        syncCompoundMeshes(sim.structures);
+
         sensorRing.visible = false;
 
         for (const unit of sim.ships) {
@@ -789,27 +1208,44 @@ export function Arena3D({
           entry.hpBarBg.visible = showHp;
           entry.hpBarFill.visible = showHp;
 
+          const isReloading = unit.alive && unit.role === "combatant" && unit.reloadTimer > 0;
+          entry.reloadBar.visible = isReloading;
+
           if (!unit.alive) continue;
 
-          const y = unit.role === "drone" ? unit.altitude : 0;
+          const y = unit.altitude;
           entry.group.position.set(unit.pos[0], y, unit.pos[1]);
-          // Rotate to face 2D heading [hx, hy] -> Three.js (x, z)
           entry.group.rotation.y = Math.atan2(unit.heading[0], unit.heading[1]);
 
           if (unit.role === "drone") {
-            // Subtle hover bob + spinning rotors
             entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.5;
             for (const r of entry.rotors) {
               r.rotation.y += dt * 28;
             }
+          } else if (entry.leftLeg && entry.rightLeg) {
+            const speed = Math.hypot(unit.vel[0], unit.vel[1]);
+            if (speed > 10) {
+              entry.stridePhase += dt * (speed * 0.085);
+              const swing = Math.sin(entry.stridePhase) * 0.55;
+              entry.leftLeg.rotation.x = swing;
+              entry.rightLeg.rotation.x = -swing;
+              entry.group.position.y = y + Math.abs(Math.sin(entry.stridePhase)) * 1.2;
+            } else {
+              entry.leftLeg.rotation.x *= 0.8;
+              entry.rightLeg.rotation.x *= 0.8;
+            }
+            if (entry.weaponGroup) {
+              entry.weaponGroup.rotation.x = isReloading ? 0.45 : 0;
+            }
           }
 
-          entry.groundMarker.position.set(unit.pos[0], 1.5, unit.pos[1]);
+          const markerY = unit.role === "drone" ? 1.5 : y + 1.8;
+          entry.groundMarker.position.set(unit.pos[0], markerY, unit.pos[1]);
 
           if (isSelected) {
-            entry.selectRing.position.set(unit.pos[0], 2.2, unit.pos[1]);
+            entry.selectRing.position.set(unit.pos[0], markerY + 0.7, unit.pos[1]);
             sensorRing.visible = true;
-            sensorRing.position.set(unit.pos[0], 2.4, unit.pos[1]);
+            sensorRing.position.set(unit.pos[0], markerY + 0.9, unit.pos[1]);
             sensorRingMat.color.setHex(
               unit.team === "blue" ? blueColor : redColor,
             );
@@ -817,7 +1253,7 @@ export function Arena3D({
 
           if (showHp) {
             const hpPct = Math.max(0.02, unit.hp / unit.maxHp);
-            const barY = y + (unit.role === "drone" ? 18 : 42);
+            const barY = y + (unit.role === "drone" ? 18 : 44);
             entry.hpBarBg.position.set(unit.pos[0], barY, unit.pos[1]);
             entry.hpBarBg.lookAt(camera.position);
 
@@ -828,9 +1264,16 @@ export function Arena3D({
               hpPct > 0.45 ? 0x34d399 : 0xf43f5e,
             );
           }
+
+          if (isReloading) {
+            const barY = y + 49;
+            entry.reloadBar.position.set(unit.pos[0], barY, unit.pos[1]);
+            entry.reloadBar.scale.x = Math.max(0.08, 1 - unit.reloadTimer / 1.6);
+            entry.reloadBar.lookAt(camera.position);
+          }
         }
 
-        // Update tracer bolts
+        // Update 3D tracer bolts
         while (projGroup.children.length > 0) {
           projGroup.remove(projGroup.children[0]);
         }
@@ -840,11 +1283,30 @@ export function Arena3D({
             p.team === "blue" ? blueTracerMat : redTracerMat,
           );
           m.position.set(p.pos[0], p.altitude, p.pos[1]);
-          m.rotation.y = Math.atan2(p.vel[0], p.vel[1]);
+          m.lookAt(p.pos[0] + p.vel[0], p.altitude + p.vz, p.pos[1] + p.vel[1]);
           projGroup.add(m);
         }
 
-        // Update explosions & suicide drone blasts (no distracting radio ripples)
+        // Update 3D ballistic frag grenades
+        while (grenadeGroup.children.length > 0) {
+          grenadeGroup.remove(grenadeGroup.children[0]);
+        }
+        for (const g of sim.grenades) {
+          const gMesh = new THREE.Mesh(grenadeBodyGeo, grenadeBodyMat);
+          gMesh.position.set(g.pos[0], g.altitude, g.pos[1]);
+          gMesh.castShadow = true;
+          grenadeGroup.add(gMesh);
+
+          const blink = Math.floor(g.age * 12) % 2 === 0;
+          const led = new THREE.Mesh(
+            grenadeLedGeo,
+            blink ? grenadeLedOnMat : grenadeLedOffMat,
+          );
+          led.position.set(g.pos[0], g.altitude + 4.8, g.pos[1]);
+          grenadeGroup.add(led);
+        }
+
+        // Update explosions, grenade blasts & suicide drone blasts
         while (fxGroup.children.length > 0) {
           const child = fxGroup.children[0] as THREE.Mesh;
           if (child.material instanceof THREE.Material) {
@@ -891,6 +1353,11 @@ export function Arena3D({
       domEl.removeEventListener("wheel", onWheel);
       domEl.removeEventListener("contextmenu", onContextMenu);
       domEl.removeEventListener("dblclick", onDblClick);
+      if (compoundGroup) {
+        disposeGroupGeometries(compoundGroup);
+      }
+      disposeCompoundMaterials(compoundMats);
+      terrainTex.dispose();
       renderer.dispose();
     };
   }, [simRef, theme]);

@@ -7,7 +7,10 @@ import type {
   ArenaStructure,
   BattleSnapshot,
   BattleSummary,
+  BuildingOpening,
+  BuildingStair,
   ExplosionEffect,
+  GrenadeState,
   ProjectileState,
   RadioPulseEffect,
   ShipState,
@@ -24,15 +27,36 @@ export const DRONES_PER_TEAM = 3;
 export const ROUND_DURATION_SEC = 90;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
 
+// Building & multi-floor constants (1m ≈ 19.4u; combatant height ≈ 35u)
+export const FLOOR_HEIGHT = 56;
+export const BUILDING_WALL_THICKNESS = 14;
+export const DOOR_WIDTH = 68;
+export const STAIR_RADIUS = 38;
+const STAIR_COOLDOWN = 0.85;
+const CLIMB_SPEED = 200;
+
 // Combatant (infantry) constants
 const INFANTRY_MAX_SPEED = 142;
 const INFANTRY_MAX_ACCEL = 420;
 const INFANTRY_DRAG = 2.8;
 const INFANTRY_RADIUS = 16;
 const INFANTRY_MAX_HP = 100;
+const INFANTRY_EYE_HEIGHT = 24;
+
+// Limited ammo & frag grenade constants
+export const MAG_SIZE = 12;
+export const RESERVE_AMMO = 48;
+export const RELOAD_DURATION = 1.6;
+export const GRENADES_PER_COMBATANT = 2;
+const GRENADE_COOLDOWN = 2.0;
+const GRENADE_MAX_RANGE = 440;
+const GRENADE_FUSE = 1.4;
+const GRENADE_GRAVITY = 380;
+const GRENADE_BLAST_RADIUS = 115;
+const GRENADE_BLAST_DAMAGE = 68;
 
 // Suicide Drone (FPV loitering munition) constants
-const DRONE_ALTITUDE = 54; // flies over walls (36) & crates (34), weaves around tall buildings (95)
+const DRONE_ALTITUDE = 54; // flies over walls (38) & crates (34), weaves around multi-story buildings
 const DRONE_MAX_SPEED = 250;
 const DRONE_MAX_ACCEL = 520;
 const DRONE_DRAG = 1.65;
@@ -44,13 +68,20 @@ const DRONE_BLAST_DAMAGE = 78;
 
 const UNIT_MAX_ENERGY = 100;
 const ENERGY_REGEN = 32;
-const FIRE_ENERGY_COST = 12;
+const FIRE_ENERGY_COST = 10;
 const FIRE_COOLDOWN = 0.28;
 const TX_ENERGY_COST = 1;
 const BULLET_SPEED = 800;
 const BULLET_DAMAGE = 15;
-const BULLET_MAX_AGE = 1.2;
+const BULLET_MAX_AGE = 1.25;
 const TRAIL_LENGTH = 16;
+
+interface Rect2D {
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+}
 
 const vecLen = (v: Vec2): number => Math.hypot(v[0], v[1]);
 
@@ -106,39 +137,439 @@ function makeStruct(
   w: number,
   h: number,
   height: number,
+  extra?: {
+    floors?: number;
+    floorHeight?: number;
+    wallThickness?: number;
+    doors?: BuildingOpening[];
+    stairs?: BuildingStair[];
+  },
 ): ArenaStructure {
   return {
     id,
     name,
     kind,
-    pos: [cx, cy],
-    w,
-    h,
-    height,
+    pos: [Math.round(cx), Math.round(cy)],
+    w: Math.round(w),
+    h: Math.round(h),
+    height: Math.round(height),
     radius: Math.round(Math.hypot(w / 2, h / 2)),
+    ...extra,
   };
 }
 
-function createCompoundStructures(): ArenaStructure[] {
-  // Modern urban compound on Earth:
-  // Tall buildings (height 95-115) block both ground & drones;
-  // Blast walls (36) & cargo crates (34) provide ground cover while FPV drones fly over them!
-  return [
-    makeStruct("b-mid-n", "Mid North Block", "building", 0, -155, 220, 110, 96),
-    makeStruct("b-mid-s", "Mid South Block", "building", 0, 155, 220, 110, 96),
-    makeStruct("b-north", "North Warehouse", "building", 0, -520, 340, 140, 110),
-    makeStruct("b-south", "South Depot", "building", 0, 520, 340, 140, 110),
-    makeStruct("w-ct-n", "West Wall North", "wall", -360, -290, 44, 210, 36),
-    makeStruct("w-ct-s", "West Wall South", "wall", -360, 290, 44, 210, 36),
-    makeStruct("w-t-n", "East Wall North", "wall", 360, -290, 44, 210, 36),
-    makeStruct("w-t-s", "East Wall South", "wall", 360, 290, 44, 210, 36),
-    makeStruct("c-mid-w", "West Container", "crate", -210, 0, 76, 116, 34),
-    makeStruct("c-mid-e", "East Container", "crate", 210, 0, 76, 116, 34),
-    makeStruct("c-flank-nw", "NW Crates", "crate", -460, -580, 120, 64, 32),
-    makeStruct("c-flank-se", "SE Crates", "crate", 460, 580, 120, 64, 32),
-    makeStruct("c-flank-sw", "SW Crates", "crate", -460, 580, 120, 64, 32),
-    makeStruct("c-flank-ne", "NE Crates", "crate", 460, -580, 120, 64, 32),
+function makeBuilding(
+  id: string,
+  name: string,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  floors: number,
+): ArenaStructure {
+  const height = floors * FLOOR_HEIGHT;
+  const doors: BuildingOpening[] = [
+    { side: "north", offset: 0, width: DOOR_WIDTH },
+    { side: "south", offset: 0, width: DOOR_WIDTH },
+    { side: "east", offset: 0, width: DOOR_WIDTH },
+    { side: "west", offset: 0, width: DOOR_WIDTH },
   ];
+
+  // Interior stairwells placed clear of exterior walls & center doorways
+  const insetX = Math.max(48, w / 2 - 58);
+  const insetY = Math.max(44, h / 2 - 52);
+  const stairs: BuildingStair[] = [];
+
+  if (floors >= 2) {
+    // Two opposite corner stairwells between Floor 0 and Floor 1
+    stairs.push({
+      pos: [Math.round(cx - insetX), Math.round(cy - insetY)],
+      radius: STAIR_RADIUS,
+      fromFloor: 0,
+      toFloor: 1,
+    });
+    stairs.push({
+      pos: [Math.round(cx + insetX), Math.round(cy + insetY)],
+      radius: STAIR_RADIUS,
+      fromFloor: 0,
+      toFloor: 1,
+    });
+  }
+  if (floors >= 3) {
+    // Opposite corners for Floor 1 -> Floor 2 (rooftop)
+    stairs.push({
+      pos: [Math.round(cx + insetX), Math.round(cy - insetY)],
+      radius: STAIR_RADIUS,
+      fromFloor: 1,
+      toFloor: 2,
+    });
+    stairs.push({
+      pos: [Math.round(cx - insetX), Math.round(cy + insetY)],
+      radius: STAIR_RADIUS,
+      fromFloor: 1,
+      toFloor: 2,
+    });
+  }
+
+  return makeStruct(id, name, "building", cx, cy, w, h, height, {
+    floors,
+    floorHeight: FLOOR_HEIGHT,
+    wallThickness: BUILDING_WALL_THICKNESS,
+    doors,
+    stairs,
+  });
+}
+
+function rectsOverlapWithGap(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  gap: number,
+): boolean {
+  return (
+    Math.abs(ax - bx) < (aw + bw) / 2 + gap &&
+    Math.abs(ay - by) < (ah + bh) / 2 + gap
+  );
+}
+
+function rectInsideArena(cx: number, cy: number, w: number, h: number, margin: number): boolean {
+  const maxX = Math.abs(cx) + w / 2;
+  const maxY = Math.abs(cy) + h / 2;
+  return Math.hypot(maxX, maxY) <= ARENA_RADIUS - margin;
+}
+
+function rectClearOfSpawns(
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  spawns: readonly ShipState[],
+  clearance: number,
+): boolean {
+  const halfW = w / 2;
+  const halfH = h / 2;
+  for (const unit of spawns) {
+    const dx = Math.max(Math.abs(unit.pos[0] - cx) - halfW, 0);
+    const dy = Math.max(Math.abs(unit.pos[1] - cy) - halfH, 0);
+    if (Math.hypot(dx, dy) < clearance) return false;
+  }
+  return true;
+}
+
+interface StructurePairSpec {
+  idA: string;
+  nameA: string;
+  idB: string;
+  nameB: string;
+  kind: ArenaStructure["kind"];
+  w: number;
+  h: number;
+  height: number;
+  floors?: number;
+  minRadius: number;
+  maxRadius: number;
+}
+
+const PAIR_SPECS: readonly StructurePairSpec[] = [
+  // Realistic multi-story enterable tactical buildings (2x 3-story + 2x 2-story)
+  {
+    idA: "b-tower-a",
+    nameA: "North Operations Block",
+    idB: "b-tower-b",
+    nameB: "South Operations Block",
+    kind: "building",
+    w: 320,
+    h: 220,
+    height: 3 * FLOOR_HEIGHT,
+    floors: 3,
+    minRadius: 210,
+    maxRadius: 680,
+  },
+  {
+    idA: "b-house-a",
+    nameA: "West Tactical House",
+    idB: "b-house-b",
+    nameB: "East Tactical House",
+    kind: "building",
+    w: 250,
+    h: 185,
+    height: 2 * FLOOR_HEIGHT,
+    floors: 2,
+    minRadius: 170,
+    maxRadius: 720,
+  },
+  // Concrete blast walls (ground cover; drones & upper-floor combatants see/shoot over)
+  {
+    idA: "w-barricade-1a",
+    nameA: "Blast Wall Alpha",
+    idB: "w-barricade-1b",
+    nameB: "Blast Wall Bravo",
+    kind: "wall",
+    w: 38,
+    h: 190,
+    height: 38,
+    minRadius: 120,
+    maxRadius: 760,
+  },
+  {
+    idA: "w-barricade-2a",
+    nameA: "Blast Wall Charlie",
+    idB: "w-barricade-2b",
+    nameB: "Blast Wall Delta",
+    kind: "wall",
+    w: 38,
+    h: 175,
+    height: 38,
+    minRadius: 140,
+    maxRadius: 800,
+  },
+  // Realistic shipping containers & supply crates
+  {
+    idA: "c-container-1a",
+    nameA: "Cargo Container A",
+    idB: "c-container-1b",
+    nameB: "Cargo Container B",
+    kind: "crate",
+    w: 80,
+    h: 140,
+    height: 34,
+    minRadius: 110,
+    maxRadius: 760,
+  },
+  {
+    idA: "c-container-2a",
+    nameA: "Supply Crates A",
+    idB: "c-container-2b",
+    nameB: "Supply Crates B",
+    kind: "crate",
+    w: 120,
+    h: 72,
+    height: 32,
+    minRadius: 150,
+    maxRadius: 830,
+  },
+  {
+    idA: "c-container-3a",
+    nameA: "Flank Crates A",
+    idB: "c-container-3b",
+    nameB: "Flank Crates B",
+    kind: "crate",
+    w: 110,
+    h: 68,
+    height: 32,
+    minRadius: 220,
+    maxRadius: 860,
+  },
+];
+
+export function createCompoundStructures(
+  spawns: readonly ShipState[] = [],
+  rng: () => number = Math.random,
+): ArenaStructure[] {
+  // Randomized fair 180-degree rotationally symmetric layout every round:
+  // Every pair (A, B) is placed at (cx, cy) and (-cx, -cy) with random orientation,
+  // guaranteed inside the arena, clear of spawns, and separated by navigable streets.
+  const placed: ArenaStructure[] = [];
+
+  for (const spec of PAIR_SPECS) {
+    let added = false;
+    const gaps = [88, 68, 52];
+
+    for (const minGap of gaps) {
+      if (added) break;
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const swap = rng() < 0.5;
+        const w = swap ? spec.h : spec.w;
+        const h = swap ? spec.w : spec.h;
+
+        const angle = rng() * Math.PI * 2;
+        const r =
+          spec.minRadius + Math.sqrt(rng()) * (spec.maxRadius - spec.minRadius);
+        const cx = Math.cos(angle) * r;
+        const cy = Math.sin(angle) * r;
+        const bx = -cx;
+        const by = -cy;
+
+        // 1. Both A and B must fit comfortably inside the arena perimeter
+        if (
+          !rectInsideArena(cx, cy, w, h, 72) ||
+          !rectInsideArena(bx, by, w, h, 72)
+        ) {
+          continue;
+        }
+
+        // 2. A and B must not overlap each other
+        if (rectsOverlapWithGap(cx, cy, w, h, bx, by, w, h, minGap)) {
+          continue;
+        }
+
+        // 3. Clear of all spawned units
+        if (
+          spawns.length > 0 &&
+          (!rectClearOfSpawns(cx, cy, w, h, spawns, 86) ||
+            !rectClearOfSpawns(bx, by, w, h, spawns, 86))
+        ) {
+          continue;
+        }
+
+        // 4. Clear of all previously placed structures
+        let overlapsExisting = false;
+        for (const existing of placed) {
+          if (
+            rectsOverlapWithGap(
+              cx,
+              cy,
+              w,
+              h,
+              existing.pos[0],
+              existing.pos[1],
+              existing.w,
+              existing.h,
+              minGap,
+            ) ||
+            rectsOverlapWithGap(
+              bx,
+              by,
+              w,
+              h,
+              existing.pos[0],
+              existing.pos[1],
+              existing.w,
+              existing.h,
+              minGap,
+            )
+          ) {
+            overlapsExisting = true;
+            break;
+          }
+        }
+        if (overlapsExisting) continue;
+
+        if (spec.kind === "building") {
+          const floors = spec.floors ?? 2;
+          placed.push(makeBuilding(spec.idA, spec.nameA, cx, cy, w, h, floors));
+          placed.push(makeBuilding(spec.idB, spec.nameB, bx, by, w, h, floors));
+        } else {
+          placed.push(
+            makeStruct(spec.idA, spec.nameA, spec.kind, cx, cy, w, h, spec.height),
+          );
+          placed.push(
+            makeStruct(spec.idB, spec.nameB, spec.kind, bx, by, w, h, spec.height),
+          );
+        }
+        added = true;
+        break;
+      }
+    }
+  }
+
+  return placed;
+}
+
+/**
+ * Compute solid 2D wall segments for an enterable building on a given floor.
+ * - `forSightOrBullet === false`: movement collision (doors open on floor 0; closed parapet containment on upper floors).
+ * - `forSightOrBullet === true`: LOS / bullet blocking (doors open on floor 0; wide windows open on interior upper floors; open rooftop above parapet).
+ */
+export function getBuildingWallSegments(
+  st: ArenaStructure,
+  floor: number,
+  forSightOrBullet: boolean,
+): Rect2D[] {
+  const t = st.wallThickness ?? BUILDING_WALL_THICKNESS;
+  const cx = st.pos[0];
+  const cy = st.pos[1];
+  const w = st.w;
+  const h = st.h;
+  const halfW = w / 2;
+  const halfH = h / 2;
+  const floors = st.floors ?? 1;
+
+  // On the open rooftop (top floor), waist-high parapets don't block standing LOS/bullets
+  if (forSightOrBullet && floor >= floors - 1 && floors >= 2) {
+    return [];
+  }
+
+  const segments: Rect2D[] = [];
+
+  const addHorizontalWall = (
+    wallY: number,
+    openWidth: number,
+    openOffset = 0,
+  ) => {
+    if (openWidth <= 0) {
+      segments.push({ cx, cy: wallY, w, h: t });
+      return;
+    }
+    const leftEdge = cx - halfW;
+    const rightEdge = cx + halfW;
+    const openLeft = Math.max(leftEdge, cx + openOffset - openWidth / 2);
+    const openRight = Math.min(rightEdge, cx + openOffset + openWidth / 2);
+    const leftLen = openLeft - leftEdge;
+    const rightLen = rightEdge - openRight;
+    if (leftLen > 2) {
+      segments.push({ cx: leftEdge + leftLen / 2, cy: wallY, w: leftLen, h: t });
+    }
+    if (rightLen > 2) {
+      segments.push({ cx: openRight + rightLen / 2, cy: wallY, w: rightLen, h: t });
+    }
+  };
+
+  const addVerticalWall = (
+    wallX: number,
+    openWidth: number,
+    openOffset = 0,
+  ) => {
+    if (openWidth <= 0) {
+      segments.push({ cx: wallX, cy, w: t, h });
+      return;
+    }
+    const topEdge = cy - halfH;
+    const botEdge = cy + halfH;
+    const openTop = Math.max(topEdge, cy + openOffset - openWidth / 2);
+    const openBot = Math.min(botEdge, cy + openOffset + openWidth / 2);
+    const topLen = openTop - topEdge;
+    const botLen = botEdge - openBot;
+    if (topLen > 2) {
+      segments.push({ cx: wallX, cy: topEdge + topLen / 2, w: t, h: topLen });
+    }
+    if (botLen > 2) {
+      segments.push({ cx: wallX, cy: openBot + botLen / 2, w: t, h: botLen });
+    }
+  };
+
+  if (floor === 0) {
+    const northDoor = st.doors?.find((d) => d.side === "north");
+    const southDoor = st.doors?.find((d) => d.side === "south");
+    const westDoor = st.doors?.find((d) => d.side === "west");
+    const eastDoor = st.doors?.find((d) => d.side === "east");
+
+    addHorizontalWall(cy - halfH + t / 2, northDoor?.width ?? 0, northDoor?.offset ?? 0);
+    addHorizontalWall(cy + halfH - t / 2, southDoor?.width ?? 0, southDoor?.offset ?? 0);
+    addVerticalWall(cx - halfW + t / 2, westDoor?.width ?? 0, westDoor?.offset ?? 0);
+    addVerticalWall(cx + halfW - t / 2, eastDoor?.width ?? 0, eastDoor?.offset ?? 0);
+  } else if (forSightOrBullet) {
+    // Upper interior floors have wide tactical window openings (middle 56% open)
+    const winW = w * 0.56;
+    const winH = h * 0.56;
+    addHorizontalWall(cy - halfH + t / 2, winW, 0);
+    addHorizontalWall(cy + halfH - t / 2, winW, 0);
+    addVerticalWall(cx - halfW + t / 2, winH, 0);
+    addVerticalWall(cx + halfW - t / 2, winH, 0);
+  } else {
+    // Upper floor movement containment (parapets / window sills keep soldiers inside)
+    addHorizontalWall(cy - halfH + t / 2, 0);
+    addHorizontalWall(cy + halfH - t / 2, 0);
+    addVerticalWall(cx - halfW + t / 2, 0);
+    addVerticalWall(cx + halfW - t / 2, 0);
+  }
+
+  return segments;
 }
 
 function pointToRectDistance(px: number, py: number, st: ArenaStructure): number {
@@ -147,6 +578,18 @@ function pointToRectDistance(px: number, py: number, st: ArenaStructure): number
   const dx = Math.max(Math.abs(px - st.pos[0]) - halfW, 0);
   const dy = Math.max(Math.abs(py - st.pos[1]) - halfH, 0);
   return Math.hypot(dx, dy);
+}
+
+function pointInsideRect2D(
+  px: number,
+  py: number,
+  rect: Rect2D,
+  pad = 0,
+): boolean {
+  return (
+    Math.abs(px - rect.cx) <= rect.w / 2 + pad &&
+    Math.abs(py - rect.cy) <= rect.h / 2 + pad
+  );
 }
 
 function pointInsideRect(
@@ -161,11 +604,15 @@ function pointInsideRect(
   );
 }
 
-function segmentHitsRect(a: Vec2, b: Vec2, st: ArenaStructure): boolean {
-  const minX = st.pos[0] - st.w / 2;
-  const maxX = st.pos[0] + st.w / 2;
-  const minY = st.pos[1] - st.h / 2;
-  const maxY = st.pos[1] + st.h / 2;
+function segmentRectInterval(
+  a: Vec2,
+  b: Vec2,
+  rect: Rect2D,
+): [number, number] | null {
+  const minX = rect.cx - rect.w / 2;
+  const maxX = rect.cx + rect.w / 2;
+  const minY = rect.cy - rect.h / 2;
+  const maxY = rect.cy + rect.h / 2;
 
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
@@ -178,42 +625,111 @@ function segmentHitsRect(a: Vec2, b: Vec2, st: ArenaStructure): boolean {
 
   for (let i = 0; i < 4; i++) {
     if (Math.abs(p[i]) < 1e-8) {
-      if (q[i] < 0) return false;
+      if (q[i] < 0) return null;
     } else {
       const t = q[i] / p[i];
       if (p[i] < 0) {
-        if (t > t1) return false;
+        if (t > t1) return null;
         if (t > t0) t0 = t;
       } else {
-        if (t < t0) return false;
+        if (t < t0) return null;
         if (t < t1) t1 = t;
       }
     }
   }
-  return t0 <= t1;
+  return t0 <= t1 ? [t0, t1] : null;
 }
 
-function resolveCircleRectCollision(
+function segmentBlockedByStructure3D(
+  a: Vec2,
+  az: number,
+  b: Vec2,
+  bz: number,
+  st: ArenaStructure,
+): boolean {
+  const outer: Rect2D = { cx: st.pos[0], cy: st.pos[1], w: st.w, h: st.h };
+  const outerHit = segmentRectInterval(a, b, outer);
+  if (!outerHit) return false;
+
+  const [t0, t1] = outerHit;
+  const z0 = az + (bz - az) * t0;
+  const z1 = az + (bz - az) * t1;
+  const minZ = Math.min(z0, z1);
+
+  // If the entire segment through the footprint is above the structure, it's clear!
+  if (minZ > st.height) return false;
+
+  if (st.kind !== "building") {
+    // Solid wall or crate blocks if segment passes below its height
+    return minZ <= st.height;
+  }
+
+  const floors = st.floors ?? 1;
+  const fh = st.floorHeight ?? FLOOR_HEIGHT;
+
+  // 1. Check horizontal floor slabs between floors (e.g. z = 56, 112)
+  const dz = bz - az;
+  if (Math.abs(dz) > 1e-4) {
+    for (let f = 1; f < floors; f++) {
+      const slabZ = f * fh;
+      const t = (slabZ - az) / dz;
+      if (t > 0.001 && t < 0.999) {
+        const hx = a[0] + (b[0] - a[0]) * t;
+        const hy = a[1] + (b[1] - a[1]) * t;
+        if (pointInsideRect(hx, hy, st, -2)) {
+          // Stairwell openings allow LOS/fire through the stair shaft
+          const inStairShaft = st.stairs?.some(
+            (s) =>
+              s.toFloor === f &&
+              Math.hypot(hx - s.pos[0], hy - s.pos[1]) <= s.radius * 0.9,
+          );
+          if (!inStairShaft) return true;
+        }
+      }
+    }
+  }
+
+  // 2. Check exterior wall segments at each floor level the segment passes through
+  const minFloor = Math.max(0, Math.floor(Math.min(z0, z1) / fh));
+  const maxFloor = Math.min(floors - 1, Math.floor(Math.max(z0, z1) / fh));
+
+  for (let f = minFloor; f <= maxFloor; f++) {
+    const wallSegs = getBuildingWallSegments(st, f, true);
+    for (const seg of wallSegs) {
+      const hit = segmentRectInterval(a, b, seg);
+      if (!hit) continue;
+      const hz = az + (bz - az) * ((hit[0] + hit[1]) * 0.5);
+      if (hz >= f * fh - 2 && hz <= (f + 1) * fh + 2) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function resolveCircleRect2DCollision(
   pos: Vec2,
   vel: Vec2,
   radius: number,
-  st: ArenaStructure,
-): void {
-  const halfW = st.w / 2;
-  const halfH = st.h / 2;
+  rect: Rect2D,
+  bounce = 0,
+): boolean {
+  const halfW = rect.w / 2;
+  const halfH = rect.h / 2;
   const closestX = Math.max(
-    st.pos[0] - halfW,
-    Math.min(pos[0], st.pos[0] + halfW),
+    rect.cx - halfW,
+    Math.min(pos[0], rect.cx + halfW),
   );
   const closestY = Math.max(
-    st.pos[1] - halfH,
-    Math.min(pos[1], st.pos[1] + halfH),
+    rect.cy - halfH,
+    Math.min(pos[1], rect.cy + halfH),
   );
   const dx = pos[0] - closestX;
   const dy = pos[1] - closestY;
   const distSq = dx * dx + dy * dy;
 
-  if (distSq >= radius * radius) return;
+  if (distSq >= radius * radius) return false;
 
   if (distSq > 1e-6) {
     const dist = Math.sqrt(distSq);
@@ -224,22 +740,23 @@ function resolveCircleRectCollision(
     pos[1] += ny * overlap;
     const vn = vel[0] * nx + vel[1] * ny;
     if (vn < 0) {
-      vel[0] -= vn * nx;
-      vel[1] -= vn * ny;
+      vel[0] -= (1 + bounce) * vn * nx;
+      vel[1] -= (1 + bounce) * vn * ny;
     }
   } else {
-    const overlapX = halfW + radius - Math.abs(pos[0] - st.pos[0]);
-    const overlapY = halfH + radius - Math.abs(pos[1] - st.pos[1]);
+    const overlapX = halfW + radius - Math.abs(pos[0] - rect.cx);
+    const overlapY = halfH + radius - Math.abs(pos[1] - rect.cy);
     if (overlapX < overlapY) {
-      const sign = pos[0] >= st.pos[0] ? 1 : -1;
+      const sign = pos[0] >= rect.cx ? 1 : -1;
       pos[0] += sign * overlapX;
-      if (vel[0] * sign < 0) vel[0] = 0;
+      if (vel[0] * sign < 0) vel[0] = -vel[0] * bounce;
     } else {
-      const sign = pos[1] >= st.pos[1] ? 1 : -1;
+      const sign = pos[1] >= rect.cy ? 1 : -1;
       pos[1] += sign * overlapY;
-      if (vel[1] * sign < 0) vel[1] = 0;
+      if (vel[1] * sign < 0) vel[1] = -vel[1] * bounce;
     }
   }
+  return true;
 }
 
 function spawnTeamUnits(team: TeamId): ShipState[] {
@@ -271,6 +788,9 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       team,
       role: "combatant",
       altitude: 0,
+      floor: 0,
+      buildingId: null,
+      stairCooldown: 0,
       pos,
       vel: [0, 0],
       heading: [-sign, 0],
@@ -279,6 +799,12 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxHp: INFANTRY_MAX_HP,
       energy: UNIT_MAX_ENERGY,
       maxEnergy: UNIT_MAX_ENERGY,
+      ammo: MAG_SIZE,
+      maxAmmo: MAG_SIZE,
+      reserveAmmo: RESERVE_AMMO,
+      reloadTimer: 0,
+      grenades: GRENADES_PER_COMBATANT,
+      grenadeCooldown: 0,
       cooldown: 0.2 + index * 0.05,
       alive: true,
       radius: INFANTRY_RADIUS,
@@ -292,6 +818,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       damageDealt: 0,
       shotsFired: 0,
       shotsHit: 0,
+      grenadesThrown: 0,
       transmissionsSent: 0,
     };
   });
@@ -305,6 +832,9 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       team,
       role: "drone",
       altitude: DRONE_ALTITUDE,
+      floor: 0,
+      buildingId: null,
+      stairCooldown: 0,
       pos,
       vel: [-sign * 40, 0],
       heading: [-sign, 0],
@@ -313,6 +843,12 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       maxHp: DRONE_MAX_HP,
       energy: UNIT_MAX_ENERGY,
       maxEnergy: UNIT_MAX_ENERGY,
+      ammo: 0,
+      maxAmmo: 0,
+      reserveAmmo: 0,
+      reloadTimer: 0,
+      grenades: 0,
+      grenadeCooldown: 0,
       cooldown: 0,
       alive: true,
       radius: DRONE_RADIUS,
@@ -326,6 +862,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       damageDealt: 0,
       shotsFired: 0,
       shotsHit: 0,
+      grenadesThrown: 0,
       transmissionsSent: 0,
     };
   });
@@ -342,9 +879,10 @@ export class BattleSimulation {
   private aiBusy = false;
   private nextId = 1;
 
-  structures: ArenaStructure[] = createCompoundStructures();
+  structures: ArenaStructure[] = [];
   ships: ShipState[] = [];
   projectiles: ProjectileState[] = [];
+  grenades: GrenadeState[] = [];
   explosions: ExplosionEffect[] = [];
   radioPulses: RadioPulseEffect[] = [];
   recentTransmissions: TransmissionMessage[] = [];
@@ -384,7 +922,9 @@ export class BattleSimulation {
     this.aiAccum = 0;
     this.aiBusy = false;
     this.ships = [...spawnTeamUnits("blue"), ...spawnTeamUnits("red")];
+    this.structures = createCompoundStructures(this.ships);
     this.projectiles = [];
+    this.grenades = [];
     this.explosions = [];
     this.radioPulses = [];
     this.recentTransmissions = [];
@@ -417,7 +957,7 @@ export class BattleSimulation {
     this.explosions.push({
       id: `blast-${this.nextId++}`,
       pos: [drone.pos[0], drone.pos[1]],
-      altitude: 16,
+      altitude: Math.max(16, drone.altitude * 0.5),
       team: drone.team,
       age: 0,
       maxAge: 0.75,
@@ -425,13 +965,14 @@ export class BattleSimulation {
       isBlast: true,
     });
 
-    // Apply splash damage to all enemy units within DRONE_BLAST_RADIUS
     for (const target of this.ships) {
       if (!target.alive || target.team === drone.team) continue;
-      const d = Math.hypot(
+      const d2d = Math.hypot(
         target.pos[0] - drone.pos[0],
         target.pos[1] - drone.pos[1],
       );
+      const dz = Math.abs(target.altitude + 18 - drone.altitude);
+      const d = Math.hypot(d2d, dz * 0.85);
       if (d <= DRONE_BLAST_RADIUS) {
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff);
@@ -441,6 +982,43 @@ export class BattleSimulation {
         if (target.hp <= 0) {
           target.alive = false;
           drone.kills += 1;
+        }
+      }
+    }
+  }
+
+  private detonateGrenade(g: GrenadeState): void {
+    this.explosions.push({
+      id: `frag-${this.nextId++}`,
+      pos: [g.pos[0], g.pos[1]],
+      altitude: g.altitude + 10,
+      team: g.team,
+      age: 0,
+      maxAge: 0.65,
+      scale: GRENADE_BLAST_RADIUS,
+      isBlast: true,
+    });
+
+    const owner = this.ships.find((s) => s.id === g.ownerId);
+    for (const target of this.ships) {
+      if (!target.alive || target.team === g.team) continue;
+      const d2d = Math.hypot(
+        target.pos[0] - g.pos[0],
+        target.pos[1] - g.pos[1],
+      );
+      const dz = Math.abs(target.altitude + 16 - g.altitude);
+      const d3d = Math.hypot(d2d, dz * 1.35);
+      if (d3d <= GRENADE_BLAST_RADIUS) {
+        const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
+        const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff);
+        target.hp = Math.max(0, target.hp - dmg);
+        if (owner) {
+          owner.damageDealt += dmg;
+          owner.shotsHit += 1;
+        }
+        if (target.hp <= 0) {
+          target.alive = false;
+          if (owner) owner.kills += 1;
         }
       }
     }
@@ -462,7 +1040,24 @@ export class BattleSimulation {
       const drag = isDrone ? DRONE_DRAG : INFANTRY_DRAG;
 
       unit.cooldown = Math.max(0, unit.cooldown - dt);
+      unit.stairCooldown = Math.max(0, unit.stairCooldown - dt);
+      unit.grenadeCooldown = Math.max(0, unit.grenadeCooldown - dt);
       unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
+
+      // Magazine reload timer for combatants
+      if (!isDrone) {
+        if (unit.reloadTimer > 0) {
+          unit.reloadTimer = Math.max(0, unit.reloadTimer - dt);
+          if (unit.reloadTimer === 0 && unit.reserveAmmo > 0) {
+            const needed = unit.maxAmmo - unit.ammo;
+            const load = Math.min(needed, unit.reserveAmmo);
+            unit.ammo += load;
+            unit.reserveAmmo -= load;
+          }
+        } else if (unit.ammo === 0 && unit.reserveAmmo > 0) {
+          unit.reloadTimer = RELOAD_DURATION;
+        }
+      }
 
       const accel = clampVec(unit.thrust, 1);
       unit.vel[0] += accel[0] * maxAccel * dt;
@@ -492,10 +1087,61 @@ export class BattleSimulation {
         }
       }
 
-      // Collision: combatants collide with ALL structures; drones fly over low walls/crates!
+      // Collision:
+      // - Combatants can walk through ground-floor building doorways and stay contained on upper floors.
+      // - Drones fly over low walls/crates, weave around multi-story buildings.
       for (const st of this.structures) {
-        if (isDrone && st.height < unit.altitude) continue;
-        resolveCircleRectCollision(unit.pos, unit.vel, unit.radius, st);
+        if (st.kind === "building") {
+          if (isDrone) {
+            if (st.height >= unit.altitude) {
+              resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
+                cx: st.pos[0],
+                cy: st.pos[1],
+                w: st.w,
+                h: st.h,
+              });
+            }
+          } else {
+            const wallSegs = getBuildingWallSegments(st, unit.floor, false);
+            for (const seg of wallSegs) {
+              resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, seg);
+            }
+          }
+        } else {
+          if (unit.altitude >= st.height) continue;
+          resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
+            cx: st.pos[0],
+            cy: st.pos[1],
+            w: st.w,
+            h: st.h,
+          });
+        }
+      }
+
+      // Track current building & smoothly interpolate combatant floor altitude
+      if (!isDrone) {
+        let insideBuilding: ArenaStructure | null = null;
+        for (const st of this.structures) {
+          if (st.kind === "building" && pointInsideRect(unit.pos[0], unit.pos[1], st, 0)) {
+            insideBuilding = st;
+            break;
+          }
+        }
+        unit.buildingId = insideBuilding ? insideBuilding.id : null;
+        if (!insideBuilding && unit.floor > 0) {
+          unit.floor = 0;
+        }
+        const targetAlt = unit.floor * (insideBuilding?.floorHeight ?? FLOOR_HEIGHT);
+        if (Math.abs(unit.altitude - targetAlt) > 0.25) {
+          const stepAlt = Math.sign(targetAlt - unit.altitude) * CLIMB_SPEED * dt;
+          if (Math.abs(stepAlt) >= Math.abs(targetAlt - unit.altitude)) {
+            unit.altitude = targetAlt;
+          } else {
+            unit.altitude += stepAlt;
+          }
+        } else {
+          unit.altitude = targetAlt;
+        }
       }
 
       const speed = vecLen(unit.vel);
@@ -519,7 +1165,8 @@ export class BattleSimulation {
             other.alive &&
             other.team !== unit.team &&
             Math.hypot(other.pos[0] - unit.pos[0], other.pos[1] - unit.pos[1]) <=
-              DRONE_DETONATE_TRIGGER,
+              DRONE_DETONATE_TRIGGER &&
+            Math.abs(other.altitude + 18 - unit.altitude) <= 65,
         );
         if (nearEnemy) {
           this.detonateDrone(unit);
@@ -527,29 +1174,30 @@ export class BattleSimulation {
       }
     }
 
-    // 2. Update rifle tracer rounds & hit detection (can hit both infantry & drones!)
+    // 2. Update rifle tracer rounds & 3D hit detection
     const survivingProjectiles: ProjectileState[] = [];
     for (const p of this.projectiles) {
       p.age += dt;
       if (p.age >= p.maxAge) continue;
 
       const prevPos: Vec2 = [p.pos[0], p.pos[1]];
+      const prevAlt = p.altitude;
       p.pos[0] += p.vel[0] * dt;
       p.pos[1] += p.vel[1] * dt;
+      p.altitude += p.vz * dt;
 
-      if (vecLen(p.pos) > ARENA_RADIUS) continue;
+      if (vecLen(p.pos) > ARENA_RADIUS || p.altitude < 0 || p.altitude > 320) {
+        continue;
+      }
 
       let blocked = false;
       for (const st of this.structures) {
-        if (
-          pointInsideRect(p.pos[0], p.pos[1], st, 1.5) ||
-          segmentHitsRect(prevPos, p.pos, st)
-        ) {
+        if (segmentBlockedByStructure3D(prevPos, prevAlt, p.pos, p.altitude, st)) {
           blocked = true;
           this.explosions.push({
             id: `exp-${this.nextId++}`,
             pos: [p.pos[0], p.pos[1]],
-            altitude: 18,
+            altitude: Math.max(8, p.altitude),
             team: p.team,
             age: 0,
             maxAge: 0.16,
@@ -564,7 +1212,10 @@ export class BattleSimulation {
       for (const unit of this.ships) {
         if (!unit.alive || unit.team === p.team) continue;
         const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
-        if (d <= unit.radius + 7) {
+        const unitCenterAlt =
+          unit.role === "drone" ? unit.altitude : unit.altitude + 18;
+        const verticalTol = unit.role === "drone" ? 28 : 24;
+        if (d <= unit.radius + 7 && Math.abs(p.altitude - unitCenterAlt) <= verticalTol) {
           hit = true;
           unit.hp = Math.max(0, unit.hp - BULLET_DAMAGE);
           const owner = this.ships.find((s) => s.id === p.ownerId);
@@ -575,7 +1226,7 @@ export class BattleSimulation {
           this.explosions.push({
             id: `exp-${this.nextId++}`,
             pos: [p.pos[0], p.pos[1]],
-            altitude: unit.role === "drone" ? DRONE_ALTITUDE : 18,
+            altitude: unitCenterAlt,
             team: p.team,
             age: 0,
             maxAge: unit.hp <= 0 ? 0.65 : 0.22,
@@ -594,7 +1245,86 @@ export class BattleSimulation {
     }
     this.projectiles = survivingProjectiles;
 
-    // 3. Age effects
+    // 3. Update ballistic frag grenades
+    const survivingGrenades: GrenadeState[] = [];
+    for (const g of this.grenades) {
+      g.age += dt;
+      const prevAlt = g.altitude;
+      g.vz -= GRENADE_GRAVITY * dt;
+      g.pos[0] += g.vel[0] * dt;
+      g.pos[1] += g.vel[1] * dt;
+      g.altitude += g.vz * dt;
+
+      // Ground bounce
+      if (g.altitude <= 3) {
+        g.altitude = 3;
+        if (g.vz < -20) {
+          g.vz = -g.vz * 0.38;
+        } else {
+          g.vz = 0;
+        }
+        g.vel[0] *= 0.65;
+        g.vel[1] *= 0.65;
+      }
+
+      // Arena perimeter bounce
+      const r = vecLen(g.pos);
+      if (r > ARENA_RADIUS - 6) {
+        const nx = g.pos[0] / r;
+        const ny = g.pos[1] / r;
+        g.pos[0] = nx * (ARENA_RADIUS - 6);
+        g.pos[1] = ny * (ARENA_RADIUS - 6);
+        const vn = g.vel[0] * nx + g.vel[1] * ny;
+        if (vn > 0) {
+          g.vel[0] -= 1.45 * vn * nx;
+          g.vel[1] -= 1.45 * vn * ny;
+        }
+      }
+
+      // Structure & building floor/wall bounce
+      for (const st of this.structures) {
+        if (st.kind === "building") {
+          const floors = st.floors ?? 1;
+          const fh = st.floorHeight ?? FLOOR_HEIGHT;
+          if (pointInsideRect(g.pos[0], g.pos[1], st, 0)) {
+            // Bounce on interior floor slabs when falling onto them
+            for (let f = 1; f < floors; f++) {
+              const slabZ = f * fh;
+              if (prevAlt >= slabZ && g.altitude < slabZ + 3) {
+                g.altitude = slabZ + 3;
+                g.vz = g.vz < -20 ? -g.vz * 0.38 : 0;
+                g.vel[0] *= 0.65;
+                g.vel[1] *= 0.65;
+              }
+            }
+          }
+          const gFloor = Math.max(0, Math.min(floors - 1, Math.floor(g.altitude / fh)));
+          if (g.altitude < st.height) {
+            const wallSegs = getBuildingWallSegments(st, gFloor, true);
+            for (const seg of wallSegs) {
+              resolveCircleRect2DCollision(g.pos, g.vel, 5, seg, 0.45);
+            }
+          }
+        } else if (g.altitude < st.height) {
+          resolveCircleRect2DCollision(
+            g.pos,
+            g.vel,
+            5,
+            { cx: st.pos[0], cy: st.pos[1], w: st.w, h: st.h },
+            0.45,
+          );
+        }
+      }
+
+      if (g.age >= g.fuse) {
+        this.detonateGrenade(g);
+      } else {
+        survivingGrenades.push(g);
+      }
+    }
+    this.grenades = survivingGrenades;
+
+    // 4. Age effects
     this.explosions = this.explosions.filter((e) => {
       e.age += dt;
       return e.age < e.maxAge;
@@ -604,7 +1334,7 @@ export class BattleSimulation {
       return r.age < r.maxAge;
     });
 
-    // 4. Win check (round ends if all units on a side are eliminated, or all combatants on a side + no drones)
+    // 5. Win check
     const blueAlive = this.ships.filter((s) => s.team === "blue" && s.alive).length;
     const redAlive = this.ships.filter((s) => s.team === "red" && s.alive).length;
 
@@ -613,7 +1343,7 @@ export class BattleSimulation {
       return;
     }
 
-    // 5. Trigger SafeScript AI tick at 10 Hz
+    // 6. Trigger SafeScript AI tick at 10 Hz
     if (triggerAi && this.aiAccum >= AI_TICK_INTERVAL && !this.aiBusy) {
       this.aiAccum -= AI_TICK_INTERVAL;
       void this.runAiTick();
@@ -641,6 +1371,10 @@ export class BattleSimulation {
           if (!script) return;
 
           const isDrone = unit.role === "drone";
+          const unitEyeAlt = isDrone
+            ? unit.altitude
+            : unit.altitude + INFANTRY_EYE_HEIGHT;
+
           const enemies: Array<Record<string, unknown>> = [];
           const allies: Array<Record<string, unknown>> = [];
 
@@ -652,13 +1386,20 @@ export class BattleSimulation {
             );
             if (dist > SENSOR_RANGE) continue;
 
-            // Drones see over low walls/crates; only tall buildings occlude aerial view
-            const occluded = this.structures.some((st) => {
-              if ((isDrone || other.role === "drone") && st.height < DRONE_ALTITUDE) {
-                return false;
-              }
-              return segmentHitsRect(unit.pos, other.pos, st);
-            });
+            const otherEyeAlt =
+              other.role === "drone"
+                ? other.altitude
+                : other.altitude + INFANTRY_EYE_HEIGHT;
+
+            const occluded = this.structures.some((st) =>
+              segmentBlockedByStructure3D(
+                unit.pos,
+                unitEyeAlt,
+                other.pos,
+                otherEyeAlt,
+                st,
+              ),
+            );
 
             const entry = {
               id: other.id,
@@ -667,6 +1408,8 @@ export class BattleSimulation {
               pos: [other.pos[0], other.pos[1]],
               vel: [other.vel[0], other.vel[1]],
               heading: [other.heading[0], other.heading[1]],
+              altitude: Math.round(other.altitude),
+              floor: other.floor,
               hp: other.hp,
               dist,
               occluded,
@@ -685,7 +1428,26 @@ export class BattleSimulation {
             sensedProjectiles.push({
               pos: [proj.pos[0], proj.pos[1]],
               vel: [proj.vel[0], proj.vel[1]],
+              altitude: Math.round(proj.altitude),
               team: proj.team,
+              dist,
+            });
+          }
+
+          const sensedGrenades: Array<Record<string, unknown>> = [];
+          for (const g of this.grenades) {
+            const dist = Math.hypot(
+              g.pos[0] - unit.pos[0],
+              g.pos[1] - unit.pos[1],
+            );
+            if (dist > SENSOR_RANGE * 0.65) continue;
+            sensedGrenades.push({
+              id: g.id,
+              pos: [g.pos[0], g.pos[1]],
+              vel: [g.vel[0], g.vel[1]],
+              altitude: Math.round(g.altitude),
+              team: g.team,
+              fuseLeft: Math.max(0, Math.round((g.fuse - g.age) * 100) / 100),
               dist,
             });
           }
@@ -701,6 +1463,29 @@ export class BattleSimulation {
               h: st.h,
               height: st.height,
               radius: st.radius,
+              floors: st.floors ?? 1,
+              floorHeight: st.floorHeight ?? st.height,
+              doors: st.doors
+                ? st.doors.map((d) => {
+                    const doorPos: Vec2 =
+                      d.side === "north"
+                        ? [st.pos[0] + d.offset, st.pos[1] - st.h / 2]
+                        : d.side === "south"
+                          ? [st.pos[0] + d.offset, st.pos[1] + st.h / 2]
+                          : d.side === "west"
+                            ? [st.pos[0] - st.w / 2, st.pos[1] + d.offset]
+                            : [st.pos[0] + st.w / 2, st.pos[1] + d.offset];
+                    return { side: d.side, pos: doorPos, width: d.width };
+                  })
+                : [],
+              stairs: st.stairs
+                ? st.stairs.map((s) => ({
+                    pos: [s.pos[0], s.pos[1]],
+                    radius: s.radius,
+                    fromFloor: s.fromFloor,
+                    toFloor: s.toFloor,
+                  }))
+                : [],
               dist: pointToRectDistance(unit.pos[0], unit.pos[1], st),
             }))
             .filter((st) => st.dist <= SENSOR_RANGE);
@@ -726,7 +1511,9 @@ export class BattleSimulation {
               index: unit.index,
               team: unit.team,
               role: unit.role,
-              altitude: unit.altitude,
+              altitude: Math.round(unit.altitude),
+              floor: unit.floor,
+              buildingId: unit.buildingId,
               pos: [unit.pos[0], unit.pos[1]],
               vel: [unit.vel[0], unit.vel[1]],
               heading: [unit.heading[0], unit.heading[1]],
@@ -734,6 +1521,13 @@ export class BattleSimulation {
               maxHp: unit.maxHp,
               energy: unit.energy,
               maxEnergy: unit.maxEnergy,
+              ammo: unit.ammo,
+              maxAmmo: unit.maxAmmo,
+              reserveAmmo: unit.reserveAmmo,
+              reloading: unit.reloadTimer > 0,
+              reloadTimer: Math.round(unit.reloadTimer * 100) / 100,
+              grenades: unit.grenades,
+              grenadeCooldown: Math.round(unit.grenadeCooldown * 100) / 100,
               cooldown: unit.cooldown,
               radius: unit.radius,
               arenaRadius: ARENA_RADIUS,
@@ -742,6 +1536,7 @@ export class BattleSimulation {
               enemies,
               allies,
               projectiles: sensedProjectiles,
+              grenades: sensedGrenades,
               structures: sensedStructures,
             },
             inbox,
@@ -770,27 +1565,183 @@ export class BattleSimulation {
             unit.memory = sanitizeMemory(cmd.memory);
           }
 
+          // Floor traversal on building stairwells (combatants only)
+          if (!isDrone && unit.buildingId && unit.stairCooldown <= 0) {
+            const building = this.structures.find(
+              (s) => s.id === unit.buildingId && s.kind === "building",
+            );
+            if (building?.stairs) {
+              const wantUp =
+                cmd.floor === "up" ||
+                cmd.climb === 1 ||
+                (typeof cmd.floor === "number" && cmd.floor > unit.floor);
+              const wantDown =
+                cmd.floor === "down" ||
+                cmd.climb === -1 ||
+                (typeof cmd.floor === "number" && cmd.floor < unit.floor);
+
+              if (wantUp || wantDown) {
+                for (const stair of building.stairs) {
+                  const dStair = Math.hypot(
+                    unit.pos[0] - stair.pos[0],
+                    unit.pos[1] - stair.pos[1],
+                  );
+                  if (dStair > stair.radius) continue;
+                  if (wantUp && stair.fromFloor === unit.floor) {
+                    unit.floor = stair.toFloor;
+                    unit.stairCooldown = STAIR_COOLDOWN;
+                    break;
+                  }
+                  if (wantDown && stair.toFloor === unit.floor) {
+                    unit.floor = stair.fromFloor;
+                    unit.stairCooldown = STAIR_COOLDOWN;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+
           // Drones can trigger remote detonation early via `{ detonate: true }`
           if (isDrone && cmd.detonate === true) {
             this.detonateDrone(unit);
             return;
           }
 
-          // Combatants fire rifles (drones do not carry rifles; they are suicide drones)
+          // Tactical reload command for combatants
+          if (
+            !isDrone &&
+            cmd.reload === true &&
+            unit.reloadTimer <= 0 &&
+            unit.ammo < unit.maxAmmo &&
+            unit.reserveAmmo > 0
+          ) {
+            unit.reloadTimer = RELOAD_DURATION;
+          }
+
+          // Frag grenade throw for combatants
+          if (
+            !isDrone &&
+            cmd.grenade &&
+            typeof cmd.grenade === "object" &&
+            !Array.isArray(cmd.grenade) &&
+            unit.grenades > 0 &&
+            unit.grenadeCooldown <= 0
+          ) {
+            const gObj = cmd.grenade as Record<string, unknown>;
+            const targetPos = sanitizeVec2(gObj.target);
+            const dirVec = sanitizeVec2(gObj.dir);
+            let throwVec: Vec2 | null = null;
+            let throwDist = 260;
+
+            if (targetPos) {
+              const dx = targetPos[0] - unit.pos[0];
+              const dy = targetPos[1] - unit.pos[1];
+              const rawDist = Math.hypot(dx, dy);
+              if (rawDist > 10) {
+                throwVec = [dx / rawDist, dy / rawDist];
+                throwDist = Math.min(GRENADE_MAX_RANGE, Math.max(60, rawDist));
+              }
+            } else if (dirVec && vecLen(dirVec) > 0.001) {
+              throwVec = vecNorm(dirVec);
+              const reqDist = Number(gObj.dist);
+              throwDist = Number.isFinite(reqDist)
+                ? Math.min(GRENADE_MAX_RANGE, Math.max(60, reqDist))
+                : 260;
+            }
+
+            if (throwVec) {
+              const flightTime = 0.85 * GRENADE_FUSE;
+              const speed2d = throwDist / flightTime;
+              const targetAlt =
+                typeof gObj.altitude === "number" && Number.isFinite(gObj.altitude)
+                  ? gObj.altitude
+                  : 0;
+              const startAlt = unit.altitude + 24;
+              // Ballistic arc vz so grenade lands near targetAlt at flightTime
+              const vz =
+                (targetAlt - startAlt + 0.5 * GRENADE_GRAVITY * flightTime * flightTime) /
+                flightTime;
+
+              unit.grenades -= 1;
+              unit.grenadesThrown += 1;
+              unit.grenadeCooldown = GRENADE_COOLDOWN;
+              unit.heading = throwVec;
+
+              this.grenades.push({
+                id: `gren-${this.nextId++}`,
+                ownerId: unit.id,
+                team: unit.team,
+                pos: [
+                  unit.pos[0] + throwVec[0] * (unit.radius + 6),
+                  unit.pos[1] + throwVec[1] * (unit.radius + 6),
+                ],
+                vel: [throwVec[0] * speed2d, throwVec[1] * speed2d],
+                altitude: startAlt,
+                vz: Math.max(80, Math.min(340, vz)),
+                age: 0,
+                fuse: GRENADE_FUSE,
+              });
+            }
+          }
+
+          // Combatants fire rifles (limited magazine + reload)
           if (
             !isDrone &&
             cmd.fire &&
+            unit.ammo > 0 &&
+            unit.reloadTimer <= 0 &&
             unit.cooldown <= 0 &&
             unit.energy >= FIRE_ENERGY_COST
           ) {
             let aimDir: Vec2 = unit.heading;
+            let aimTargetAlt: number | null = null;
             if (typeof cmd.fire === "object" && cmd.fire !== null) {
-              const customAim = sanitizeVec2(
-                (cmd.fire as Record<string, unknown>).aim,
-              );
+              const fireObj = cmd.fire as Record<string, unknown>;
+              const customAim = sanitizeVec2(fireObj.aim);
               if (customAim && vecLen(customAim) > 0.001) {
                 aimDir = vecNorm(customAim);
               }
+              if (
+                typeof fireObj.targetAltitude === "number" &&
+                Number.isFinite(fireObj.targetAltitude)
+              ) {
+                aimTargetAlt = fireObj.targetAltitude;
+              }
+            }
+
+            // Auto-pitch rifle vertically toward the closest aligned enemy so upper-floor & anti-drone fire works seamlessly
+            const muzzleAlt = unit.altitude + 22;
+            let vz = 0;
+            if (aimTargetAlt !== null) {
+              const estDist = 350;
+              vz = ((aimTargetAlt - muzzleAlt) / estDist) * BULLET_SPEED;
+            } else {
+              let bestDot = 0.9;
+              let bestDist = Infinity;
+              let bestTargetAlt: number | null = null;
+              for (const other of livingUnits) {
+                if (other.team === unit.team) continue;
+                const dx = other.pos[0] - unit.pos[0];
+                const dy = other.pos[1] - unit.pos[1];
+                const d = Math.hypot(dx, dy);
+                if (d < 1 || d > SENSOR_RANGE) continue;
+                const dot = (dx * aimDir[0] + dy * aimDir[1]) / d;
+                if (dot > bestDot && d < bestDist) {
+                  bestDot = dot;
+                  bestDist = d;
+                  bestTargetAlt =
+                    other.role === "drone" ? other.altitude : other.altitude + 18;
+                }
+              }
+              if (bestTargetAlt !== null && bestDist < Infinity) {
+                vz = ((bestTargetAlt - muzzleAlt) / bestDist) * BULLET_SPEED;
+              }
+            }
+
+            unit.ammo -= 1;
+            if (unit.ammo === 0 && unit.reserveAmmo > 0) {
+              unit.reloadTimer = RELOAD_DURATION;
             }
             unit.energy -= FIRE_ENERGY_COST;
             unit.cooldown = FIRE_COOLDOWN;
@@ -806,7 +1757,8 @@ export class BattleSimulation {
                 unit.pos[1] + aimDir[1] * (unit.radius + 5),
               ],
               vel: [aimDir[0] * BULLET_SPEED, aimDir[1] * BULLET_SPEED],
-              altitude: 22,
+              altitude: muzzleAlt,
+              vz: Math.max(-BULLET_SPEED * 0.65, Math.min(BULLET_SPEED * 0.65, vz)),
               age: 0,
               maxAge: BULLET_MAX_AGE,
             });
@@ -878,6 +1830,7 @@ export class BattleSimulation {
       ),
       shotsFired: teamUnits.reduce((acc, s) => acc + s.shotsFired, 0),
       shotsHit: teamUnits.reduce((acc, s) => acc + s.shotsHit, 0),
+      grenadesThrown: teamUnits.reduce((acc, s) => acc + s.grenadesThrown, 0),
       transmissionsSent: teamUnits.reduce(
         (acc, s) => acc + s.transmissionsSent,
         0,
@@ -931,6 +1884,7 @@ export class BattleSimulation {
       structures: this.structures,
       ships: this.ships,
       projectiles: this.projectiles,
+      grenades: this.grenades,
       explosions: this.explosions,
       radioPulses: this.radioPulses,
       recentTransmissions: this.recentTransmissions,

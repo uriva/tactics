@@ -1177,9 +1177,27 @@ export function App() {
                     <div className="text-neutral-500">
                       ALT:{" "}
                       <span className="text-neutral-900 dark:text-neutral-100">
-                        {selectedShip.altitude}m
+                        {Math.round(selectedShip.altitude)}u{selectedShip.role === "combatant" ? ` (F${selectedShip.floor + 1})` : ""}
                       </span>
                     </div>
+                    {selectedShip.role === "combatant" && (
+                      <>
+                        <div className="text-neutral-500">
+                          Ammo:{" "}
+                          <span className="text-neutral-900 dark:text-neutral-100">
+                            {selectedShip.reloadTimer > 0
+                              ? "RLD"
+                              : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
+                          </span>
+                        </div>
+                        <div className="text-neutral-500">
+                          Frags:{" "}
+                          <span className="text-neutral-900 dark:text-neutral-100">
+                            {selectedShip.grenades}
+                          </span>
+                        </div>
+                      </>
+                    )}
                     <div className="text-neutral-500">
                       Sensors:{" "}
                       <span className="text-neutral-900 dark:text-neutral-100">

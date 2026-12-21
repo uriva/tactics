@@ -4,7 +4,15 @@ import {
   COMPUTER_PRESETS,
   DEFAULT_PLAYER_SCRIPT,
 } from "../src/safescript/presets.ts";
-import { ARENA_RADIUS, BattleSimulation } from "../src/sim/engine.ts";
+import {
+  ARENA_RADIUS,
+  BattleSimulation,
+  FLOOR_HEIGHT,
+  GRENADES_PER_COMBATANT,
+  MAG_SIZE,
+  RESERVE_AMMO,
+  getBuildingWallSegments,
+} from "../src/sim/engine.ts";
 
 describe("SafeScript ship engine & spherical battle simulation", () => {
   it("statically compiles and verifies all starter and computer presets", () => {
@@ -60,16 +68,32 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
-    // Every living unit must stay within perimeter and outside structures it cannot fly over
+    // Every living unit must stay within perimeter and outside solid obstacles (combatants can enter buildings!)
     for (const unit of snap.ships) {
       if (!unit.alive) continue;
       const r = Math.hypot(unit.pos[0], unit.pos[1]);
       expect(r).toBeLessThanOrEqual(ARENA_RADIUS + 0.01);
       for (const st of snap.structures) {
-        if (unit.role === "drone" && st.height < unit.altitude) continue;
-        const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
-        const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
-        expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
+        if (st.kind === "building") {
+          if (unit.role === "drone") {
+            if (st.height < unit.altitude) continue;
+            const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
+            const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
+            expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
+          } else {
+            const wallSegs = getBuildingWallSegments(st, unit.floor, false);
+            for (const seg of wallSegs) {
+              const dx = Math.max(Math.abs(unit.pos[0] - seg.cx) - seg.w / 2, 0);
+              const dy = Math.max(Math.abs(unit.pos[1] - seg.cy) - seg.h / 2, 0);
+              expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
+            }
+          }
+        } else {
+          if (unit.altitude >= st.height) continue;
+          const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
+          const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
+          expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
+        }
       }
     }
 
@@ -87,5 +111,90 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       later.blueStats.transmissionsSent +
       later.redStats.transmissionsSent;
     expect(totalActivity).toBeGreaterThan(0);
+  });
+
+  it("randomizes structure locations each round with valid spacing and spawn clearance", () => {
+    const sim = new BattleSimulation(
+      DEFAULT_PLAYER_SCRIPT,
+      COMPUTER_PRESETS[0].script,
+    );
+    const round1Pos = sim.structures.map((s) => `${s.id}:${s.pos[0]},${s.pos[1]}`);
+    expect(sim.structures.length).toBeGreaterThanOrEqual(10);
+
+    sim.reset(2);
+    const round2Pos = sim.structures.map((s) => `${s.id}:${s.pos[0]},${s.pos[1]}`);
+    expect(round2Pos).not.toEqual(round1Pos);
+
+    // Every structure must be inside arena and clear of all spawn positions
+    for (const st of sim.structures) {
+      expect(
+        Math.hypot(Math.abs(st.pos[0]) + st.w / 2, Math.abs(st.pos[1]) + st.h / 2),
+      ).toBeLessThanOrEqual(ARENA_RADIUS);
+      for (const u of sim.ships) {
+        const dx = Math.max(Math.abs(u.pos[0] - st.pos[0]) - st.w / 2, 0);
+        const dy = Math.max(Math.abs(u.pos[1] - st.pos[1]) - st.h / 2, 0);
+        expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(50);
+      }
+    }
+  });
+
+  it("supports entering buildings, climbing floors, limited ammo reloading, and frag grenades", async () => {
+    const script = `
+      step = (state) => {
+        me = state.self
+        if me.role == "drone" { return { move: [0, 0] } }
+        return {
+          move: [0, 0],
+          fire: { aim: [1, 0] },
+          grenade: me.grenades > 0 && state.tick == 1 ? { target: [me.pos[0] + 220, me.pos[1]] } : null,
+          floor: "up"
+        }
+      }
+    `;
+    const sim = new BattleSimulation(script, script);
+    sim.start();
+
+    const building = sim.structures.find((s) => s.kind === "building" && (s.stairs?.length ?? 0) > 0)!;
+    expect(building).toBeDefined();
+    const stair = building.stairs!.find((s) => s.fromFloor === 0)!;
+
+    // Place Blue-1 on the ground-floor stairwell inside the building
+    const unit = sim.ships.find((s) => s.id === "blue-c1")!;
+    unit.pos = [stair.pos[0], stair.pos[1]];
+    unit.buildingId = building.id;
+    unit.cooldown = 0;
+
+    expect(unit.ammo).toBe(MAG_SIZE);
+    expect(unit.reserveAmmo).toBe(RESERVE_AMMO);
+    expect(unit.grenades).toBe(GRENADES_PER_COMBATANT);
+
+    // Tick 1: should climb to floor 1, fire 1 bullet, and throw 1 grenade
+    await sim.runAiTick();
+    expect(unit.floor).toBe(1);
+    expect(unit.ammo).toBe(MAG_SIZE - 1);
+    expect(unit.grenades).toBe(GRENADES_PER_COMBATANT - 1);
+    expect(sim.grenades.length).toBeGreaterThanOrEqual(1);
+
+    // Advance physics so combatant climbs smoothly to floor 1 altitude & grenade detonates
+    for (let i = 0; i < 65; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(unit.altitude).toBeCloseTo(FLOOR_HEIGHT, 1);
+    expect(sim.grenades.length).toBe(0); // fuse expired & detonated
+
+    // Drain remaining magazine and verify auto-reload refills magazine from reserve
+    unit.ammo = 1;
+    unit.cooldown = 0;
+    unit.energy = 100;
+    await sim.runAiTick();
+    expect(unit.ammo).toBe(0);
+    expect(unit.reloadTimer).toBeGreaterThan(0);
+
+    for (let i = 0; i < 80; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(unit.reloadTimer).toBe(0);
+    expect(unit.ammo).toBe(MAG_SIZE);
+    expect(unit.reserveAmmo).toBe(RESERVE_AMMO - MAG_SIZE);
   });
 });
