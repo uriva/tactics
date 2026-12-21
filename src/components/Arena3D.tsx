@@ -377,6 +377,7 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
 
 function buildTerrainMesh(
   features: readonly TerrainFeature[],
+  structures: readonly ArenaStructure[],
   mapId: MapId,
   isDark: boolean,
   terrainTex: THREE.CanvasTexture,
@@ -387,6 +388,7 @@ function buildTerrainMesh(
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
+  const buildings = structures.filter((s) => s.kind === "building");
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const lowC = new THREE.Color(visual.lowColor);
@@ -399,10 +401,20 @@ function buildTerrainMesh(
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const r = Math.hypot(x, z);
-    const h =
+    let h =
       r <= ARENA_RADIUS + 40
         ? sampleTerrainHeight(x, z, features, ARENA_RADIUS)
-        : -2;
+        : -2.2;
+    // Prevent sloped terrain from poking up through building ground floors
+    for (let b = 0; b < buildings.length; b++) {
+      const st = buildings[b];
+      if (
+        Math.abs(x - st.pos[0]) <= st.w * 0.5 + 12 &&
+        Math.abs(z - st.pos[1]) <= st.h * 0.5 + 12
+      ) {
+        h = Math.min(h, (st.baseAlt ?? 0) - 0.5);
+      }
+    }
     pos.setY(i, h);
   }
 
@@ -961,18 +973,18 @@ export function Arena3D({
     sun.shadow.bias = -0.0005;
     scene.add(sun);
 
-    // Earth terrain plain outside operational perimeter
+    // Earth terrain plain strictly OUTSIDE operational perimeter (hollow ring so sunken valleys/pits are never cut through!)
     const terrainTex = createTerrainTexture(isDark);
     const outerGroundMat = new THREE.MeshStandardMaterial({
       color: isDark ? 0x1b1d20 : 0xa99c87,
       roughness: 0.97,
     });
     const outerGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(24000, 24000),
+      new THREE.RingGeometry(ARENA_RADIUS - 30, 14000, 96),
       outerGroundMat,
     );
     outerGround.rotation.x = -Math.PI / 2;
-    outerGround.position.y = -2.6;
+    outerGround.position.y = -1.2;
     outerGround.receiveShadow = true;
     scene.add(outerGround);
 
@@ -1030,13 +1042,19 @@ export function Arena3D({
         renderedStructures = null; // force compound rebuild with new map palette
       }
 
-      if (mapChanged || renderedTerrain !== terrainFeatures) {
+      if (mapChanged || renderedTerrain !== terrainFeatures || renderedStructures !== structures) {
         if (terrainMesh) {
           scene.remove(terrainMesh);
           terrainMesh.geometry.dispose();
           (terrainMesh.material as THREE.Material).dispose();
         }
-        terrainMesh = buildTerrainMesh(terrainFeatures, mapId, isDark, terrainTex);
+        terrainMesh = buildTerrainMesh(
+          terrainFeatures,
+          structures,
+          mapId,
+          isDark,
+          terrainTex,
+        );
         scene.add(terrainMesh);
         renderedTerrain = terrainFeatures;
         renderedMapId = mapId;
@@ -1257,6 +1275,7 @@ export function Arena3D({
       } else {
         const rig = createCombatantMesh(color, helmetColor, isDark);
         group = rig.group;
+        group.rotation.order = "YXZ";
         leftLeg = rig.leftLeg;
         rightLeg = rig.rightLeg;
         weaponGroup = rig.weaponGroup;
@@ -1443,7 +1462,11 @@ export function Arena3D({
           entry.group.rotation.z = 0;
 
           const y = unit.altitude;
-          entry.group.position.set(unit.pos[0], y, unit.pos[1]);
+          entry.group.position.set(
+            unit.pos[0],
+            unit.role === "drone" ? y : y + 0.6,
+            unit.pos[1],
+          );
           entry.group.rotation.y = Math.atan2(unit.heading[0], unit.heading[1]);
 
           if (unit.role === "drone") {
