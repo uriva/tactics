@@ -1142,15 +1142,7 @@ export function Arena3D({
       }
 
       if (mapChanged || renderedTerrain !== terrainFeatures || renderedStructures !== structures) {
-        clearEnvEffects();
-      debrisGeo.dispose();
-      debrisMat.dispose();
-      sparkMat.dispose();
-      smokeGeo.dispose();
-      scorchDecalGeo.dispose();
-      scorchDecalMat.dispose();
-      bulletMarkMat.dispose();
-      if (terrainMesh) {
+        if (terrainMesh) {
           scene.remove(terrainMesh);
           terrainMesh.geometry.dispose();
           (terrainMesh.material as THREE.Material).dispose();
