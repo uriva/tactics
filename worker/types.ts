@@ -32,6 +32,7 @@ export interface FleetRow {
   name: string;
   script: string;
   complexity: string;
+  elo: number;
   wins: number;
   losses: number;
   is_public: number;

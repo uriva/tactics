@@ -244,7 +244,7 @@ function resolveCircleRectCollision(
 
 function spawnTeamUnits(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
-  const prefix = team === "blue" ? "CT" : "T";
+  const prefix = team === "blue" ? "B" : "R";
 
   // 5 ground combatants
   const combatantOffsets: Vec2[] = [

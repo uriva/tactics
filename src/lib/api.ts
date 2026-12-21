@@ -13,6 +13,7 @@ export interface SavedFleet {
   name: string;
   script: string;
   complexity: string;
+  elo: number;
   wins: number;
   losses: number;
   isPublic: boolean;

@@ -81,6 +81,7 @@ function formatFleet(row: FleetRow) {
     name: row.name,
     script: row.script,
     complexity: row.complexity,
+    elo: row.elo ?? 1200,
     wins: row.wins,
     losses: row.losses,
     isPublic: row.is_public === 1,
@@ -647,7 +648,7 @@ app.post("/api/fleets", async (c) => {
 
 app.get("/api/fleets/public", async (c) => {
   const res = await c.env.DB.prepare(
-    `SELECT * FROM fleets WHERE is_public = 1 ORDER BY wins DESC, updated_at DESC LIMIT 25`,
+    `SELECT * FROM fleets WHERE is_public = 1 ORDER BY elo DESC, wins DESC, updated_at DESC LIMIT 25`,
   ).all<FleetRow>();
 
   return c.json({
@@ -701,16 +702,33 @@ app.post("/api/matches", async (c) => {
     )
     .run();
 
-  if (body.blueFleetId && winner !== "draw") {
-    const col = winner === "blue" ? "wins" : "losses";
-    await c.env.DB.prepare(`UPDATE fleets SET ${col} = ${col} + 1 WHERE id = ?`)
-      .bind(body.blueFleetId)
+  const blueRow = body.blueFleetId
+    ? await c.env.DB.prepare(`SELECT elo FROM fleets WHERE id = ?`)
+        .bind(body.blueFleetId)
+        .first<{ elo: number }>()
+    : null;
+  const redRow = body.redFleetId
+    ? await c.env.DB.prepare(`SELECT elo FROM fleets WHERE id = ?`)
+        .bind(body.redFleetId)
+        .first<{ elo: number }>()
+    : null;
+
+  const blueElo = blueRow?.elo ?? 1200;
+  const redElo = redRow?.elo ?? 1200;
+  const expectedBlue = 1 / (1 + Math.pow(10, (redElo - blueElo) / 400));
+  const actualBlue = winner === "blue" ? 1 : winner === "red" ? 0 : 0.5;
+  const deltaBlue = Math.round(32 * (actualBlue - expectedBlue));
+
+  if (body.blueFleetId) {
+    const col = winner === "blue" ? "wins = wins + 1, " : winner === "red" ? "losses = losses + 1, " : "";
+    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = elo + ? WHERE id = ?`)
+      .bind(deltaBlue, body.blueFleetId)
       .run();
   }
-  if (body.redFleetId && winner !== "draw") {
-    const col = winner === "red" ? "wins" : "losses";
-    await c.env.DB.prepare(`UPDATE fleets SET ${col} = ${col} + 1 WHERE id = ?`)
-      .bind(body.redFleetId)
+  if (body.redFleetId) {
+    const col = winner === "red" ? "wins = wins + 1, " : winner === "blue" ? "losses = losses + 1, " : "";
+    await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = elo - ? WHERE id = ?`)
+      .bind(deltaBlue, body.redFleetId)
       .run();
   }
 

@@ -61,7 +61,16 @@ interface BrainVersion {
   label: string;
   script: string;
   complexity: string;
+  elo: number;
+  wins: number;
+  losses: number;
+  draws: number;
   createdAt: number;
+}
+
+function calcEloDelta(myElo: number, oppElo: number, score: number): number {
+  const expected = 1 / (1 + Math.pow(10, (oppElo - myElo) / 400));
+  return Math.round(32 * (score - expected));
 }
 
 const THEME_STORAGE_KEY = "spaceships-theme";
@@ -80,6 +89,10 @@ function loadBrainHistory(
     label: fallbackLabel,
     script: fallbackScript,
     complexity: initialComplexity,
+    elo: 1200,
+    wins: 0,
+    losses: 0,
+    draws: 0,
     createdAt: Date.now(),
   };
   if (typeof window === "undefined") {
@@ -93,11 +106,17 @@ function loadBrainHistory(
         activeVersion?: number;
       };
       if (Array.isArray(parsed.versions) && parsed.versions.length > 0) {
+        const hydrated = parsed.versions.map((v) => ({
+          ...v,
+          elo: typeof v.elo === "number" ? v.elo : 1200,
+          wins: typeof v.wins === "number" ? v.wins : 0,
+          losses: typeof v.losses === "number" ? v.losses : 0,
+          draws: typeof v.draws === "number" ? v.draws : 0,
+        }));
         return {
-          versions: parsed.versions,
+          versions: hydrated,
           activeVersion:
-            parsed.activeVersion ??
-            parsed.versions[parsed.versions.length - 1].version,
+            parsed.activeVersion ?? hydrated[hydrated.length - 1].version,
         };
       }
     }
@@ -319,6 +338,10 @@ export function App() {
               label: label.slice(0, 48),
               script,
               complexity,
+              elo: 1200,
+              wins: 0,
+              losses: 0,
+              draws: 0,
               createdAt: Date.now(),
             },
           ];
@@ -340,6 +363,10 @@ export function App() {
               label: label.slice(0, 48),
               script,
               complexity,
+              elo: 1200,
+              wins: 0,
+              losses: 0,
+              draws: 0,
               createdAt: Date.now(),
             },
           ];
@@ -541,6 +568,42 @@ export function App() {
         draws: prev.draws + (summary.winner === "draw" ? 1 : 0),
       }));
 
+      // Update per-brain ELO ratings for active Blue & Red brain versions
+      const activeBlueElo =
+        blueVersions.find((v) => v.version === blueVersionNum)?.elo ?? 1200;
+      const activeRedElo =
+        redVersions.find((v) => v.version === redVersionNum)?.elo ?? 1200;
+      const blueScore =
+        summary.winner === "blue" ? 1 : summary.winner === "red" ? 0 : 0.5;
+      const delta = calcEloDelta(activeBlueElo, activeRedElo, blueScore);
+
+      setBlueVersions((prev) =>
+        prev.map((v) =>
+          v.version === blueVersionNum
+            ? {
+                ...v,
+                elo: v.elo + delta,
+                wins: v.wins + (summary.winner === "blue" ? 1 : 0),
+                losses: v.losses + (summary.winner === "red" ? 1 : 0),
+                draws: v.draws + (summary.winner === "draw" ? 1 : 0),
+              }
+            : v,
+        ),
+      );
+      setRedVersions((prev) =>
+        prev.map((v) =>
+          v.version === redVersionNum
+            ? {
+                ...v,
+                elo: v.elo - delta,
+                wins: v.wins + (summary.winner === "red" ? 1 : 0),
+                losses: v.losses + (summary.winner === "blue" ? 1 : 0),
+                draws: v.draws + (summary.winner === "draw" ? 1 : 0),
+              }
+            : v,
+        ),
+      );
+
       void recordMatch({
         blueFleetId: activeFleetId,
         redFleetId: opponentFleetId,
@@ -568,6 +631,10 @@ export function App() {
     roomInfo,
     blueScript,
     redScript,
+    blueVersions,
+    redVersions,
+    blueVersionNum,
+    redVersionNum,
   ]);
 
   const handleStartOrToggle = () => {
@@ -731,6 +798,22 @@ export function App() {
     setSnapshot(simRef.current.getSnapshot());
   };
 
+  const activeBlueBrain = useMemo(
+    () => blueVersions.find((v) => v.version === blueVersionNum),
+    [blueVersions, blueVersionNum],
+  );
+  const activeRedBrain = useMemo(
+    () => redVersions.find((v) => v.version === redVersionNum),
+    [redVersions, redVersionNum],
+  );
+
+  const brainLeaderboard = useMemo(() => {
+    return [
+      ...blueVersions.map((v) => ({ ...v, team: "blue" as const })),
+      ...redVersions.map((v) => ({ ...v, team: "red" as const })),
+    ].sort((a, b) => b.elo - a.elo || b.wins - a.wins);
+  }, [blueVersions, redVersions]);
+
   const selectedShip = useMemo(
     () => snapshot.ships.find((s) => s.id === selectedShipId) ?? null,
     [snapshot.ships, selectedShipId],
@@ -865,6 +948,9 @@ export function App() {
                     >
                       <History className="w-2.5 h-2.5" />
                       <span>v{blueVersionNum}</span>
+                      <span className="opacity-70">
+                        · {activeBlueBrain?.elo ?? 1200}
+                      </span>
                     </button>
                     <span className="font-mono-code">
                       {snapshot.blueStats.combatantsAlive}c·
@@ -874,8 +960,8 @@ export function App() {
                   <span className="text-neutral-300 dark:text-neutral-700">
                     vs
                   </span>
-                  <div className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
-                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                  <div className="inline-flex items-center gap-1.5 font-medium text-red-600 dark:text-red-400">
+                    <span className="w-2 h-2 rounded-full bg-red-500" />
                     <span className="truncate max-w-[110px]">
                       {opponentName}
                     </span>
@@ -886,11 +972,14 @@ export function App() {
                           cur === "red" ? null : "red",
                         )
                       }
-                      title="Switch T brain version"
-                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-300 font-mono-code text-[11px] transition-colors cursor-pointer"
+                      title="Switch Red brain version"
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-300 font-mono-code text-[11px] transition-colors cursor-pointer"
                     >
                       <History className="w-2.5 h-2.5" />
                       <span>v{redVersionNum}</span>
+                      <span className="opacity-70">
+                        · {activeRedBrain?.elo ?? 1200}
+                      </span>
                     </button>
                     <span className="font-mono-code">
                       {snapshot.redStats.combatantsAlive}c·
@@ -904,8 +993,8 @@ export function App() {
                       <div className="px-2 py-1 flex items-center justify-between text-[11px] font-mono-code text-neutral-400">
                         <span>
                           {versionMenuTeam === "blue"
-                            ? "CT Brain Versions"
-                            : "T Brain Versions"}
+                            ? "Blue Brain Versions"
+                            : "Red Brain Versions"}
                         </span>
                         <button
                           type="button"
@@ -943,9 +1032,12 @@ export function App() {
                                 <div className="min-w-0">
                                   <div className="font-mono-code font-semibold">
                                     v{v.version}{" "}
-                                    <span className="font-sans font-normal opacity-80">
-                                      · {v.label}
+                                    <span className="font-normal opacity-80">
+                                      ({v.elo} ELO · {v.wins}W-{v.losses}L)
                                     </span>
+                                  </div>
+                                  <div className="text-[11px] opacity-75 truncate">
+                                    {v.label}
                                   </div>
                                 </div>
                                 <span className="font-mono-code text-[10px] opacity-70 shrink-0">
@@ -1064,7 +1156,7 @@ export function App() {
                       className={`font-semibold ${
                         selectedShip.team === "blue"
                           ? "text-sky-600 dark:text-sky-400"
-                          : "text-amber-600 dark:text-amber-400"
+                          : "text-red-600 dark:text-red-400"
                       }`}
                     >
                       {selectedShip.name}
@@ -1127,11 +1219,11 @@ export function App() {
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400 font-mono-code flex flex-wrap gap-x-3 gap-y-1">
                       <span>
-                        CT dmg {snapshot.summary.blue.damageDealt} · tx{" "}
+                        Blue dmg {snapshot.summary.blue.damageDealt} · tx{" "}
                         {snapshot.summary.blue.transmissionsSent}
                       </span>
                       <span>
-                        T dmg {snapshot.summary.red.damageDealt} · tx{" "}
+                        Red dmg {snapshot.summary.red.damageDealt} · tx{" "}
                         {snapshot.summary.red.transmissionsSent}
                       </span>
                     </div>
@@ -1387,9 +1479,50 @@ export function App() {
             </div>
           )}
 
-          {/* TAB 3: Opponents (Computer Base SafeScripts, Local LLM Rival, PvP) */}
+          {/* TAB 3: Brain ELO Scoreboard & Opponents */}
           {tab === "opponents" && (
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* Brain ELO Scoreboard */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
+                  Brain ELO Scoreboard
+                </div>
+                <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
+                  {brainLeaderboard.slice(0, 8).map((b, idx) => (
+                    <button
+                      key={`${b.team}-${b.version}`}
+                      type="button"
+                      onClick={() => restoreBrainVersion(b.team, b)}
+                      className="w-full px-3 py-2 text-left hover:bg-neutral-50 dark:hover:bg-neutral-900/60 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono-code text-[11px] text-neutral-400 w-4">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            b.team === "blue" ? "bg-sky-500" : "bg-red-500"
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">
+                            {b.team === "blue" ? "Blue" : "Red"} v{b.version} ·{" "}
+                            {b.label}
+                          </div>
+                          <div className="font-mono-code text-[10px] text-neutral-400">
+                            {b.wins}W–{b.losses}L
+                            {b.draws > 0 ? `–${b.draws}D` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="font-mono-code text-xs font-semibold shrink-0">
+                        {b.elo}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-2">
                 <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
                   vs Local LLM Rival (API)
@@ -1523,13 +1656,12 @@ export function App() {
                             </div>
                           </div>
                           <div className="text-right shrink-0 font-mono-code text-xs">
-                            <span className="text-emerald-600 dark:text-emerald-400">
-                              {fleet.wins}W
-                            </span>
-                            <span className="text-neutral-400"> / </span>
-                            <span className="text-rose-500">
-                              {fleet.losses}L
-                            </span>
+                            <div className="font-semibold">
+                              {fleet.elo ?? 1200} ELO
+                            </div>
+                            <div className="text-[10px] text-neutral-400">
+                              {fleet.wins}W / {fleet.losses}L
+                            </div>
                           </div>
                         </button>
                       );

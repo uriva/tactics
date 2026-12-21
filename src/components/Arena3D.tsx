@@ -538,7 +538,7 @@ export function Arena3D({
     scene.add(sensorRing);
 
     const blueColor = 0x38bdf8;
-    const redColor = 0xf59e0b;
+    const redColor = 0xef4444;
 
     const unitEntries = new Map<
       string,
@@ -560,7 +560,7 @@ export function Arena3D({
     const tracerGeo = new THREE.CylinderGeometry(1.4, 1.4, 28, 6);
     tracerGeo.rotateX(Math.PI / 2);
     const blueTracerMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
-    const redTracerMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+    const redTracerMat = new THREE.MeshBasicMaterial({ color: 0xfca5a5 });
     const blastGeo = new THREE.SphereGeometry(1, 18, 14);
 
     // Tilted 3D RTS camera on Earth (looking south-to-north at ~52 deg tilt)
@@ -679,7 +679,7 @@ export function Arena3D({
       if (existing) return existing;
 
       const color = unit.team === "blue" ? blueColor : redColor;
-      const helmetColor = unit.team === "blue" ? 0x0c4a6e : 0x78350f;
+      const helmetColor = unit.team === "blue" ? 0x0c4a6e : 0x7f1d1d;
 
       let group: THREE.Group;
       let rotors: THREE.Mesh[] = [];
@@ -859,7 +859,7 @@ export function Arena3D({
               ? 0xf97316
               : exp.team === "blue"
                 ? 0xbae6fd
-                : 0xfde68a,
+                : 0xfca5a5,
             transparent: true,
             opacity: (1 - t) * (exp.isBlast ? 0.65 : 0.75),
           });
