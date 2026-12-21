@@ -1476,16 +1476,26 @@ export function Arena3D({
               entry.group.visible = false;
               entry.corpseDecal.visible = false;
             } else {
-              // Shot-down FPV drone wreckage resting tilted on the local terrain (rotors stopped, beacon off)
+              // Shot-down FPV drone tumbles ballistically to the ground, then rests tilted as wreckage
               entry.group.visible = true;
               const tiltSign = unit.index % 2 === 0 ? 1 : -1;
               const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
-              entry.group.position.set(unit.pos[0], groundZ + 3.2, unit.pos[1]);
-              entry.group.rotation.set(
-                0.42 * tiltSign,
-                Math.atan2(unit.heading[0], unit.heading[1]) + tiltSign * 0.5,
-                0.35 * tiltSign,
+              const isFalling = unit.altitude > groundZ + 4.5;
+              entry.group.position.set(
+                unit.pos[0],
+                Math.max(groundZ + 3.2, unit.altitude),
+                unit.pos[1],
               );
+              if (isFalling) {
+                entry.group.rotation.x += dt * 7.5 * tiltSign;
+                entry.group.rotation.z += dt * 9.5 * tiltSign;
+              } else {
+                entry.group.rotation.set(
+                  0.42 * tiltSign,
+                  Math.atan2(unit.heading[0], unit.heading[1]) + tiltSign * 0.5,
+                  0.35 * tiltSign,
+                );
+              }
               if (entry.droneBeacon) entry.droneBeacon.visible = false;
               entry.corpseDecal.visible = false;
             }

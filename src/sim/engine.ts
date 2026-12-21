@@ -1246,9 +1246,37 @@ export class BattleSimulation {
     this.elapsed += dt;
     this.aiAccum += dt;
 
-    // 1. Update combatants & suicide drones
+    // 1. Update combatants & suicide drones (plus ballistic crash fall for shot-down drones!)
     for (const unit of this.ships) {
-      if (!unit.alive) continue;
+      if (!unit.alive) {
+        if (unit.role === "drone" && !unit.detonated) {
+          const crashGround = this.getGroundHeight(unit.pos[0], unit.pos[1]) + 3.2;
+          if (unit.altitude > crashGround) {
+            unit.vz -= 420 * dt;
+            const airDrag = Math.exp(-1.1 * dt);
+            unit.vel[0] *= airDrag;
+            unit.vel[1] *= airDrag;
+            unit.pos[0] += unit.vel[0] * dt;
+            unit.pos[1] += unit.vel[1] * dt;
+            unit.altitude += unit.vz * dt;
+            if (unit.altitude <= crashGround) {
+              unit.altitude = crashGround;
+              unit.vel = [0, 0];
+              unit.vz = 0;
+              this.explosions.push({
+                id: `crash-${this.nextId++}`,
+                pos: [unit.pos[0], unit.pos[1]],
+                altitude: crashGround + 4,
+                team: unit.team,
+                age: 0,
+                maxAge: 0.32,
+                scale: 22,
+              });
+            }
+          }
+        }
+        continue;
+      }
 
       const isDrone = unit.role === "drone";
       const isMovingIntent = vecLen(unit.thrust) > 0.1;
