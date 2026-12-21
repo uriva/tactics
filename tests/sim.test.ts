@@ -54,21 +54,37 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
 
     const snap = sim.getSnapshot();
     expect(snap.tick).toBeGreaterThanOrEqual(30);
+    expect(snap.structures.length).toBeGreaterThanOrEqual(15);
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
-    // Every living ship must stay within the spherical container
+    // Every living ship must stay within the spherical container and outside every asteroid
     for (const ship of snap.ships) {
       const r = Math.hypot(ship.pos[0], ship.pos[1], ship.pos[2]);
       expect(r).toBeLessThanOrEqual(ARENA_RADIUS + 0.01);
+      for (const ast of snap.structures) {
+        const d = Math.hypot(
+          ship.pos[0] - ast.pos[0],
+          ship.pos[1] - ast.pos[1],
+          ship.pos[2] - ast.pos[2],
+        );
+        expect(d).toBeGreaterThanOrEqual(ast.radius + ship.radius - 0.1);
+      }
     }
 
-    // Ships should have engaged with weapons or radio transmissions
+    // Ships should have engaged with weapons or radio transmissions (run longer if needed to cross R=1200)
+    for (let i = 0; i < 40; i++) {
+      await sim.runAiTick();
+      for (let f = 0; f < 4; f++) {
+        sim.stepFrame(0.025, false);
+      }
+    }
+    const later = sim.getSnapshot();
     const totalActivity =
-      snap.blueStats.shotsFired +
-      snap.redStats.shotsFired +
-      snap.blueStats.transmissionsSent +
-      snap.redStats.transmissionsSent;
+      later.blueStats.shotsFired +
+      later.redStats.shotsFired +
+      later.blueStats.transmissionsSent +
+      later.redStats.transmissionsSent;
     expect(totalActivity).toBeGreaterThan(0);
   });
 });

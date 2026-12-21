@@ -98,6 +98,15 @@ export interface BattleSummary {
   }>;
 }
 
+export interface ArenaStructure {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "asteroid";
+  readonly pos: Vec3;
+  readonly radius: number;
+  readonly seed: number;
+}
+
 export interface BattleSnapshot {
   status: "idle" | "running" | "paused" | "finished";
   round: number;
@@ -105,6 +114,7 @@ export interface BattleSnapshot {
   duration: number;
   tick: number;
   arenaRadius: number;
+  structures: ArenaStructure[];
   ships: ShipState[];
   projectiles: ProjectileState[];
   explosions: ExplosionEffect[];

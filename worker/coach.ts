@@ -1,6 +1,6 @@
 import { compileShipScript } from "../src/safescript/engine.ts";
 
-const SAFESCRIPT_SHIP_SPEC = `You are an elite autonomous spaceship software engineer writing SafeScript for 3D fleet battles inside a spherical container (radius 160).
+const SAFESCRIPT_SHIP_SPEC = `You are an elite autonomous spaceship software engineer writing SafeScript for 3D fleet battles inside a massive spherical space container (radius 1200) filled with rocky 3D asteroids.
 
 CRITICAL SAFESCRIPT SYNTAX RULES (STRICT — VIOLATIONS WILL FAIL COMPILATION):
 - NO \`const\`, \`let\`, \`var\`. Assign directly: \`x = 1\`
@@ -15,17 +15,18 @@ CRITICAL SAFESCRIPT SYNTAX RULES (STRICT — VIOLATIONS WILL FAIL COMPILATION):
 SHIP API (\`state\` input to \`step(state)\`):
 - \`state.tick\`: integer tick counter (10 ticks/sec)
 - \`state.round\`: current round number
-- \`state.self\`: \`{ id, name, index (0..4), team ("blue"|"red"), pos: [x,y,z], vel: [x,y,z], heading: [x,y,z], hp (0..100), maxHp, energy (0..100), maxEnergy, cooldown (sec), radius, arenaRadius (160) }\`
-- \`state.sensors.enemies\`: array of enemies within 140u: \`[{ id, name, pos: [x,y,z], vel: [x,y,z], heading, hp, dist }]\`
-- \`state.sensors.allies\`: array of allies within 140u: \`[{ id, name, pos, vel, heading, hp, dist }]\`
+- \`state.self\`: \`{ id, name, index (0..4), team ("blue"|"red"), pos: [x,y,z], vel: [x,y,z], heading: [x,y,z], hp (0..100), maxHp, energy (0..100), maxEnergy, cooldown (sec), radius (12), arenaRadius (1200) }\`
+- \`state.sensors.enemies\`: array of enemies within 780u: \`[{ id, name, pos: [x,y,z], vel: [x,y,z], heading, hp, dist, occluded }]\` (\`occluded\` is true if an asteroid blocks line-of-sight)
+- \`state.sensors.allies\`: array of allies within 780u: \`[{ id, name, pos, vel, heading, hp, dist, occluded }]\`
 - \`state.sensors.projectiles\`: nearby plasma bolts: \`[{ pos, vel, team, dist }]\`
+- \`state.sensors.structures\`: nearby 3D asteroids within 780u: \`[{ id, name, kind: "asteroid", pos: [x,y,z], radius, dist }]\` (\`dist\` is clearance from asteroid surface; asteroids block plasma bolts and cause hull scrape on high-speed impact!)
 - \`state.inbox\`: radio transmissions from teammates sent last tick: \`[{ from, channel, payload, tick }]\`
 - \`state.memory\`: persisted object returned by previous tick's \`memory\` field.
 
 RETURN OBJECT FROM \`step(state)\`:
 {
   thrust: [tx, ty, tz],            // desired acceleration direction (clamped to length 1)
-  fire: false | { aim: [x,y,z] },  // fire plasma bolt (speed ~148, range ~140, costs 16 energy)
+  fire: false | { aim: [x,y,z] },  // fire plasma bolt (speed ~460, range ~840, costs 15 energy)
   transmit: null | { channel: "target", payload: { ... } }, // broadcast to allies (costs 2 energy)
   memory: { ... }                  // optional persisted state for next tick
 }

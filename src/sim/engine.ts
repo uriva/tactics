@@ -4,6 +4,7 @@ import {
   type CompiledShipScript,
 } from "../safescript/engine.ts";
 import type {
+  ArenaStructure,
   BattleSnapshot,
   BattleSummary,
   ExplosionEffect,
@@ -16,26 +17,26 @@ import type {
   Vec3,
 } from "./types.ts";
 
-export const ARENA_RADIUS = 160;
-export const SENSOR_RANGE = 140;
+export const ARENA_RADIUS = 1200;
+export const SENSOR_RANGE = 780;
 export const SHIPS_PER_TEAM = 5;
-export const ROUND_DURATION_SEC = 75;
+export const ROUND_DURATION_SEC = 90;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
 
-const MAX_SPEED = 48;
-const MAX_ACCEL = 58;
-const DRAG = 0.42;
-const SHIP_RADIUS = 3.2;
+const MAX_SPEED = 165;
+const MAX_ACCEL = 185;
+const DRAG = 0.35;
+const SHIP_RADIUS = 12;
 const SHIP_MAX_HP = 100;
 const SHIP_MAX_ENERGY = 100;
 const ENERGY_REGEN = 28;
-const FIRE_ENERGY_COST = 16;
-const FIRE_COOLDOWN = 0.42;
+const FIRE_ENERGY_COST = 15;
+const FIRE_COOLDOWN = 0.4;
 const TX_ENERGY_COST = 2;
-const PROJECTILE_SPEED = 148;
+const PROJECTILE_SPEED = 460;
 const PROJECTILE_DAMAGE = 14;
-const PROJECTILE_MAX_AGE = 1.35;
-const TRAIL_LENGTH = 18;
+const PROJECTILE_MAX_AGE = 2.0;
+const TRAIL_LENGTH = 22;
 
 const vecLen = (v: Vec3): number => Math.hypot(v[0], v[1], v[2]);
 
@@ -85,19 +86,129 @@ const sanitizePayload = (raw: unknown): unknown => {
   }
 };
 
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function createArenaStructures(): ArenaStructure[] {
+  // Deterministic rocky asteroid field inside the R=1200 spherical container.
+  // Symmetrically mirrored pairs keep spawns fair while filling 3D space with cover & routes.
+  const rand = seededRandom(42019);
+  const asteroids: ArenaStructure[] = [
+    {
+      id: "ast-0",
+      name: "Titan Rock",
+      kind: "asteroid",
+      pos: [0, 0, 0],
+      radius: 118,
+      seed: 101,
+    },
+  ];
+
+  const spawnPoints: Vec3[] = [
+    [-620, 0, 0],
+    [620, 0, 0],
+  ];
+
+  let idx = 1;
+  for (let pair = 0; pair < 14; pair++) {
+    // Power-law-like radius distribution: mostly medium cover rocks, a few huge boulders
+    const u = rand();
+    const radius = Math.round(36 + Math.pow(u, 2.2) * 86);
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const r = 240 + rand() * (ARENA_RADIUS - radius - 340);
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const x = Math.round(r * Math.sin(phi) * Math.cos(theta));
+      const y = Math.round(r * Math.cos(phi));
+      const z = Math.round(r * Math.sin(phi) * Math.sin(theta));
+      const p1: Vec3 = [x, y, z];
+      const p2: Vec3 = [-x, -y, -z];
+
+      const clearOfSpawns = spawnPoints.every(
+        (sp) =>
+          Math.hypot(p1[0] - sp[0], p1[1] - sp[1], p1[2] - sp[2]) >
+            radius + 170 &&
+          Math.hypot(p2[0] - sp[0], p2[1] - sp[1], p2[2] - sp[2]) >
+            radius + 170,
+      );
+      if (!clearOfSpawns) continue;
+
+      const clearOfOthers = asteroids.every(
+        (a) =>
+          Math.hypot(p1[0] - a.pos[0], p1[1] - a.pos[1], p1[2] - a.pos[2]) >
+            radius + a.radius + 75 &&
+          Math.hypot(p2[0] - a.pos[0], p2[1] - a.pos[1], p2[2] - a.pos[2]) >
+            radius + a.radius + 75,
+      );
+      if (!clearOfOthers) continue;
+
+      if (Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]) < radius * 2 + 80) {
+        continue;
+      }
+
+      asteroids.push({
+        id: `ast-${idx}`,
+        name: `Asteroid-${String(idx).padStart(2, "0")}`,
+        kind: "asteroid",
+        pos: p1,
+        radius,
+        seed: 200 + idx * 37,
+      });
+      idx += 1;
+      asteroids.push({
+        id: `ast-${idx}`,
+        name: `Asteroid-${String(idx).padStart(2, "0")}`,
+        kind: "asteroid",
+        pos: p2,
+        radius,
+        seed: 200 + idx * 37,
+      });
+      idx += 1;
+      break;
+    }
+  }
+
+  return asteroids;
+}
+
+function segmentHitsSphere(a: Vec3, b: Vec3, center: Vec3, radius: number): boolean {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const abLenSq = abx * abx + aby * aby + abz * abz;
+  if (abLenSq < 1e-6) return false;
+  const acx = center[0] - a[0];
+  const acy = center[1] - a[1];
+  const acz = center[2] - a[2];
+  const t = Math.max(0, Math.min(1, (acx * abx + acy * aby + acz * abz) / abLenSq));
+  const px = a[0] + abx * t;
+  const py = a[1] + aby * t;
+  const pz = a[2] + abz * t;
+  const dx = px - center[0];
+  const dy = py - center[1];
+  const dz = pz - center[2];
+  return dx * dx + dy * dy + dz * dz <= radius * radius;
+}
+
 function spawnTeamShips(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
   const prefix = team === "blue" ? "Alpha" : "Omega";
   const offsets: Vec3[] = [
     [0, 0, 0],
-    [0, 26, 22],
-    [0, -26, 22],
-    [0, 22, -26],
-    [0, -22, -26],
+    [0, 88, 72],
+    [0, -88, 72],
+    [0, 72, -88],
+    [0, -72, -88],
   ];
 
   return offsets.map((off, index) => {
-    const pos: Vec3 = [sign * 92 + off[0], off[1], off[2]];
+    const pos: Vec3 = [sign * 620 + off[0], off[1], off[2]];
     const heading: Vec3 = [-sign, 0, 0];
     return {
       id: `${team}-${index + 1}`,
@@ -105,7 +216,7 @@ function spawnTeamShips(team: TeamId): ShipState[] {
       index,
       team,
       pos,
-      vel: [-sign * 8, 0, 0],
+      vel: [-sign * 28, 0, 0],
       heading,
       thrust: [0, 0, 0],
       hp: SHIP_MAX_HP,
@@ -139,6 +250,7 @@ export class BattleSimulation {
   private aiBusy = false;
   private nextId = 1;
 
+  structures: ArenaStructure[] = createArenaStructures();
   ships: ShipState[] = [];
   projectiles: ProjectileState[] = [];
   explosions: ExplosionEffect[] = [];
@@ -258,6 +370,44 @@ export class BattleSimulation {
         }
       }
 
+      // 3D structure collision & rebound
+      for (const st of this.structures) {
+        const dx = ship.pos[0] - st.pos[0];
+        const dy = ship.pos[1] - st.pos[1];
+        const dz = ship.pos[2] - st.pos[2];
+        const dist = Math.hypot(dx, dy, dz);
+        const minDist = st.radius + ship.radius;
+        if (dist < minDist) {
+          const n: Vec3 =
+            dist > 1e-4 ? [dx / dist, dy / dist, dz / dist] : [1, 0, 0];
+          ship.pos = [
+            st.pos[0] + n[0] * minDist,
+            st.pos[1] + n[1] * minDist,
+            st.pos[2] + n[2] * minDist,
+          ];
+          const intoWall =
+            ship.vel[0] * n[0] + ship.vel[1] * n[1] + ship.vel[2] * n[2];
+          if (intoWall < 0) {
+            const bounce = 1.45 * intoWall;
+            ship.vel[0] -= bounce * n[0];
+            ship.vel[1] -= bounce * n[1];
+            ship.vel[2] -= bounce * n[2];
+            // High-speed hull scrape against asteroid
+            if (-intoWall > 55) {
+              ship.hp = Math.max(1, ship.hp - 3);
+              this.explosions.push({
+                id: `exp-${this.nextId++}`,
+                pos: [ship.pos[0], ship.pos[1], ship.pos[2]],
+                team: ship.team,
+                age: 0,
+                maxAge: 0.25,
+                scale: 16,
+              });
+            }
+          }
+        }
+      }
+
       const speed = vecLen(ship.vel);
       if (speed > 0.5) {
         ship.heading = [
@@ -275,7 +425,7 @@ export class BattleSimulation {
             ship.pos[0] - last[0],
             ship.pos[1] - last[1],
             ship.pos[2] - last[2],
-          ) > 2.2
+          ) > 14
         ) {
           ship.trail.push([ship.pos[0], ship.pos[1], ship.pos[2]]);
           if (ship.trail.length > TRAIL_LENGTH) ship.trail.shift();
@@ -295,6 +445,29 @@ export class BattleSimulation {
 
       if (vecLen(p.pos) > ARENA_RADIUS) continue;
 
+      // Projectiles are blocked by 3D structures (real tactical cover)
+      let blockedByStructure = false;
+      for (const st of this.structures) {
+        const d = Math.hypot(
+          p.pos[0] - st.pos[0],
+          p.pos[1] - st.pos[1],
+          p.pos[2] - st.pos[2],
+        );
+        if (d <= st.radius + 3.0) {
+          blockedByStructure = true;
+          this.explosions.push({
+            id: `exp-${this.nextId++}`,
+            pos: [p.pos[0], p.pos[1], p.pos[2]],
+            team: p.team,
+            age: 0,
+            maxAge: 0.22,
+            scale: 12,
+          });
+          break;
+        }
+      }
+      if (blockedByStructure) continue;
+
       let hit = false;
       for (const ship of this.ships) {
         if (!ship.alive || ship.team === p.team) continue;
@@ -303,7 +476,7 @@ export class BattleSimulation {
           ship.pos[1] - p.pos[1],
           ship.pos[2] - p.pos[2],
         );
-        if (d <= ship.radius + 1.8) {
+        if (d <= ship.radius + 7.5) {
           hit = true;
           ship.hp = Math.max(0, ship.hp - PROJECTILE_DAMAGE);
           const owner = this.ships.find((s) => s.id === p.ownerId);
@@ -316,8 +489,8 @@ export class BattleSimulation {
             pos: [p.pos[0], p.pos[1], p.pos[2]],
             team: p.team,
             age: 0,
-            maxAge: ship.hp <= 0 ? 0.85 : 0.28,
-            scale: ship.hp <= 0 ? 14 : 4.2,
+            maxAge: ship.hp <= 0 ? 0.9 : 0.3,
+            scale: ship.hp <= 0 ? 56 : 16,
           });
 
           if (ship.hp <= 0) {
@@ -392,6 +565,9 @@ export class BattleSimulation {
             other.pos[2] - ship.pos[2],
           );
           if (dist > SENSOR_RANGE) continue;
+          const occluded = this.structures.some((st) =>
+            segmentHitsSphere(ship.pos, other.pos, st.pos, st.radius),
+          );
           const entry = {
             id: other.id,
             name: other.name,
@@ -400,6 +576,7 @@ export class BattleSimulation {
             heading: [other.heading[0], other.heading[1], other.heading[2]],
             hp: other.hp,
             dist,
+            occluded,
           };
           if (other.team === ship.team) allies.push(entry);
           else enemies.push(entry);
@@ -433,6 +610,24 @@ export class BattleSimulation {
         ship.lastSensorEnemies = enemies.length;
         ship.lastInboxCount = inbox.length;
 
+        const sensedStructures = this.structures
+          .map((st) => {
+            const centerDist = Math.hypot(
+              st.pos[0] - ship.pos[0],
+              st.pos[1] - ship.pos[1],
+              st.pos[2] - ship.pos[2],
+            );
+            return {
+              id: st.id,
+              name: st.name,
+              kind: st.kind,
+              pos: [st.pos[0], st.pos[1], st.pos[2]],
+              radius: st.radius,
+              dist: Math.max(0, centerDist - st.radius),
+            };
+          })
+          .filter((st) => st.dist <= SENSOR_RANGE);
+
         const stateInput = {
           tick: this.tick,
           round: this.round,
@@ -456,6 +651,7 @@ export class BattleSimulation {
             enemies,
             allies,
             projectiles: sensedProjectiles,
+            structures: sensedStructures,
           },
           inbox,
           memory: ship.memory,
@@ -633,6 +829,7 @@ export class BattleSimulation {
       duration: ROUND_DURATION_SEC,
       tick: this.tick,
       arenaRadius: ARENA_RADIUS,
+      structures: this.structures,
       ships: this.ships,
       projectiles: this.projectiles,
       explosions: this.explosions,

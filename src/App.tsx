@@ -56,7 +56,7 @@ interface ChatMessage {
 }
 
 const THEME_STORAGE_KEY = "spaceships-theme";
-const GUEST_FLEET_KEY = "spaceships-guest-fleet-v1";
+const GUEST_FLEET_KEY = "spaceships-guest-fleet-v2";
 
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "dark";
@@ -94,10 +94,10 @@ function loadGuestFleet(): { name: string; script: string } {
 }
 
 const QUICK_PROMPTS = [
-  "Focus fire the lowest-HP enemy and broadcast its position every 4 ticks",
-  "Have ships 0 & 1 scout wide and relay enemy coords while 2-4 flank",
+  "Use nearby asteroids as cover when HP drops under 50 and broadcast SOS",
+  "Focus fire the lowest-HP clear-LOS enemy and relay coords every 4 ticks",
+  "Have ships 0 & 1 scout around the central asteroid while 2-4 flank wide",
   "Dodge incoming enemy projectiles perpendicular to their velocity",
-  "Kite at long range (~100u) and transmit an SOS when HP drops under 45",
 ];
 
 function formatTime(sec: number): string {

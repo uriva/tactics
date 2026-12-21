@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { ARENA_RADIUS, type BattleSimulation } from "../sim/engine.ts";
-import type { ShipState } from "../sim/types.ts";
+import type { ArenaStructure, ShipState } from "../sim/types.ts";
 
 interface Arena3DProps {
   simRef: React.RefObject<BattleSimulation>;
@@ -13,38 +13,112 @@ interface Arena3DProps {
 }
 
 function createShipGeometry(): THREE.BufferGeometry {
-  // Sleek delta-wing spacecraft pointing along +Z
-  const geom = new THREE.ConeGeometry(2.4, 8.2, 4);
+  // Sleek delta-wing spacecraft scaled for the R=1200 spherical arena
+  const geom = new THREE.ConeGeometry(9.5, 34, 4);
   geom.rotateX(Math.PI / 2);
-  geom.scale(1.25, 0.55, 1.0);
+  geom.scale(1.3, 0.52, 1.0);
   return geom;
 }
 
-function buildSphereCage(radius: number, color: number, opacity: number): THREE.Group {
+function createAsteroidGeometry(
+  radius: number,
+  seed: number,
+): THREE.BufferGeometry {
+  // Multi-octave displaced icosahedron for craggy rocky asteroids
+  const geo = new THREE.IcosahedronGeometry(radius, 3);
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+
+  const p1 = seed * 0.17;
+  const p2 = seed * 0.31;
+  const p3 = seed * 0.53;
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const dir = v.clone().normalize();
+    // Coarse lumpy shape + medium ridges + fine craters
+    const n1 =
+      Math.sin(dir.x * 2.3 + p1) *
+      Math.cos(dir.y * 2.1 + p2) *
+      Math.sin(dir.z * 2.4 + p3);
+    const n2 =
+      Math.sin(dir.x * 5.2 - p2) * Math.sin(dir.y * 4.8 + p3) +
+      Math.cos(dir.z * 5.6 + p1);
+    const n3 = Math.sin(dir.x * 11.0 + dir.y * 9.5 + dir.z * 10.2 + p2);
+    // Subtle crater indentation
+    const crater = Math.max(0, Math.sin(dir.x * 3.7 + p3) * Math.cos(dir.z * 3.3 - p1) - 0.55);
+
+    const disp = 1 + n1 * 0.16 + n2 * 0.045 + n3 * 0.02 - crater * 0.22;
+    v.copy(dir).multiplyScalar(radius * disp);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createNebulaTexture(
+  innerColor: string,
+  outerColor: string,
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 128);
+  grad.addColorStop(0, innerColor);
+  grad.addColorStop(0.45, outerColor);
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildTransparentSphere(radius: number): THREE.Group {
   const group = new THREE.Group();
-  const lineMat = new THREE.LineBasicMaterial({
-    color,
+
+  // Slightly transparent outer containment dome
+  const shellGeo = new THREE.SphereGeometry(radius, 48, 32);
+  const shellMat = new THREE.MeshPhongMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0c4a6e,
+    emissiveIntensity: 0.22,
+    specular: 0xbae6fd,
+    shininess: 60,
     transparent: true,
-    opacity,
+    opacity: 0.075,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(shellGeo, shellMat));
+
+  // Delicate latitude & longitude grid lines
+  const lineMat = new THREE.LineBasicMaterial({
+    color: 0x7dd3fc,
+    transparent: true,
+    opacity: 0.11,
   });
 
-  // 12 meridian circles
-  const segments = 72;
-  for (let i = 0; i < 12; i++) {
-    const phi = (i / 12) * Math.PI;
+  const segments = 96;
+  for (let i = 0; i < 16; i++) {
+    const phi = (i / 16) * Math.PI;
     const pts: THREE.Vector3[] = [];
     for (let s = 0; s <= segments; s++) {
       const theta = (s / segments) * Math.PI * 2;
-      const x = radius * Math.sin(theta) * Math.cos(phi);
-      const y = radius * Math.cos(theta);
-      const z = radius * Math.sin(theta) * Math.sin(phi);
-      pts.push(new THREE.Vector3(x, y, z));
+      pts.push(
+        new THREE.Vector3(
+          radius * Math.sin(theta) * Math.cos(phi),
+          radius * Math.cos(theta),
+          radius * Math.sin(theta) * Math.sin(phi),
+        ),
+      );
     }
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     group.add(new THREE.Line(geo, lineMat));
   }
 
-  // 5 latitude circles
   const latitudes = [-60, -30, 0, 30, 60];
   for (const deg of latitudes) {
     const rad = (deg * Math.PI) / 180;
@@ -59,26 +133,99 @@ function buildSphereCage(radius: number, color: number, opacity: number): THREE.
     const mat =
       deg === 0
         ? new THREE.LineBasicMaterial({
-            color,
+            color: 0xbae6fd,
             transparent: true,
-            opacity: Math.min(1, opacity * 1.9),
+            opacity: 0.22,
           })
         : lineMat;
     group.add(new THREE.Line(geo, mat));
   }
 
-  // Subtle translucent glass shell
-  const shellGeo = new THREE.SphereGeometry(radius, 36, 24);
-  const shellMat = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: opacity * 0.16,
-    side: THREE.BackSide,
-    depthWrite: false,
-  });
-  group.add(new THREE.Mesh(shellGeo, shellMat));
-
   return group;
+}
+
+function buildSpaceAtmosphere(scene: THREE.Scene): void {
+  // Multi-colored deep starfield
+  const starCount = 1600;
+  const positions = new Float32Array(starCount * 3);
+  const colors = new Float32Array(starCount * 3);
+  const palette = [
+    new THREE.Color(0xffffff),
+    new THREE.Color(0xbae6fd),
+    new THREE.Color(0xfde68a),
+    new THREE.Color(0xc7d2fe),
+    new THREE.Color(0xfecdd3),
+  ];
+
+  for (let i = 0; i < starCount; i++) {
+    const r = ARENA_RADIUS * 1.45 + Math.random() * 4200;
+    const u = Math.random();
+    const v = Math.random();
+    const theta = 2 * Math.PI * u;
+    const phi = Math.acos(2 * v - 1);
+    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    positions[i * 3 + 1] = r * Math.cos(phi);
+    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+    const c = palette[i % palette.length];
+    const brightness = 0.55 + Math.random() * 0.45;
+    colors[i * 3] = c.r * brightness;
+    colors[i * 3 + 1] = c.g * brightness;
+    colors[i * 3 + 2] = c.b * brightness;
+  }
+
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  starGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  const starMat = new THREE.PointsMaterial({
+    size: 8.5,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.85,
+    sizeAttenuation: true,
+  });
+  scene.add(new THREE.Points(starGeo, starMat));
+
+  // Subtle cosmic nebula clouds in the distant background
+  const nebulae: Array<{
+    pos: [number, number, number];
+    scale: number;
+    inner: string;
+    outer: string;
+  }> = [
+    {
+      pos: [-2400, 900, -2800],
+      scale: 3400,
+      inner: "rgba(56, 189, 248, 0.14)",
+      outer: "rgba(30, 58, 138, 0.05)",
+    },
+    {
+      pos: [2600, -750, -2200],
+      scale: 3200,
+      inner: "rgba(244, 63, 94, 0.11)",
+      outer: "rgba(88, 28, 135, 0.05)",
+    },
+    {
+      pos: [400, 1900, 2600],
+      scale: 2800,
+      inner: "rgba(99, 102, 241, 0.12)",
+      outer: "rgba(15, 23, 42, 0.03)",
+    },
+  ];
+
+  for (const n of nebulae) {
+    const tex = createNebulaTexture(n.inner, n.outer);
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(n.pos[0], n.pos[1], n.pos[2]);
+    sprite.scale.set(n.scale, n.scale, 1);
+    scene.add(sprite);
+  }
 }
 
 export function Arena3D({
@@ -92,13 +239,11 @@ export function Arena3D({
   const containerRef = useRef<HTMLDivElement>(null);
   const speedRef = useRef(speedMultiplier);
   const selectedRef = useRef(selectedShipId);
-  const themeRef = useRef(theme);
   const onSelectRef = useRef(onSelectShip);
   const onSyncRef = useRef(onFrameUiSync);
 
   speedRef.current = speedMultiplier;
   selectedRef.current = selectedShipId;
-  themeRef.current = theme;
   onSelectRef.current = onSelectShip;
   onSyncRef.current = onFrameUiSync;
 
@@ -107,14 +252,16 @@ export function Arena3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    const isDark = themeRef.current === "dark";
-    scene.background = new THREE.Color(isDark ? 0x09090b : 0xf8fafc);
+    // Always preserve a rich cosmic space atmosphere inside the 3D viewport
+    const bgHex = theme === "dark" ? 0x04060c : 0x090e1a;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, 0.000095);
 
     const camera = new THREE.PerspectiveCamera(
       46,
       container.clientWidth / Math.max(1, container.clientHeight),
-      1,
-      2000,
+      5,
+      14000,
     );
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -123,50 +270,57 @@ export function Arena3D({
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Lighting
-    const ambient = new THREE.AmbientLight(0xffffff, isDark ? 0.7 : 0.95);
-    scene.add(ambient);
-    const keyLight = new THREE.DirectionalLight(0xffffff, isDark ? 1.15 : 0.9);
-    keyLight.position.set(180, 240, 200);
-    scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
-    rimLight.position.set(-200, -140, -180);
+    // Space lighting: crisp warm solar key + cool cosmic rim + subtle bounce
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x1e1b4b, 0.55);
+    scene.add(hemi);
+    const sunLight = new THREE.DirectionalLight(0xfff5e4, 1.65);
+    sunLight.position.set(1800, 1400, 1600);
+    scene.add(sunLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.65);
+    rimLight.position.set(-1600, -1100, -1400);
     scene.add(rimLight);
 
-    // Spherical container
-    const sphereCage = buildSphereCage(
-      ARENA_RADIUS,
-      isDark ? 0xffffff : 0x0f172a,
-      isDark ? 0.13 : 0.12,
-    );
+    // Deep space stars & nebula atmosphere
+    buildSpaceAtmosphere(scene);
+
+    // 10x larger slightly transparent spherical container
+    const sphereCage = buildTransparentSphere(ARENA_RADIUS);
     scene.add(sphereCage);
 
-    // Subtle ambient starfield outside the container
-    const starPositions = new Float32Array(320 * 3);
-    for (let i = 0; i < 320; i++) {
-      const r = ARENA_RADIUS * 1.65 + Math.random() * 280;
-      const u = Math.random();
-      const v = Math.random();
-      const theta = 2 * Math.PI * u;
-      const phi = Math.acos(2 * v - 1);
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.cos(phi);
-      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    // Build rocky 3D asteroids from simulation structures
+    const asteroidMeshes: Array<{ mesh: THREE.Mesh; spin: [number, number] }> = [];
+    const buildAsteroids = (structures: ArenaStructure[]) => {
+      for (const st of structures) {
+        const geo = createAsteroidGeometry(st.radius, st.seed);
+        // Subtle stony mineral variation per asteroid
+        const shade = 0x3b3f4c + ((st.seed % 5) * 0x070708);
+        const mat = new THREE.MeshStandardMaterial({
+          color: shade,
+          roughness: 0.92,
+          metalness: 0.14,
+          flatShading: true,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(st.pos[0], st.pos[1], st.pos[2]);
+        scene.add(mesh);
+        asteroidMeshes.push({
+          mesh,
+          spin: [
+            ((st.seed % 7) - 3) * 0.015,
+            ((st.seed % 5) - 2) * 0.018,
+          ],
+        });
+      }
+    };
+
+    if (simRef.current) {
+      buildAsteroids(simRef.current.structures);
     }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    const starMat = new THREE.PointsMaterial({
-      color: isDark ? 0x71717a : 0x94a3b8,
-      size: 1.5,
-      transparent: true,
-      opacity: isDark ? 0.55 : 0.4,
-    });
-    scene.add(new THREE.Points(starGeo, starMat));
 
     // Shared geometries & materials
     const shipGeo = createShipGeometry();
-    const blueColor = isDark ? 0x38bdf8 : 0x2563eb;
-    const redColor = isDark ? 0xfb7185 : 0xe11d48;
+    const blueColor = 0x38bdf8;
+    const redColor = 0xfb7185;
 
     const shipMeshes = new Map<
       string,
@@ -182,17 +336,17 @@ export function Arena3D({
     scene.add(projGroup);
     scene.add(fxGroup);
 
-    const projGeo = new THREE.CylinderGeometry(0.45, 0.45, 5.2, 6);
+    const projGeo = new THREE.CylinderGeometry(1.8, 1.8, 22, 6);
     projGeo.rotateX(Math.PI / 2);
-    const blueProjMat = new THREE.MeshBasicMaterial({ color: blueColor });
-    const redProjMat = new THREE.MeshBasicMaterial({ color: redColor });
-    const pulseGeo = new THREE.RingGeometry(0.92, 1.0, 32);
+    const blueProjMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+    const redProjMat = new THREE.MeshBasicMaterial({ color: 0xfda4af });
+    const pulseGeo = new THREE.RingGeometry(0.94, 1.0, 36);
     const expGeo = new THREE.IcosahedronGeometry(1, 1);
 
-    // Orbital camera state
-    let yaw = 0.55;
-    let pitch = 0.28;
-    let radius = 385;
+    // Orbital camera state sized for R=1200 sphere
+    let yaw = 0.52;
+    let pitch = 0.26;
+    let radius = 2750;
     let isDragging = false;
     let pointerDownPos = { x: 0, y: 0 };
     let lastPos = { x: 0, y: 0 };
@@ -238,7 +392,6 @@ export function Arena3D({
         e.clientY - pointerDownPos.y,
       );
       if (moved < 5) {
-        // Click to inspect ship (read-only telemetry)
         const rect = renderer.domElement.getBoundingClientRect();
         pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -258,7 +411,7 @@ export function Arena3D({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      radius = Math.max(210, Math.min(620, radius + e.deltaY * 0.25));
+      radius = Math.max(650, Math.min(5200, radius + e.deltaY * 1.8));
       updateCamera();
     };
 
@@ -279,7 +432,6 @@ export function Arena3D({
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(container);
 
-    // Helper to ensure ship mesh exists
     const ensureShipMesh = (ship: ShipState) => {
       const existing = shipMeshes.get(ship.id);
       if (existing) return existing;
@@ -288,9 +440,9 @@ export function Arena3D({
       const mat = new THREE.MeshStandardMaterial({
         color,
         emissive: color,
-        emissiveIntensity: isDark ? 0.35 : 0.15,
-        roughness: 0.32,
-        metalness: 0.25,
+        emissiveIntensity: 0.45,
+        roughness: 0.28,
+        metalness: 0.35,
       });
       const mesh = new THREE.Mesh(shipGeo, mat);
       mesh.userData.shipId = ship.id;
@@ -300,17 +452,17 @@ export function Arena3D({
       const trailMat = new THREE.LineBasicMaterial({
         color,
         transparent: true,
-        opacity: isDark ? 0.55 : 0.45,
+        opacity: 0.6,
       });
       const trail = new THREE.Line(trailGeo, trailMat);
       scene.add(trail);
 
-      const ringGeo = new THREE.RingGeometry(5.2, 6.2, 24);
+      const ringGeo = new THREE.RingGeometry(24, 28, 28);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: isDark ? 0xffffff : 0x0a0a0a,
+        color: 0xffffff,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
       });
       const selectRing = new THREE.Mesh(ringGeo, ringMat);
       selectRing.visible = false;
@@ -331,6 +483,12 @@ export function Arena3D({
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
+      // Subtle slow tumble on asteroids
+      for (const a of asteroidMeshes) {
+        a.mesh.rotation.x += a.spin[0] * dt;
+        a.mesh.rotation.y += a.spin[1] * dt;
+      }
+
       const sim = simRef.current;
       if (sim) {
         const steps = speedRef.current;
@@ -340,13 +498,11 @@ export function Arena3D({
           }
         }
 
-        // Gentle orbital rotation when user hasn't grabbed the camera
         if (!isDragging && !userHasDragged) {
-          yaw += dt * 0.09;
+          yaw += dt * 0.075;
           updateCamera();
         }
 
-        // Sync ships
         for (const ship of sim.ships) {
           const entry = ensureShipMesh(ship);
           entry.mesh.visible = ship.alive;
@@ -380,7 +536,6 @@ export function Arena3D({
           }
         }
 
-        // Rebuild dynamic projectiles
         while (projGroup.children.length > 0) {
           projGroup.remove(projGroup.children[0]);
         }
@@ -399,7 +554,6 @@ export function Arena3D({
           projGroup.add(m);
         }
 
-        // Rebuild dynamic FX (radio pulses + explosions)
         while (fxGroup.children.length > 0) {
           const child = fxGroup.children[0] as THREE.Mesh;
           if (child.material instanceof THREE.Material) {
@@ -418,7 +572,7 @@ export function Arena3D({
           });
           const ring = new THREE.Mesh(pulseGeo, mat);
           ring.position.set(pulse.pos[0], pulse.pos[1], pulse.pos[2]);
-          const s = 4 + t * 44;
+          const s = 22 + t * 240;
           ring.scale.set(s, s, s);
           ring.lookAt(camera.position);
           fxGroup.add(ring);
@@ -434,7 +588,7 @@ export function Arena3D({
           });
           const sphere = new THREE.Mesh(expGeo, mat);
           sphere.position.set(exp.pos[0], exp.pos[1], exp.pos[2]);
-          const s = 1 + t * exp.scale;
+          const s = 4 + t * exp.scale;
           sphere.scale.set(s, s, s);
           fxGroup.add(sphere);
         }

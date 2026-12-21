@@ -6,8 +6,8 @@ export interface FleetPreset {
   readonly script: string;
 }
 
-export const DEFAULT_PLAYER_SCRIPT = `// Vanguard Comms — Starter Fleet SafeScript
-// Ships have NO manual control: only sensors, radio transmissions, and this script.
+export const DEFAULT_PLAYER_SCRIPT = `// Vanguard Comms — Asteroid-Aware Starter SafeScript
+// Ships have NO manual control: only sensors, asteroids, radio transmissions, and this script.
 
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -22,55 +22,72 @@ vecNorm = (v) => {
   return [v[0] / d, v[1] / d, v[2] / d]
 }
 
+// Compute smooth obstacle-avoidance + tangential slide around nearest asteroid
+avoidAsteroids = (pos, structures) => {
+  near = sortBy((s) => s.dist, structures)[0] ?? null
+  if near == null || near.dist > 135 {
+    return [0, 0, 0]
+  }
+  away = vecNorm(vecSub(pos, near.pos))
+  tangent = vecNorm([-away[2], away[0] * 0.35, away[0]])
+  strength = mathClamp({ value: (135 - near.dist) / 65, min: 0.25, max: 2.2 })
+  return vecAdd(vecScale(away, strength), vecScale(tangent, 0.7))
+}
+
 step = (state) => {
   me = state.self
   enemies = state.sensors.enemies
   inbox = state.inbox
 
-  // 1. Pick target: prefer nearest visible enemy, else latest allied radio contact
-  visibleSorted = sortBy((e) => e.dist, enemies)
-  target = visibleSorted[0] ?? null
+  // 1. Prefer nearest clear-LOS enemy, else nearest spotted enemy, else radio contact
+  clearEnemies = sortBy((e) => e.dist, filter((e) => !e.occluded, enemies))
+  allSorted = sortBy((e) => e.dist, enemies)
+  target = clearEnemies[0] ?? (allSorted[0] ?? null)
 
   radioTarget = find((m) => m.channel == "target" && m.payload?.pos, inbox)
   targetPos = target != null ? target.pos : (radioTarget?.payload?.pos ?? null)
   targetVel = target != null ? target.vel : [0, 0, 0]
 
-  // 2. Keep clear of the spherical container wall
+  // 2. Stay inside the spherical container and steer around rocky asteroids
   distFromCenter = vecLen(me.pos)
-  wallPull = distFromCenter > me.arenaRadius * 0.78
-    ? vecScale(vecNorm(me.pos), -1.6)
+  wallPull = distFromCenter > me.arenaRadius * 0.8
+    ? vecScale(vecNorm(me.pos), -1.8)
     : [0, 0, 0]
+  rockAvoid = avoidAsteroids(me.pos, state.sensors.structures)
+  safety = vecAdd(wallPull, rockAvoid)
 
-  // 3. Patrol toward center if no enemy on sensors or radio
+  // 3. Sweep inward around the central asteroid if no enemy is in range
   if targetPos == null {
     toCenter = vecNorm(vecScale(me.pos, -1))
     swirl = vecNorm([-me.pos[2], me.pos[1] * 0.25, me.pos[0]])
-    thrust = vecAdd(vecScale(toCenter, 0.55), vecScale(swirl, 0.75))
-    return { thrust: vecAdd(thrust, wallPull), fire: false }
+    thrust = vecAdd(vecScale(toCenter, 0.65), vecScale(swirl, 0.75))
+    return { thrust: vecAdd(thrust, safety), fire: false }
   }
 
-  // 4. Approach to optimal firing range, then strafe laterally
+  // 4. Close to engagement range, strafe around asteroids if enemy is occluded
   toEnemy = vecSub(targetPos, me.pos)
   dist = vecLen(toEnemy)
   dir = vecNorm(toEnemy)
-  strafe = vecNorm([-dir[2], dir[1] * 0.2, dir[0]])
+  flankDir = (me.index % 2 == 0) ? 1 : -1
+  strafe = vecNorm([-dir[2] * flankDir, dir[1] * 0.35 + 0.15 * flankDir, dir[0] * flankDir])
 
-  radial = dist > 78 ? 0.95 : (dist < 42 ? -0.65 : 0.1)
-  moveThrust = vecAdd(vecScale(dir, radial), vecScale(strafe, 0.65))
+  radial = dist > 420 ? 0.95 : (dist < 220 ? -0.65 : 0.15)
+  strafeWeight = (target != null && target.occluded) ? 1.25 : 0.65
+  moveThrust = vecAdd(vecScale(dir, radial), vecScale(strafe, strafeWeight))
 
-  // 5. Lead the target slightly for plasma shots
-  leadTime = mathClamp({ value: dist / 150, min: 0.05, max: 0.85 })
+  // 5. Lead the target for plasma shots (skip firing into an asteroid)
+  leadTime = mathClamp({ value: dist / 460, min: 0.05, max: 1.2 })
   aimPoint = vecAdd(targetPos, vecScale(targetVel, leadTime))
   aimDir = vecNorm(vecSub(aimPoint, me.pos))
-  shouldFire = target != null && dist < 135 && me.cooldown <= 0
+  shouldFire = target != null && !target.occluded && dist < 740 && me.cooldown <= 0
 
-  // 6. Broadcast enemy coordinates every 6 ticks so allies converge
+  // 6. Broadcast enemy coordinates every 6 ticks so squadmates across the asteroid field converge
   tx = target != null && (state.tick % 6 == 0)
     ? { channel: "target", payload: { id: target.id, pos: target.pos, hp: target.hp } }
     : null
 
   return {
-    thrust: vecAdd(moveThrust, wallPull),
+    thrust: vecAdd(moveThrust, safety),
     fire: shouldFire ? { aim: aimDir } : false,
     transmit: tx
   }
@@ -81,7 +98,7 @@ export const COMPUTER_PRESETS: readonly FleetPreset[] = [
   {
     id: "base-sentinel",
     name: "Base Sentinel",
-    tagline: "Default computer SafeScript — steady pursuit, wall safety, basic radio relay.",
+    tagline: "Default computer SafeScript — navigates the asteroid belt, relays contacts, steady fire.",
     difficulty: "Base",
     script: `// Base Sentinel — Default Computer Opponent
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -93,18 +110,29 @@ vecNorm = (v) => {
   return d < 0.001 ? [0, 0, 0] : [v[0] / d, v[1] / d, v[2] / d]
 }
 
+avoidRocks = (pos, structures) => {
+  near = sortBy((s) => s.dist, structures)[0] ?? null
+  if near == null || near.dist > 125 {
+    return [0, 0, 0]
+  }
+  away = vecNorm(vecSub(pos, near.pos))
+  slide = vecNorm([away[2], 0.25, -away[0]])
+  return vecAdd(vecScale(away, 1.6), vecScale(slide, 0.7))
+}
+
 step = (state) => {
   me = state.self
-  enemies = sortBy((e) => e.dist, state.sensors.enemies)
+  enemies = sortBy((e) => [e.occluded ? 1 : 0, e.dist], state.sensors.enemies)
   target = enemies[0] ?? null
   radio = find((m) => m.channel == "contact" && m.payload?.pos, state.inbox)
 
   r = vecLen(me.pos)
-  wallForce = r > me.arenaRadius * 0.76 ? vecScale(vecNorm(me.pos), -1.5) : [0, 0, 0]
+  wallForce = r > me.arenaRadius * 0.78 ? vecScale(vecNorm(me.pos), -1.7) : [0, 0, 0]
+  safety = vecAdd(wallForce, avoidRocks(me.pos, state.sensors.structures))
 
   if target == null && radio == null {
-    patrol = vecNorm([-me.pos[2] - me.pos[0] * 0.3, -me.pos[1] * 0.4, me.pos[0] - me.pos[2] * 0.3])
-    return { thrust: vecAdd(patrol, wallForce), fire: false }
+    patrol = vecNorm([-me.pos[2] - me.pos[0] * 0.45, -me.pos[1] * 0.35, me.pos[0] - me.pos[2] * 0.45])
+    return { thrust: vecAdd(patrol, safety), fire: false }
   }
 
   tPos = target != null ? target.pos : radio.payload.pos
@@ -113,12 +141,11 @@ step = (state) => {
   dist = vecLen(delta)
   dir = vecNorm(delta)
 
-  // Steady engagement at ~65u
-  push = dist > 72 ? 0.85 : (dist < 45 ? -0.5 : 0.05)
-  orbit = vecNorm([dir[2], 0.15, -dir[0]])
-  thrust = vecAdd(vecAdd(vecScale(dir, push), vecScale(orbit, 0.5)), wallForce)
+  push = dist > 410 ? 0.9 : (dist < 220 ? -0.55 : 0.1)
+  orbit = vecNorm([dir[2], 0.2, -dir[0]])
+  thrust = vecAdd(vecAdd(vecScale(dir, push), vecScale(orbit, 0.6)), safety)
 
-  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 160, min: 0.05, max: 0.6 })))
+  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 460, min: 0.05, max: 1.0 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
   tx = target != null && (state.tick % 8 == 0)
@@ -127,7 +154,7 @@ step = (state) => {
 
   return {
     thrust: thrust,
-    fire: target != null && dist < 128 && me.cooldown <= 0 ? { aim: aim } : false,
+    fire: target != null && !target.occluded && dist < 720 && me.cooldown <= 0 ? { aim: aim } : false,
     transmit: tx
   }
 }
@@ -136,7 +163,7 @@ step = (state) => {
   {
     id: "wolfpack-relay",
     name: "Wolfpack Relay",
-    tagline: "Focus-fires the weakest enemy across the fleet via continuous radio target locks.",
+    tagline: "Focus-fires the weakest enemy across the asteroid field via continuous radio kill-orders.",
     difficulty: "Tactical",
     script: `// Wolfpack Relay — Coordinated Focus-Fire Swarm
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -148,55 +175,63 @@ vecNorm = (v) => {
   return d < 0.001 ? [0, 0, 0] : [v[0] / d, v[1] / d, v[2] / d]
 }
 
+avoidRocks = (pos, structures) => {
+  near = sortBy((s) => s.dist, structures)[0] ?? null
+  if near == null || near.dist > 140 {
+    return [0, 0, 0]
+  }
+  away = vecNorm(vecSub(pos, near.pos))
+  slide = vecNorm([-away[2], away[1] * 0.4, away[0]])
+  return vecAdd(vecScale(away, 1.8), vecScale(slide, 0.85))
+}
+
 step = (state) => {
   me = state.self
-  // Sort enemies by lowest HP first, breaking ties by distance
-  byWeakest = sortBy((e) => [e.hp, e.dist], state.sensors.enemies)
+  byWeakest = sortBy((e) => [e.occluded ? 1 : 0, e.hp, e.dist], state.sensors.enemies)
   weakest = byWeakest[0] ?? null
 
-  // Check fleet-wide kill-order radio channel
   orders = filter((m) => m.channel == "kill" && m.payload?.pos, state.inbox)
   bestOrder = sortBy((m) => m.payload.hp ?? 999, orders)[0] ?? null
 
-  // Pick whichever has lower HP: our sensor lock or fleet radio order
   useRadio = bestOrder != null && (weakest == null || (bestOrder.payload.hp ?? 999) + 15 < weakest.hp)
   tPos = useRadio ? bestOrder.payload.pos : (weakest?.pos ?? null)
   tVel = useRadio ? (bestOrder.payload.vel ?? [0, 0, 0]) : (weakest?.vel ?? [0, 0, 0])
 
   r = vecLen(me.pos)
-  wall = r > me.arenaRadius * 0.78 ? vecScale(vecNorm(me.pos), -1.8) : [0, 0, 0]
+  wall = r > me.arenaRadius * 0.8 ? vecScale(vecNorm(me.pos), -2.0) : [0, 0, 0]
+  rocks = avoidRocks(me.pos, state.sensors.structures)
 
-  // Avoid clumping with allies
   nearestAlly = sortBy((a) => a.dist, state.sensors.allies)[0] ?? null
-  sep = nearestAlly != null && nearestAlly.dist < 28
-    ? vecScale(vecNorm(vecSub(me.pos, nearestAlly.pos)), 0.9)
+  sep = nearestAlly != null && nearestAlly.dist < 110
+    ? vecScale(vecNorm(vecSub(me.pos, nearestAlly.pos)), 0.85)
     : [0, 0, 0]
 
+  safety = vecAdd(vecAdd(wall, rocks), sep)
+
   if tPos == null {
-    sweep = vecNorm([-me.pos[2] - me.pos[0] * 0.4, mathSin(state.tick * 0.08 + me.index) * 0.5, me.pos[0] - me.pos[2] * 0.4])
-    return { thrust: vecAdd(vecAdd(sweep, sep), wall), fire: false }
+    sweep = vecNorm([-me.pos[2] - me.pos[0] * 0.5, mathSin(state.tick * 0.06 + me.index) * 0.5, me.pos[0] - me.pos[2] * 0.5])
+    return { thrust: vecAdd(sweep, safety), fire: false }
   }
 
   delta = vecSub(tPos, me.pos)
   dist = vecLen(delta)
   dir = vecNorm(delta)
   flankSign = (me.index % 2 == 0) ? 1 : -1
-  flank = vecNorm([-dir[2] * flankSign, dir[0] * 0.25 * flankSign, dir[0] * flankSign])
+  flank = vecNorm([-dir[2] * flankSign, dir[0] * 0.3 * flankSign, dir[0] * flankSign])
 
-  approach = dist > 62 ? 1.0 : (dist < 34 ? -0.7 : 0.25)
-  thrust = vecAdd(vecAdd(vecAdd(vecScale(dir, approach), vecScale(flank, 0.72)), sep), wall)
+  approach = dist > 360 ? 1.0 : (dist < 190 ? -0.7 : 0.25)
+  thrust = vecAdd(vecAdd(vecScale(dir, approach), vecScale(flank, 0.85)), safety)
 
-  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 145, min: 0.04, max: 0.8 })))
+  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 460, min: 0.04, max: 1.1 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
-  // Broadcast weakest spotted enemy every 4 ticks
   tx = weakest != null && (state.tick % 4 == 0)
     ? { channel: "kill", payload: { id: weakest.id, pos: weakest.pos, vel: weakest.vel, hp: weakest.hp } }
     : null
 
   return {
     thrust: thrust,
-    fire: weakest != null && dist < 138 && me.cooldown <= 0 ? { aim: aim } : false,
+    fire: weakest != null && !weakest.occluded && dist < 740 && me.cooldown <= 0 ? { aim: aim } : false,
     transmit: tx
   }
 }
@@ -205,9 +240,9 @@ step = (state) => {
   {
     id: "orbital-kiters",
     name: "Orbital Kiters",
-    tagline: "Long-range snipers that dodge incoming fire and call SOS when damaged.",
+    tagline: "Long-range snipers that dodge incoming fire, duck behind asteroids, and broadcast SOS.",
     difficulty: "Hard",
-    script: `// Orbital Kiters — Evasive Long-Range Doctrine
+    script: `// Orbital Kiters — Evasive Long-Range Asteroid Doctrine
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 vecScale = (v, s) => [v[0] * s, v[1] * s, v[2] * s]
@@ -217,29 +252,40 @@ vecNorm = (v) => {
   return d < 0.001 ? [0, 0, 0] : [v[0] / d, v[1] / d, v[2] / d]
 }
 
+avoidRocks = (pos, structures) => {
+  near = sortBy((s) => s.dist, structures)[0] ?? null
+  if near == null || near.dist > 145 {
+    return [0, 0, 0]
+  }
+  away = vecNorm(vecSub(pos, near.pos))
+  slide = vecNorm([-away[2], 0.35, away[0]])
+  return vecAdd(vecScale(away, 1.9), vecScale(slide, 0.9))
+}
+
 step = (state) => {
   me = state.self
-  enemies = sortBy((e) => e.dist, state.sensors.enemies)
+  enemies = sortBy((e) => [e.occluded ? 1 : 0, e.dist], state.sensors.enemies)
   target = enemies[0] ?? null
 
-  // Detect nearest incoming enemy projectile and dodge perpendicular to it
-  threats = sortBy((p) => p.dist, filter((p) => p.team != me.team && p.dist < 60, state.sensors.projectiles))
+  // Dodge nearest incoming enemy plasma bolt
+  threats = sortBy((p) => p.dist, filter((p) => p.team != me.team && p.dist < 260, state.sensors.projectiles))
   threat = threats[0] ?? null
   dodge = threat != null
-    ? vecScale(vecNorm([-threat.vel[2], threat.vel[0] * 0.5, threat.vel[0]]), 1.5)
+    ? vecScale(vecNorm([-threat.vel[2], threat.vel[0] * 0.5, threat.vel[0]]), 1.55)
     : [0, 0, 0]
 
-  // Stay well inside the spherical shell
   r = vecLen(me.pos)
-  wall = r > me.arenaRadius * 0.74 ? vecScale(vecNorm(me.pos), -2.0) : [0, 0, 0]
+  wall = r > me.arenaRadius * 0.78 ? vecScale(vecNorm(me.pos), -2.0) : [0, 0, 0]
+  rocks = avoidRocks(me.pos, state.sensors.structures)
+  safety = vecAdd(vecAdd(wall, rocks), dodge)
 
   sos = find((m) => m.channel == "sos" && m.payload?.enemyPos, state.inbox)
   tPos = target != null ? target.pos : (sos?.payload?.enemyPos ?? null)
   tVel = target != null ? target.vel : [0, 0, 0]
 
   if tPos == null {
-    cruise = vecNorm([-me.pos[2], mathCos(state.tick * 0.05 + me.index) * 0.4, me.pos[0]])
-    return { thrust: vecAdd(vecAdd(cruise, dodge), wall), fire: false }
+    cruise = vecNorm([-me.pos[2] - me.pos[0] * 0.35, mathCos(state.tick * 0.05 + me.index) * 0.4, me.pos[0] - me.pos[2] * 0.35])
+    return { thrust: vecAdd(cruise, safety), fire: false }
   }
 
   delta = vecSub(tPos, me.pos)
@@ -247,12 +293,11 @@ step = (state) => {
   dir = vecNorm(delta)
   tangent = vecNorm([-dir[2], (me.index % 2 == 0 ? 0.35 : -0.35), dir[0]])
 
-  // Kite at long range (90-120u); pull back if low HP
-  desiredMin = me.hp < 45 ? 105 : 85
-  radial = dist < desiredMin ? -0.95 : (dist > 125 ? 0.8 : 0.0)
-  thrust = vecAdd(vecAdd(vecAdd(vecScale(dir, radial), vecScale(tangent, 0.9)), dodge), wall)
+  desiredMin = me.hp < 45 ? 560 : 440
+  radial = dist < desiredMin ? -0.95 : (dist > 640 ? 0.85 : 0.0)
+  thrust = vecAdd(vecAdd(vecScale(dir, radial), vecScale(tangent, 0.95)), safety)
 
-  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 145, min: 0.05, max: 0.9 })))
+  lead = vecAdd(tPos, vecScale(tVel, mathClamp({ value: dist / 460, min: 0.05, max: 1.2 })))
   aim = vecNorm(vecSub(lead, me.pos))
 
   tx = target != null && me.hp < 55 && (state.tick % 5 == 0)
@@ -263,7 +308,7 @@ step = (state) => {
 
   return {
     thrust: thrust,
-    fire: target != null && dist < 142 && me.cooldown <= 0 ? { aim: aim } : false,
+    fire: target != null && !target.occluded && dist < 760 && me.cooldown <= 0 ? { aim: aim } : false,
     transmit: tx
   }
 }
