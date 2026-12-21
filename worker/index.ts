@@ -1,12 +1,20 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { compileShipScript } from "../src/safescript/engine.ts";
-import { generateVerifiedShipScript } from "./coach.ts";
-import type { AccountRow, Env, FleetRow } from "./types.ts";
+import { LLMS_TXT } from "./llmsTxt.ts";
+import type { AccountRow, Env, FleetRow, RoomRow } from "./types.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 const SESSION_COOKIE = "spaceships_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface RoomMessage {
+  id: string;
+  role: "user" | "agent" | "system";
+  text: string;
+  complexity?: string;
+  at: number;
+}
 
 function randomId(prefix: string): string {
   const bytes = new Uint8Array(9);
@@ -15,9 +23,9 @@ function randomId(prefix: string): string {
   return `${prefix}_${hex}`;
 }
 
-function randomShareCode(): string {
+function randomShareCode(len = 7): string {
   const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  const bytes = new Uint8Array(7);
+  const bytes = new Uint8Array(len);
   crypto.getRandomValues(bytes);
   return [...bytes].map((b) => alphabet[b % alphabet.length]).join("");
 }
@@ -80,6 +88,346 @@ function formatFleet(row: FleetRow) {
   };
 }
 
+function parseRoomMessages(raw: string): RoomMessage[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RoomMessage[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatRoomPublic(row: RoomRow) {
+  let lastSummary: unknown = null;
+  if (row.last_summary_json) {
+    try {
+      lastSummary = JSON.parse(row.last_summary_json);
+    } catch {
+      lastSummary = null;
+    }
+  }
+  return {
+    room: row.id,
+    blueName: row.blue_name,
+    blueScript: row.blue_script,
+    redName: row.red_name,
+    redScript: row.red_script,
+    lastSummary,
+    messages: parseRoomMessages(row.messages_json),
+    agentConnected: row.agent_connected === 1,
+    updatedAt: row.updated_at,
+  };
+}
+
+function checkBearerToken(
+  c: Context<{ Bindings: Env }>,
+  expectedToken: string,
+): boolean {
+  const auth = c.req.header("Authorization") ?? "";
+  const match = auth.match(/^Bearer\s+(.+)$/i);
+  if (!match) return false;
+  return match[1].trim() === expectedToken;
+}
+
+// ── /llms.txt (Local LLM / Agent Connection Protocol) ────────────────────────
+
+app.get("/llms.txt", (c) => {
+  return c.text(LLMS_TXT, 200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "public, max-age=60",
+  });
+});
+
+// ── Live Agent Room API (like chess.uriv.me) ─────────────────────────────────
+
+app.post("/api/room", async (c) => {
+  const body = await c.req.json<{
+    blueName?: string;
+    blueScript?: string;
+    redName?: string;
+    redScript?: string;
+  }>();
+
+  const id = `ops-${randomShareCode(6)}`;
+  const token = `tok_${randomShareCode(18)}`;
+  const now = Date.now();
+  const initialMessages: RoomMessage[] = [
+    {
+      id: `sys-${now}`,
+      role: "system",
+      text: "Connect your local LLM (Claude Code, Antigravity, Codex, Cursor, or curl) using the prompt above to coach your squad live.",
+      at: now,
+    },
+  ];
+
+  await c.env.DB.prepare(
+    `INSERT INTO rooms (id, token, blue_name, blue_script, red_name, red_script, messages_json, agent_connected, updated_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+  )
+    .bind(
+      id,
+      token,
+      (body.blueName || "CT Breach Squad").slice(0, 40),
+      body.blueScript || "",
+      (body.redName || "Base Insurgents").slice(0, 40),
+      body.redScript || "",
+      JSON.stringify(initialMessages),
+      now,
+      now,
+    )
+    .run();
+
+  return c.json({
+    room: id,
+    token,
+    updatedAt: now,
+    messages: initialMessages,
+  });
+});
+
+app.get("/api/room/:room", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  return c.json(formatRoomPublic(row));
+});
+
+app.get("/api/room/:room/poll", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const since = Number(c.req.query("since") ?? "0") || 0;
+  const timeoutSec = Math.max(
+    1,
+    Math.min(25, Number(c.req.query("timeout") ?? "25") || 25),
+  );
+  const deadline = Date.now() + timeoutSec * 1000;
+
+  while (true) {
+    const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+      .bind(roomId)
+      .first<RoomRow>();
+    if (!row) return c.json({ error: "Room not found" }, 404);
+    if (row.updated_at > since || Date.now() >= deadline) {
+      return c.json({
+        changed: row.updated_at > since,
+        ...formatRoomPublic(row),
+      });
+    }
+    await new Promise((r) => setTimeout(r, 900));
+  }
+});
+
+app.post("/api/room/:room/connect", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
+
+  const body = await c.req.json<{ comment?: string }>().catch(() => ({} as { comment?: string }));
+  const messages = parseRoomMessages(row.messages_json);
+  const now = Date.now();
+  const text =
+    body.comment?.trim() ||
+    "Local LLM connected! Tell me how to adjust your squad or launch a round.";
+
+  messages.push({
+    id: `ag-${now}`,
+    role: "agent",
+    text: text.slice(0, 1200),
+    at: now,
+  });
+
+  await c.env.DB.prepare(
+    `UPDATE rooms SET agent_connected = 1, messages_json = ?, updated_at = ? WHERE id = ?`,
+  )
+    .bind(JSON.stringify(messages.slice(-50)), now, roomId)
+    .run();
+
+  return c.json({ ok: true, updatedAt: now });
+});
+
+app.post("/api/room/:room/user-message", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
+
+  const body = await c.req.json<{
+    text?: string;
+    blueScript?: string;
+    redScript?: string;
+  }>();
+  const text = body.text?.trim();
+  if (!text) return c.json({ error: "Message text required" }, 400);
+
+  const messages = parseRoomMessages(row.messages_json);
+  const now = Date.now();
+  messages.push({
+    id: `u-${now}`,
+    role: "user",
+    text: text.slice(0, 1200),
+    at: now,
+  });
+
+  await c.env.DB.prepare(
+    `UPDATE rooms SET blue_script = ?, red_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
+  )
+    .bind(
+      typeof body.blueScript === "string" ? body.blueScript : row.blue_script,
+      typeof body.redScript === "string" ? body.redScript : row.red_script,
+      JSON.stringify(messages.slice(-50)),
+      now,
+      roomId,
+    )
+    .run();
+
+  return c.json({ ok: true, updatedAt: now, messages: messages.slice(-50) });
+});
+
+app.post("/api/room/:room/telemetry", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
+
+  const body = await c.req.json<{
+    summary?: unknown;
+    blueScript?: string;
+    redScript?: string;
+  }>();
+  const now = Date.now();
+
+  await c.env.DB.prepare(
+    `UPDATE rooms SET last_summary_json = ?, blue_script = ?, red_script = ?, updated_at = ? WHERE id = ?`,
+  )
+    .bind(
+      JSON.stringify(body.summary ?? null).slice(0, 12000),
+      typeof body.blueScript === "string" ? body.blueScript : row.blue_script,
+      typeof body.redScript === "string" ? body.redScript : row.red_script,
+      now,
+      roomId,
+    )
+    .run();
+
+  return c.json({ ok: true, updatedAt: now });
+});
+
+app.post("/api/room/:room/script", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
+
+  const body = await c.req.json<{
+    team?: "blue" | "red";
+    script?: string;
+    comment?: string;
+  }>();
+
+  if (typeof body.script !== "string" || !body.script.trim()) {
+    return c.json({ error: "SafeScript `script` string is required." }, 400);
+  }
+  if (body.script.length > 24000) {
+    return c.json({ error: "SafeScript exceeds 24 KB limit." }, 400);
+  }
+
+  const check = compileShipScript(body.script);
+  if (!check.ok || !check.compiled) {
+    return c.json(
+      { error: `SafeScript verification failed: ${check.error}` },
+      400,
+    );
+  }
+
+  const team = body.team === "red" ? "red" : "blue";
+  const now = Date.now();
+  const messages = parseRoomMessages(row.messages_json);
+  const comment =
+    body.comment?.trim() ||
+    (team === "blue"
+      ? "Updated your CT squad SafeScript."
+      : "Updated rival Terrorist SafeScript.");
+
+  messages.push({
+    id: `ag-${now}`,
+    role: "agent",
+    text: comment.slice(0, 1200),
+    complexity: check.compiled.complexity,
+    at: now,
+  });
+
+  if (team === "blue") {
+    await c.env.DB.prepare(
+      `UPDATE rooms SET agent_connected = 1, blue_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
+    )
+      .bind(body.script, JSON.stringify(messages.slice(-50)), now, roomId)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE rooms SET agent_connected = 1, red_script = ?, messages_json = ?, updated_at = ? WHERE id = ?`,
+    )
+      .bind(body.script, JSON.stringify(messages.slice(-50)), now, roomId)
+      .run();
+  }
+
+  return c.json({
+    ok: true,
+    team,
+    verified: true,
+    complexity: check.compiled.complexity,
+    updatedAt: now,
+  });
+});
+
+app.post("/api/room/:room/message", async (c) => {
+  const roomId = c.req.param("room").trim();
+  const row = await c.env.DB.prepare(`SELECT * FROM rooms WHERE id = ?`)
+    .bind(roomId)
+    .first<RoomRow>();
+  if (!row) return c.json({ error: "Room not found" }, 404);
+  if (!checkBearerToken(c, row.token)) {
+    return c.json({ error: "Invalid Bearer token" }, 401);
+  }
+
+  const body = await c.req.json<{ comment?: string }>();
+  const text = body.comment?.trim();
+  if (!text) return c.json({ error: "`comment` is required" }, 400);
+
+  const messages = parseRoomMessages(row.messages_json);
+  const now = Date.now();
+  messages.push({
+    id: `ag-${now}`,
+    role: "agent",
+    text: text.slice(0, 1200),
+    at: now,
+  });
+
+  await c.env.DB.prepare(
+    `UPDATE rooms SET agent_connected = 1, messages_json = ?, updated_at = ? WHERE id = ?`,
+  )
+    .bind(JSON.stringify(messages.slice(-50)), now, roomId)
+    .run();
+
+  return c.json({ ok: true, updatedAt: now });
+});
+
 // ── Account & Guest Session ──────────────────────────────────────────────────
 
 app.get("/api/me", async (c) => {
@@ -139,7 +487,6 @@ app.post("/api/auth/email", async (c) => {
     account = { id, email, display_name: displayName, created_at: now };
   }
 
-  // Create session
   const token = randomId("ses");
   const expiresAt = now + SESSION_TTL_MS;
   await c.env.DB.prepare(
@@ -149,7 +496,6 @@ app.post("/api/auth/email", async (c) => {
     .run();
   setSessionCookie(c, token, expiresAt);
 
-  // If guest passed their current fleet, save it immediately so they keep their ships
   if (body.currentFleet?.script) {
     const check = compileShipScript(body.currentFleet.script);
     if (check.ok && check.compiled) {
@@ -162,7 +508,9 @@ app.post("/api/auth/email", async (c) => {
       if ((existingCount?.cnt ?? 0) === 0) {
         const fleetId = randomId("flt");
         const shareCode = randomShareCode();
-        const name = (body.currentFleet.name || "My Fleet").trim().slice(0, 40);
+        const name = (body.currentFleet.name || "CT Breach Squad")
+          .trim()
+          .slice(0, 40);
         await c.env.DB.prepare(
           `INSERT INTO fleets (id, share_code, account_id, author_name, name, script, complexity, is_public, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -236,11 +584,10 @@ app.post("/api/fleets", async (c) => {
     );
   }
 
-  const name = (body.name || "Untitled Fleet").trim().slice(0, 40) || "Fleet";
+  const name = (body.name || "Untitled Squad").trim().slice(0, 40) || "Squad";
   const isPublic = body.isPublic === false ? 0 : 1;
   const now = Date.now();
 
-  // Update existing fleet owned by this account
   if (body.id && account) {
     const existing = await c.env.DB.prepare(
       `SELECT * FROM fleets WHERE id = ? AND account_id = ?`,
@@ -269,7 +616,6 @@ app.post("/api/fleets", async (c) => {
     }
   }
 
-  // Create new fleet (works for signed-in users AND for guest challenge links!)
   const fleetId = randomId("flt");
   const shareCode = randomShareCode();
   const authorName = account ? account.display_name : "Guest";
@@ -318,7 +664,7 @@ app.get("/api/fleets/code/:code", async (c) => {
     .first<FleetRow>();
 
   if (!row) {
-    return c.json({ error: "Fleet challenge not found." }, 404);
+    return c.json({ error: "Squad challenge not found." }, 404);
   }
   return c.json({ fleet: formatFleet(row) });
 });
@@ -369,97 +715,6 @@ app.post("/api/matches", async (c) => {
   }
 
   return c.json({ ok: true });
-});
-
-// ── LLM Fleet Coach & Adaptive LLM Rival ─────────────────────────────────────
-
-app.post("/api/coach", async (c) => {
-  const apiKey = c.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return c.json(
-      { error: "GEMINI_API_KEY is not configured on this server." },
-      503,
-    );
-  }
-
-  const body = await c.req.json<{
-    instruction?: string;
-    currentScript?: string;
-    lastSummary?: unknown;
-  }>();
-
-  if (!body.instruction || !body.instruction.trim()) {
-    return c.json({ error: "Tell your fleet engineer what to change." }, 400);
-  }
-
-  const prompt = `Commander instruction for modifying OUR fleet's SafeScript:
-"${body.instruction.trim()}"
-
-Current fleet SafeScript:
-\`\`\`safescript
-${body.currentScript || ""}
-\`\`\`
-
-${
-  body.lastSummary
-    ? `Last round battle telemetry:\n${JSON.stringify(body.lastSummary, null, 2)}`
-    : "No round played yet."
-}
-
-Update the SafeScript to implement the commander's instruction cleanly, keeping wall avoidance and smart sensor/radio coordination.`;
-
-  try {
-    const result = await generateVerifiedShipScript(apiKey, prompt);
-    return c.json(result);
-  } catch (err) {
-    return c.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to update SafeScript",
-      },
-      500,
-    );
-  }
-});
-
-app.post("/api/rival/adapt", async (c) => {
-  const apiKey = c.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return c.json({ error: "GEMINI_API_KEY is not configured." }, 503);
-  }
-
-  const body = await c.req.json<{
-    rivalScript?: string;
-    lastSummary?: unknown;
-    round?: number;
-  }>();
-
-  const prompt = `You are the opposing LLM Fleet Commander (Red Team) preparing for Round ${(body.round ?? 1) + 1}.
-Analyze the last round's battle telemetry and evolve your Red Team SafeScript to counter the Blue Team's tactics!
-Consider: radio coordination (focus fire, flanking calls, SOS), kiting/dodging incoming projectiles, formation spacing, or aggressive ambush.
-
-Your current Red Team SafeScript:
-\`\`\`safescript
-${body.rivalScript || ""}
-\`\`\`
-
-Last round telemetry:
-${JSON.stringify(body.lastSummary ?? {}, null, 2)}
-
-Return an improved, valid SafeScript for Red Team.`;
-
-  try {
-    const result = await generateVerifiedShipScript(apiKey, prompt);
-    return c.json(result);
-  } catch (err) {
-    return c.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to adapt rival script",
-      },
-      500,
-    );
-  }
 });
 
 // Fallback to SPA static assets

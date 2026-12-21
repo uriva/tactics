@@ -1,4 +1,5 @@
 export type TeamId = "blue" | "red";
+export type UnitRole = "combatant" | "drone";
 
 export type Vec2 = [number, number];
 
@@ -17,10 +18,11 @@ export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
   readonly kind: "building" | "wall" | "crate";
-  readonly pos: Vec2; // center [cx, cy]
+  readonly pos: Vec2; // center [cx, cy] on Earth ground plane
   readonly w: number;
   readonly h: number;
-  readonly radius: number; // bounding half-diagonal / approx clearance
+  readonly height: number; // 3D vertical height (drones fly over low cover)
+  readonly radius: number;
 }
 
 export interface ShipState {
@@ -28,6 +30,8 @@ export interface ShipState {
   name: string;
   index: number;
   team: TeamId;
+  role: UnitRole;
+  altitude: number; // 0 for ground combatants, ~52 for FPV suicide drones
   pos: Vec2;
   vel: Vec2;
   heading: Vec2;
@@ -58,6 +62,7 @@ export interface ProjectileState {
   team: TeamId;
   pos: Vec2;
   vel: Vec2;
+  altitude: number;
   age: number;
   maxAge: number;
 }
@@ -65,10 +70,12 @@ export interface ProjectileState {
 export interface ExplosionEffect {
   id: string;
   pos: Vec2;
+  altitude: number;
   team: TeamId;
   age: number;
   maxAge: number;
   scale: number;
+  isBlast?: boolean;
 }
 
 export interface RadioPulseEffect {
@@ -83,6 +90,8 @@ export interface RadioPulseEffect {
 export interface TeamTelemetry {
   team: TeamId;
   alive: number;
+  combatantsAlive: number;
+  dronesAlive: number;
   total: number;
   totalHp: number;
   damageDealt: number;

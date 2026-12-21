@@ -19,6 +19,109 @@ export interface SavedFleet {
   updatedAt: number;
 }
 
+export interface RoomMessage {
+  id: string;
+  role: "user" | "agent" | "system";
+  text: string;
+  complexity?: string;
+  at: number;
+}
+
+export interface RoomState {
+  room: string;
+  blueName: string;
+  blueScript: string;
+  redName: string;
+  redScript: string;
+  lastSummary: BattleSummary | null;
+  messages: RoomMessage[];
+  agentConnected: boolean;
+  updatedAt: number;
+}
+
+export async function createRoom(params: {
+  blueName: string;
+  blueScript: string;
+  redName: string;
+  redScript: string;
+}): Promise<{
+  room: string;
+  token: string;
+  updatedAt: number;
+  messages: RoomMessage[];
+}> {
+  const res = await fetch("/api/room", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) throw new Error("Failed to create agent room");
+  return (await res.json()) as {
+    room: string;
+    token: string;
+    updatedAt: number;
+    messages: RoomMessage[];
+  };
+}
+
+export async function fetchRoom(room: string): Promise<RoomState | null> {
+  const res = await fetch(`/api/room/${encodeURIComponent(room)}`);
+  if (!res.ok) return null;
+  return (await res.json()) as RoomState;
+}
+
+export async function postRoomUserMessage(params: {
+  room: string;
+  token: string;
+  text: string;
+  blueScript: string;
+  redScript: string;
+}): Promise<{ updatedAt: number; messages: RoomMessage[] }> {
+  const res = await fetch(`/api/room/${encodeURIComponent(params.room)}/user-message`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${params.token}`,
+    },
+    body: JSON.stringify({
+      text: params.text,
+      blueScript: params.blueScript,
+      redScript: params.redScript,
+    }),
+  });
+  const data = (await res.json()) as {
+    updatedAt?: number;
+    messages?: RoomMessage[];
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || "Failed to send message");
+  return {
+    updatedAt: data.updatedAt ?? Date.now(),
+    messages: data.messages ?? [],
+  };
+}
+
+export async function postRoomTelemetry(params: {
+  room: string;
+  token: string;
+  summary: BattleSummary;
+  blueScript: string;
+  redScript: string;
+}): Promise<void> {
+  await fetch(`/api/room/${encodeURIComponent(params.room)}/telemetry`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${params.token}`,
+    },
+    body: JSON.stringify({
+      summary: params.summary,
+      blueScript: params.blueScript,
+      redScript: params.redScript,
+    }),
+  }).catch(() => {});
+}
+
 export async function fetchMe(): Promise<{
   account: AccountInfo | null;
   fleets: SavedFleet[];
@@ -69,7 +172,7 @@ export async function saveFleetToServer(params: {
   });
   const data = (await res.json()) as { fleet?: SavedFleet; error?: string };
   if (!res.ok || !data.fleet) {
-    throw new Error(data.error || "Failed to save fleet");
+    throw new Error(data.error || "Failed to save squad");
   }
   return data.fleet;
 }
@@ -86,69 +189,6 @@ export async function fetchFleetByCode(code: string): Promise<SavedFleet | null>
   if (!res.ok) return null;
   const data = (await res.json()) as { fleet?: SavedFleet };
   return data.fleet ?? null;
-}
-
-export async function requestCoachUpdate(params: {
-  instruction: string;
-  currentScript: string;
-  lastSummary: BattleSummary | null;
-}): Promise<{
-  explanation: string;
-  script: string;
-  complexity: string;
-  verified: boolean;
-}> {
-  const res = await fetch("/api/coach", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  });
-  const data = (await res.json()) as {
-    explanation?: string;
-    script?: string;
-    complexity?: string;
-    verified?: boolean;
-    error?: string;
-  };
-  if (!res.ok || !data.script) {
-    throw new Error(data.error || "Coach request failed");
-  }
-  return {
-    explanation: data.explanation || "Updated your fleet SafeScript.",
-    script: data.script,
-    complexity: data.complexity || "O(n)",
-    verified: Boolean(data.verified),
-  };
-}
-
-export async function requestRivalAdapt(params: {
-  rivalScript: string;
-  lastSummary: BattleSummary;
-  round: number;
-}): Promise<{
-  explanation: string;
-  script: string;
-  complexity: string;
-}> {
-  const res = await fetch("/api/rival/adapt", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
-  });
-  const data = (await res.json()) as {
-    explanation?: string;
-    script?: string;
-    complexity?: string;
-    error?: string;
-  };
-  if (!res.ok || !data.script) {
-    throw new Error(data.error || "Rival adaptation failed");
-  }
-  return {
-    explanation: data.explanation || "Rival adapted its fleet software.",
-    script: data.script,
-    complexity: data.complexity || "O(n)",
-  };
 }
 
 export async function recordMatch(params: {

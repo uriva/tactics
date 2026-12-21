@@ -19,21 +19,25 @@ import {
   Sparkles,
   Sun,
   Swords,
+  Terminal,
   Users,
 } from "lucide-react";
-import { Arena2D } from "./components/Arena2D.tsx";
+import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import {
+  createRoom,
   fetchFleetByCode,
   fetchMe,
   fetchPublicFleets,
+  fetchRoom,
+  postRoomTelemetry,
+  postRoomUserMessage,
   recordMatch,
-  requestCoachUpdate,
-  requestRivalAdapt,
   saveFleetToServer,
   signInWithEmail,
   signOut,
   type AccountInfo,
+  type RoomMessage,
   type SavedFleet,
 } from "./lib/api.ts";
 import { compileShipScript } from "./safescript/engine.ts";
@@ -46,17 +50,11 @@ import type { BattleSnapshot } from "./sim/types.ts";
 
 type Theme = "light" | "dark";
 type PanelTab = "coach" | "script" | "opponents";
-type OpponentMode = "computer" | "rival_llm" | "player";
-
-interface ChatMessage {
-  id: string;
-  role: "user" | "coach" | "system";
-  text: string;
-  complexity?: string;
-}
+type OpponentMode = "computer" | "local_llm" | "player";
 
 const THEME_STORAGE_KEY = "spaceships-theme";
-const GUEST_FLEET_KEY = "spaceships-guest-fleet-v4";
+const GUEST_FLEET_KEY = "spaceships-guest-fleet-v5";
+const ROOM_STORAGE_KEY = "spaceships-agent-room-v1";
 
 function getInitialTheme(): Theme {
   if (typeof window === "undefined") return "dark";
@@ -94,10 +92,10 @@ function loadGuestFleet(): { name: string; script: string } {
 }
 
 const QUICK_PROMPTS = [
-  "Hold cover behind mid crates and crossfire anyone pushing mid",
-  "Have CT-1 & CT-2 scout mid and radio #contact while CT-3..5 flank north/south",
-  "Focus fire the lowest-HP visible terrorist and sidestep incoming tracers",
-  "Fall back behind nearest wall and radio #sos when HP drops under 45",
+  "Send all 3 suicide drones to flank north and dive-bomb enemy combatants",
+  "Have combatants prioritize shooting down incoming enemy suicide drones",
+  "Hold cover behind mid crates and crossfire targets spotted by our drones",
+  "Keep 1 drone scouting high & relaying #contact before diving when enemy HP < 60",
 ];
 
 function formatTime(sec: number): string {
@@ -122,27 +120,45 @@ export function App() {
   const [tab, setTab] = useState<PanelTab>("coach");
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
-  // Account & saved fleets
+  // Account & saved squads
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [myFleets, setMyFleets] = useState<SavedFleet[]>([]);
   const [activeFleetId, setActiveFleetId] = useState<string | null>(null);
   const [activeShareCode, setActiveShareCode] = useState<string | null>(null);
   const [publicFleets, setPublicFleets] = useState<SavedFleet[]>([]);
 
-  // Player (Blue) fleet state
+  // Player (CT / Blue) squad state
   const initialGuest = useMemo(() => loadGuestFleet(), []);
   const [fleetName, setFleetName] = useState(initialGuest.name);
   const [blueScript, setBlueScript] = useState(initialGuest.script);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Opponent (Red) fleet state
+  // Opponent (T / Red) squad state
   const [opponentMode, setOpponentMode] = useState<OpponentMode>("computer");
   const [opponentName, setOpponentName] = useState(COMPUTER_PRESETS[0].name);
   const [opponentFleetId, setOpponentFleetId] = useState<string | null>(null);
   const [redScript, setRedScript] = useState(COMPUTER_PRESETS[0].script);
-  const [rivalAdapting, setRivalAdapting] = useState(false);
-  const [rivalNote, setRivalNote] = useState<string | null>(null);
+
+  // Local LLM Room (chess.uriv.me-style /llms.txt + HTTP polling)
+  const [roomInfo, setRoomInfo] = useState<{
+    room: string;
+    token: string;
+  } | null>(null);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [chatMessages, setChatMessages] = useState<RoomMessage[]>([
+    {
+      id: "welcome",
+      role: "system",
+      text: "Connect your local LLM (Claude Code, Antigravity, Codex, Cursor, or curl) using the prompt above so it can read round telemetry and push verified SafeScript live.",
+      at: Date.now(),
+    },
+  ]);
+  const [coachInput, setCoachInput] = useState("");
+  const [sendingMsg, setSendingMsg] = useState(false);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const lastRoomUpdatedAtRef = useRef<number>(0);
+  const chatEndRef = useRef<HTMLDivElement>(null);
 
   // Battle simulation
   const simRef = useRef<BattleSimulation>(
@@ -156,26 +172,13 @@ export function App() {
   const [score, setScore] = useState({ blue: 0, red: 0, draws: 0 });
   const lastRecordedRoundRef = useRef<number>(0);
 
-  // Coach chat
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome",
-      role: "coach",
-      text: "Your 5 Counter-Terrorists run autonomous SafeScript — no manual control. Tell me how to adjust their lanes, cover peeking, crossfires, or squad radio callouts between rounds.",
-    },
-  ]);
-  const [coachInput, setCoachInput] = useState("");
-  const [coachLoading, setCoachLoading] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  // Live SafeScript compilation check for Blue script
   const blueCompile = useMemo(
     () => compileShipScript(blueScript),
     [blueScript],
   );
   const redCompile = useMemo(() => compileShipScript(redScript), [redScript]);
 
-  // Sync theme to documentElement
+  // Sync theme
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.style.colorScheme = theme;
@@ -191,7 +194,7 @@ export function App() {
     }
   };
 
-  // Persist guest fleet locally
+  // Persist guest squad locally
   useEffect(() => {
     if (blueCompile.ok) {
       try {
@@ -205,14 +208,101 @@ export function App() {
     }
   }, [fleetName, blueScript, blueCompile.ok]);
 
-  // Keep simulation scripts synced whenever valid scripts change
+  // Keep simulation scripts synced
   useEffect(() => {
     if (blueCompile.ok && redCompile.ok) {
       simRef.current.setScripts(blueScript, redScript);
     }
   }, [blueScript, redScript, blueCompile.ok, redCompile.ok]);
 
-  // Load account, public fleets, and handle /challenge/:code URL
+  // Initialize or restore local-LLM Room
+  useEffect(() => {
+    let cancelled = false;
+    const initRoom = async () => {
+      try {
+        const savedRaw = window.localStorage.getItem(ROOM_STORAGE_KEY);
+        if (savedRaw) {
+          const saved = JSON.parse(savedRaw) as {
+            room?: string;
+            token?: string;
+          };
+          if (saved.room && saved.token) {
+            const existing = await fetchRoom(saved.room);
+            if (existing && !cancelled) {
+              setRoomInfo({ room: saved.room, token: saved.token });
+              setAgentConnected(existing.agentConnected);
+              setChatMessages(existing.messages);
+              lastRoomUpdatedAtRef.current = existing.updatedAt;
+              if (existing.blueScript && compileShipScript(existing.blueScript).ok) {
+                setBlueScript(existing.blueScript);
+              }
+              return;
+            }
+          }
+        }
+      } catch {
+        // create fresh room below
+      }
+
+      try {
+        const created = await createRoom({
+          blueName: fleetName,
+          blueScript,
+          redName: opponentName,
+          redScript,
+        });
+        if (cancelled) return;
+        const info = { room: created.room, token: created.token };
+        setRoomInfo(info);
+        setChatMessages(created.messages);
+        lastRoomUpdatedAtRef.current = created.updatedAt;
+        try {
+          window.localStorage.setItem(ROOM_STORAGE_KEY, JSON.stringify(info));
+        } catch {
+          // ignore
+        }
+      } catch {
+        // offline fallback
+      }
+    };
+    void initRoom();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll room every 1.5s to receive live SafeScript pushes & messages from the local LLM
+  useEffect(() => {
+    if (!roomInfo) return;
+    const timer = window.setInterval(async () => {
+      const state = await fetchRoom(roomInfo.room).catch(() => null);
+      if (!state) return;
+      if (state.updatedAt <= lastRoomUpdatedAtRef.current) return;
+
+      lastRoomUpdatedAtRef.current = state.updatedAt;
+      setAgentConnected(state.agentConnected);
+      setChatMessages(state.messages);
+
+      if (
+        state.blueScript &&
+        state.blueScript !== blueScript &&
+        compileShipScript(state.blueScript).ok
+      ) {
+        setBlueScript(state.blueScript);
+      }
+      if (
+        state.redScript &&
+        state.redScript !== redScript &&
+        compileShipScript(state.redScript).ok
+      ) {
+        setRedScript(state.redScript);
+      }
+    }, 1500);
+
+    return () => window.clearInterval(timer);
+  }, [roomInfo, blueScript, redScript]);
+
+  // Load account, public ladder, and /challenge/:code URL
   useEffect(() => {
     void fetchMe().then(({ account: acc, fleets }) => {
       setAccount(acc);
@@ -228,7 +318,9 @@ export function App() {
 
     void fetchPublicFleets().then(setPublicFleets);
 
-    const match = window.location.pathname.match(/^\/challenge\/([a-z0-9_-]+)\/?$/i);
+    const match = window.location.pathname.match(
+      /^\/challenge\/([a-z0-9_-]+)\/?$/i,
+    );
     if (match) {
       const code = match[1];
       void fetchFleetByCode(code).then((fleet) => {
@@ -237,21 +329,13 @@ export function App() {
         setOpponentName(`${fleet.name} (${fleet.authorName})`);
         setOpponentFleetId(fleet.id);
         setRedScript(fleet.script);
-        setChatMessages((prev) => [
-          ...prev,
-          {
-            id: `chal-${Date.now()}`,
-            role: "system",
-            text: `Loaded PvP challenge: ${fleet.name} by ${fleet.authorName} (${fleet.wins}W–${fleet.losses}L). Launch Round to battle!`,
-          },
-        ]);
       });
     }
   }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages, coachLoading]);
+  }, [chatMessages]);
 
   // Sync simulation snapshot into React UI (~8 Hz)
   const handleFrameUiSync = useCallback(() => {
@@ -281,36 +365,26 @@ export function App() {
         summary,
       });
 
-      // If in Adaptive LLM Rival mode, let the opponent LLM evolve its software for the next round!
-      if (opponentMode === "rival_llm") {
-        setRivalAdapting(true);
-        setRivalNote(null);
-        void requestRivalAdapt({
-          rivalScript: redScript,
-          lastSummary: summary,
-          round: snap.round,
-        })
-          .then((res) => {
-            setRedScript(res.script);
-            setRivalNote(res.explanation);
-            setChatMessages((prev) => [
-              ...prev,
-              {
-                id: `rival-${Date.now()}`,
-                role: "system",
-                text: `Opponent LLM evolved for Round ${snap.round + 1}: ${res.explanation}`,
-              },
-            ]);
-          })
-          .catch(() => {
-            setRivalNote("Rival kept its previous SafeScript.");
-          })
-          .finally(() => setRivalAdapting(false));
+      // Push round telemetry to the room so the connected local LLM wakes up immediately
+      if (roomInfo) {
+        void postRoomTelemetry({
+          room: roomInfo.room,
+          token: roomInfo.token,
+          summary,
+          blueScript,
+          redScript,
+        });
       }
     }
-  }, [activeFleetId, opponentFleetId, opponentMode, redScript]);
+  }, [
+    activeFleetId,
+    opponentFleetId,
+    opponentMode,
+    roomInfo,
+    blueScript,
+    redScript,
+  ]);
 
-  // Playback observer controls (no manual ship control!)
   const handleStartOrToggle = () => {
     const sim = simRef.current;
     if (sim.status === "idle") {
@@ -331,56 +405,52 @@ export function App() {
     setSnapshot(simRef.current.getSnapshot());
   };
 
-  // Coach LLM submission
+  // Send instruction to your connected local LLM via the live room
   const handleSendCoach = async (instructionText?: string) => {
     const text = (instructionText ?? coachInput).trim();
-    if (!text || coachLoading) return;
+    if (!text || sendingMsg || !roomInfo) return;
 
     setCoachInput("");
-    setChatMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: "user", text },
-    ]);
-    setCoachLoading(true);
-
+    setSendingMsg(true);
     try {
-      const res = await requestCoachUpdate({
-        instruction: text,
-        currentScript: blueScript,
-        lastSummary: snapshot.summary,
+      const res = await postRoomUserMessage({
+        room: roomInfo.room,
+        token: roomInfo.token,
+        text,
+        blueScript,
+        redScript,
       });
-      setBlueScript(res.script);
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          id: `c-${Date.now()}`,
-          role: "coach",
-          text: res.explanation,
-          complexity: res.complexity,
-        },
-      ]);
-      // If battle isn't running, reset cleanly so the new script starts fresh
-      if (simRef.current.status !== "running") {
-        simRef.current.setScripts(res.script, redScript);
-      }
+      lastRoomUpdatedAtRef.current = res.updatedAt;
+      setChatMessages(res.messages);
     } catch (err) {
       setChatMessages((prev) => [
         ...prev,
         {
-          id: `e-${Date.now()}`,
+          id: `err-${Date.now()}`,
           role: "system",
           text:
             err instanceof Error
               ? err.message
-              : "Could not reach fleet engineer.",
+              : "Failed to post message to room.",
+          at: Date.now(),
         },
       ]);
     } finally {
-      setCoachLoading(false);
+      setSendingMsg(false);
     }
   };
 
-  // Save fleet & copy PvP challenge link
+  const agentPrompt = roomInfo
+    ? `Read ${window.location.origin}/llms.txt and connect to room ${roomInfo.room} with Bearer token ${roomInfo.token}. Poll for my instructions and round telemetry, and push verified SafeScript updates to my squad live.`
+    : "";
+
+  const handleCopyAgentPrompt = async () => {
+    if (!agentPrompt) return;
+    await navigator.clipboard.writeText(agentPrompt).catch(() => {});
+    setCopiedPrompt(true);
+    window.setTimeout(() => setCopiedPrompt(false), 2200);
+  };
+
   const handleSaveFleet = async () => {
     if (!blueCompile.ok) return;
     setSaveStatus("Saving...");
@@ -461,7 +531,6 @@ export function App() {
     setOpponentName(name);
     setOpponentFleetId(fleetId);
     setRedScript(script);
-    setRivalNote(null);
     simRef.current.setScripts(blueScript, script);
     simRef.current.reset(1);
     lastRecordedRoundRef.current = 0;
@@ -479,10 +548,7 @@ export function App() {
       {/* Header — Crush-inspired minimal hairline bar */}
       <header className="w-full max-w-[1320px] mx-auto px-4 sm:px-6 pt-5 pb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <a
-            href="/"
-            className="inline-flex items-center gap-2 shrink-0"
-          >
+          <a href="/" className="inline-flex items-center gap-2 shrink-0">
             <img
               src="/favicon.svg"
               alt="Spaceships"
@@ -494,28 +560,36 @@ export function App() {
           </a>
           <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 text-[11px] font-mono-code text-neutral-500 dark:text-neutral-400">
             <Radio className="w-3 h-3" />
-            <span>no manual control · safescript + radio</span>
+            <span>5 combatants + 3 drones · safescript + /llms.txt</span>
           </span>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Quick opponent mode badge */}
+          <a
+            href="/llms.txt"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] font-mono-code text-neutral-500 hover:text-black dark:hover:text-white transition-colors"
+          >
+            <Terminal className="w-3 h-3" />
+            <span>/llms.txt</span>
+          </a>
+
           <button
             type="button"
             onClick={() => setTab("opponents")}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-xs font-medium transition-colors cursor-pointer"
           >
-            {opponentMode === "rival_llm" ? (
-              <Sparkles className="w-3.5 h-3.5 text-rose-500" />
+            {opponentMode === "local_llm" ? (
+              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
             ) : opponentMode === "player" ? (
-              <Users className="w-3.5 h-3.5 text-rose-500" />
+              <Users className="w-3.5 h-3.5 text-amber-500" />
             ) : (
               <Cpu className="w-3.5 h-3.5 text-neutral-500" />
             )}
             <span className="truncate max-w-[150px]">vs {opponentName}</span>
           </button>
 
-          {/* Guest mode -> Keep ships with email */}
           {account ? (
             <div className="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 text-xs">
               <span className="font-medium truncate max-w-[120px]">
@@ -537,7 +611,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 text-xs font-medium transition-colors cursor-pointer"
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>Keep ships</span>
+              <span>Keep squad</span>
             </button>
           )}
 
@@ -558,12 +632,11 @@ export function App() {
 
       {/* Main Workspace */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 pb-6 pt-2 grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Column: 3D Spherical Container + Live Radio Transmissions */}
+        {/* Left Column: Tilted 3D Earth Battlefield + Live Squad Radio */}
         <section className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
           <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden bg-white dark:bg-[#111111] flex flex-col">
             {/* Arena Top Bar */}
             <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center justify-between gap-3">
-              {/* Match scoreboard */}
               <div className="flex items-center gap-3 text-xs">
                 <span className="font-mono-code font-medium px-2 py-0.5 rounded-md bg-neutral-100 dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300">
                   R{snapshot.round}
@@ -574,7 +647,8 @@ export function App() {
                     <span className="w-2 h-2 rounded-full bg-sky-500" />
                     <span className="truncate max-w-[100px]">{fleetName}</span>
                     <span className="font-mono-code">
-                      {snapshot.blueStats.alive}/{snapshot.blueStats.total}
+                      {snapshot.blueStats.combatantsAlive}c·
+                      {snapshot.blueStats.dronesAlive}d
                     </span>
                   </span>
                   <span className="text-neutral-300 dark:text-neutral-700">
@@ -586,7 +660,8 @@ export function App() {
                       {opponentName}
                     </span>
                     <span className="font-mono-code">
-                      {snapshot.redStats.alive}/{snapshot.redStats.total}
+                      {snapshot.redStats.combatantsAlive}c·
+                      {snapshot.redStats.dronesAlive}d
                     </span>
                   </span>
                 </div>
@@ -596,12 +671,11 @@ export function App() {
                 </span>
               </div>
 
-              {/* Observer Playback Controls */}
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleStartOrToggle}
-                  disabled={!blueCompile.ok || !redCompile.ok || rivalAdapting}
+                  disabled={!blueCompile.ok || !redCompile.ok}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 text-xs font-medium transition-colors disabled:opacity-40 cursor-pointer"
                 >
                   {snapshot.status === "running" ? (
@@ -618,7 +692,9 @@ export function App() {
                     <>
                       <Play className="w-3.5 h-3.5" />
                       <span>
-                        {snapshot.status === "paused" ? "Resume" : "Launch Round"}
+                        {snapshot.status === "paused"
+                          ? "Resume"
+                          : "Launch Round"}
                       </span>
                     </>
                   )}
@@ -626,9 +702,7 @@ export function App() {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setSpeedMultiplier((s) => (s === 1 ? 2 : 1))
-                  }
+                  onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
                   title="Simulation speed"
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-mono-code transition-colors cursor-pointer ${
                     speedMultiplier === 2
@@ -651,28 +725,27 @@ export function App() {
               </div>
             </div>
 
-            {/* 2D Circular Space Arena Viewport */}
+            {/* Tilted 3D Earth Battlefield Viewport */}
             <div className="relative h-[460px] sm:h-[540px] w-full">
-              <Arena2D
+              <Arena3D
                 simRef={simRef}
+                theme={theme}
                 selectedShipId={selectedShipId}
                 onSelectShip={setSelectedShipId}
                 onFrameUiSync={handleFrameUiSync}
                 speedMultiplier={speedMultiplier}
               />
 
-              {/* Subtle top-left camera hint & score */}
               <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
                 <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 text-[11px] font-mono-code text-neutral-200">
                   Series {score.blue}–{score.red}
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
-                <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-300">
-                  Drag to pan · Scroll to zoom · Click unit for sensor ring · Double-click to reset
+                <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
+                  Drag to orbit · Right-drag to pan · Scroll to zoom · Click unit
                 </div>
               </div>
 
-              {/* Selected Ship Read-Only Telemetry Inspector */}
               {selectedShip && (
                 <div className="absolute top-3 right-3 w-56 rounded-xl bg-white/90 dark:bg-[#111111]/90 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 p-3 text-xs space-y-2 shadow-lg animate-msg">
                   <div className="flex items-center justify-between">
@@ -685,8 +758,8 @@ export function App() {
                     >
                       {selectedShip.name}
                     </span>
-                    <span className="font-mono-code text-[11px] text-neutral-400">
-                      {selectedShip.alive ? "ONLINE" : "DESTROYED"}
+                    <span className="font-mono-code text-[10px] uppercase text-neutral-400">
+                      {selectedShip.role}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 font-mono-code text-[11px]">
@@ -697,9 +770,9 @@ export function App() {
                       </span>
                     </div>
                     <div className="text-neutral-500">
-                      EN:{" "}
+                      ALT:{" "}
                       <span className="text-neutral-900 dark:text-neutral-100">
-                        {Math.round(selectedShip.energy)}
+                        {selectedShip.altitude}m
                       </span>
                     </div>
                     <div className="text-neutral-500">
@@ -726,7 +799,6 @@ export function App() {
                 </div>
               )}
 
-              {/* Round Finished Overlay */}
               {snapshot.status === "finished" && snapshot.summary && (
                 <div className="absolute inset-x-4 bottom-4 rounded-2xl bg-white/95 dark:bg-[#111111]/95 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 p-4 shadow-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-msg">
                   <div className="space-y-1">
@@ -752,17 +824,6 @@ export function App() {
                         {snapshot.summary.red.transmissionsSent}
                       </span>
                     </div>
-                    {rivalAdapting && (
-                      <p className="text-xs text-rose-500">
-                        Opponent LLM is analyzing telemetry and rewriting its
-                        SafeScript...
-                      </p>
-                    )}
-                    {rivalNote && !rivalAdapting && (
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                        Rival adapted: {rivalNote}
-                      </p>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -771,13 +832,12 @@ export function App() {
                       onClick={() => setTab("coach")}
                       className="px-3.5 py-2 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-xs font-medium transition-colors cursor-pointer"
                     >
-                      Coach ships
+                      Coach squad
                     </button>
                     <button
                       type="button"
-                      disabled={rivalAdapting}
                       onClick={handleStartOrToggle}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 text-xs font-medium transition-colors disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 text-xs font-medium transition-colors cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />
                       <span>Next Round</span>
@@ -788,12 +848,12 @@ export function App() {
             </div>
           </div>
 
-          {/* Live Ship Radio Transmissions Feed */}
+          {/* Live Squad Radio Transmissions Feed */}
           <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] overflow-hidden">
             <div className="px-4 py-2 border-b border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300">
                 <Radio className="w-3.5 h-3.5 text-neutral-400" />
-                <span>Live Radio Transmissions</span>
+                <span>Live Squad Radio</span>
               </span>
               <span className="font-mono-code text-[11px] text-neutral-400">
                 CT {snapshot.blueStats.transmissionsSent} tx · T{" "}
@@ -803,7 +863,7 @@ export function App() {
             <div className="px-4 py-2.5 h-28 overflow-y-auto space-y-1.5 font-mono-code text-[11px]">
               {snapshot.recentTransmissions.length === 0 ? (
                 <div className="text-neutral-400 dark:text-neutral-500 py-4 text-center">
-                  Launch a round to intercept ship-to-ship radio transmissions.
+                  Launch a round to intercept squad &amp; drone radio callouts.
                 </div>
               ) : (
                 snapshot.recentTransmissions.slice(0, 14).map((m) => (
@@ -836,13 +896,12 @@ export function App() {
           </div>
         </section>
 
-        {/* Right Column: Crush-styled Coach / SafeScript / Opponents Panel */}
-        <section className="lg:col-span-5 xl:col-span-4 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex flex-col overflow-hidden h-[640px] lg:h-[678px]">
-          {/* Segmented Tab Bar */}
+        {/* Right Column: Crush-styled Local LLM Coach / SafeScript / Opponents Panel */}
+        <section className="lg:col-span-5 xl:col-span-4 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex flex-col overflow-hidden h-[660px] lg:h-[708px]">
           <div className="p-2 border-b border-neutral-100 dark:border-neutral-800/80 grid grid-cols-3 gap-1">
             {(
               [
-                { id: "coach", label: "Coach", icon: Bot },
+                { id: "coach", label: "Local LLM", icon: Bot },
                 { id: "script", label: "SafeScript", icon: Code2 },
                 { id: "opponents", label: "Opponents", icon: Swords },
               ] as const
@@ -867,9 +926,50 @@ export function App() {
             })}
           </div>
 
-          {/* TAB 1: LLM Fleet Coach Chat */}
+          {/* TAB 1: Local LLM Room Chat (like chess.uriv.me) */}
           {tab === "coach" && (
             <div className="flex-1 flex flex-col min-h-0">
+              {/* Connect Local LLM Banner */}
+              <div className="px-3.5 py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 bg-neutral-50/70 dark:bg-[#0d0d0d] flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-medium">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        agentConnected
+                          ? "bg-emerald-500"
+                          : "bg-amber-400 animate-pulse"
+                      }`}
+                    />
+                    <span>
+                      {agentConnected
+                        ? "Local LLM connected"
+                        : "Connect your local LLM"}
+                    </span>
+                  </div>
+                  {roomInfo && (
+                    <div className="font-mono-code text-[10px] text-neutral-400 truncate">
+                      room {roomInfo.room} · /llms.txt
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={!roomInfo}
+                  onClick={() => void handleCopyAgentPrompt()}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black text-white dark:bg-white dark:text-[#0a0a0a] text-[11px] font-medium hover:opacity-90 transition-opacity disabled:opacity-40 cursor-pointer"
+                >
+                  {copiedPrompt ? (
+                    <Check className="w-3 h-3 text-emerald-400 dark:text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>
+                    {copiedPrompt ? "Copied prompt" : "Copy agent prompt"}
+                  </span>
+                </button>
+              </div>
+
+              {/* Chat Thread */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
                 {chatMessages.map((msg) => (
                   <div
@@ -897,14 +997,6 @@ export function App() {
                     </div>
                   </div>
                 ))}
-
-                {coachLoading && (
-                  <div className="flex justify-start animate-msg">
-                    <div className="bg-neutral-100 dark:bg-[#1c1c1c] rounded-2xl px-3.5 py-2.5 text-xs text-neutral-500 font-mono-code">
-                      Rewriting &amp; verifying SafeScript...
-                    </div>
-                  </div>
-                )}
                 <div ref={chatEndRef} />
               </div>
 
@@ -914,7 +1006,7 @@ export function App() {
                   <button
                     key={q}
                     type="button"
-                    disabled={coachLoading}
+                    disabled={sendingMsg || !roomInfo}
                     onClick={() => void handleSendCoach(q)}
                     className="shrink-0 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] text-neutral-600 dark:text-neutral-400 transition-colors cursor-pointer"
                   >
@@ -935,12 +1027,12 @@ export function App() {
                   type="text"
                   value={coachInput}
                   onChange={(e) => setCoachInput(e.target.value)}
-                  placeholder="Tell your LLM how to change your squad..."
+                  placeholder="Tell your local LLM how to change your squad..."
                   className="flex-1 px-3.5 py-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] text-sm outline-none focus:border-black dark:focus:border-white transition-colors"
                 />
                 <button
                   type="submit"
-                  disabled={coachLoading || !coachInput.trim()}
+                  disabled={sendingMsg || !coachInput.trim() || !roomInfo}
                   aria-label="Send instruction"
                   className="p-2.5 rounded-full bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-[#0a0a0a] dark:hover:bg-neutral-200 transition-colors disabled:opacity-40 cursor-pointer"
                 >
@@ -959,7 +1051,7 @@ export function App() {
                   value={fleetName}
                   onChange={(e) => setFleetName(e.target.value)}
                   maxLength={40}
-                  placeholder="Fleet name"
+                  placeholder="Squad name"
                   className="flex-1 px-3 py-1.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] text-xs font-medium outline-none focus:border-black dark:focus:border-white"
                 />
                 <button
@@ -987,7 +1079,6 @@ export function App() {
                 </button>
               </div>
 
-              {/* Static Verification Status Pill */}
               <div
                 className={`px-3 py-2 rounded-xl border text-xs font-mono-code flex items-center justify-between gap-2 ${
                   blueCompile.ok
@@ -1003,7 +1094,6 @@ export function App() {
                 </span>
               </div>
 
-              {/* Monospace Editor */}
               <textarea
                 value={blueScript}
                 onChange={(e) => setBlueScript(e.target.value)}
@@ -1011,7 +1101,6 @@ export function App() {
                 className="flex-1 w-full p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] font-mono-code text-xs leading-relaxed resize-none outline-none focus:border-black dark:focus:border-white"
               />
 
-              {/* Saved Fleets quick switcher if signed in */}
               {myFleets.length > 1 && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
                   <span className="text-[11px] text-neutral-400 shrink-0">
@@ -1041,47 +1130,44 @@ export function App() {
             </div>
           )}
 
-          {/* TAB 3: Opponents (Computer Base SafeScripts, Adaptive LLM Rival, PvP Players) */}
+          {/* TAB 3: Opponents (Computer Base SafeScripts, Local LLM Rival, PvP) */}
           {tab === "opponents" && (
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              {/* Adaptive LLM Rival */}
               <div className="space-y-2">
                 <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
-                  vs Adaptive LLM
+                  vs Local LLM Rival (API)
                 </div>
                 <button
                   type="button"
                   onClick={() =>
                     selectOpponentPreset(
-                      "rival_llm",
-                      "Adaptive LLM Rival",
+                      "local_llm",
+                      "Local LLM Rival",
                       COMPUTER_PRESETS[0].script,
                     )
                   }
                   className={`w-full text-left p-3.5 rounded-2xl border transition-colors cursor-pointer space-y-1 ${
-                    opponentMode === "rival_llm"
+                    opponentMode === "local_llm"
                       ? "border-black dark:border-white bg-neutral-50 dark:bg-neutral-900/60"
                       : "border-neutral-200 dark:border-neutral-800 hover:border-neutral-400 dark:hover:border-neutral-600"
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
-                      <Sparkles className="w-3.5 h-3.5 text-rose-500" />
-                      <span>Adaptive LLM Rival</span>
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Local LLM Rival</span>
                     </span>
-                    <span className="font-mono-code text-[11px] text-rose-500">
-                      Evolves each round
+                    <span className="font-mono-code text-[11px] text-amber-500">
+                      team: &quot;red&quot;
                     </span>
                   </div>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                    Starts with Base Sentinel SafeScript, then reads round
-                    telemetry and rewrites its own ships between rounds to
-                    counter you.
+                    Connect a local LLM agent via /llms.txt to push enemy
+                    SafeScript updates (`team: &quot;red&quot;`) between rounds!
                   </p>
                 </button>
               </div>
 
-              {/* Computer Base SafeScript Opponents */}
               <div className="space-y-2">
                 <div className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
                   vs Computer (Base SafeScript)
@@ -1125,7 +1211,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* Community PvP Ladder */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-mono-code uppercase tracking-wider text-neutral-400">
@@ -1142,9 +1227,9 @@ export function App() {
 
                 {publicFleets.length === 0 ? (
                   <div className="p-4 rounded-2xl border border-dashed border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 text-center space-y-2">
-                    <p>No player fleets published yet.</p>
+                    <p>No player squads published yet.</p>
                     <p className="text-[11px] text-neutral-400">
-                      Save your fleet in the SafeScript tab to be the first on
+                      Save your squad in the SafeScript tab to be the first on
                       the ladder, or share a challenge link with a friend.
                     </p>
                   </div>

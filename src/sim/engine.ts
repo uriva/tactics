@@ -18,25 +18,38 @@ import type {
 } from "./types.ts";
 
 export const ARENA_RADIUS = 1100;
-export const SENSOR_RANGE = 760;
-export const SHIPS_PER_TEAM = 5;
+export const SENSOR_RANGE = 780;
+export const COMBATANTS_PER_TEAM = 5;
+export const DRONES_PER_TEAM = 3;
 export const ROUND_DURATION_SEC = 90;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
 
-// Snappy tactical footwork (modern infantry combat)
-const MAX_SPEED = 145;
-const MAX_ACCEL = 420;
-const DRAG = 2.8;
-const UNIT_RADIUS = 16;
-const UNIT_MAX_HP = 100;
+// Combatant (infantry) constants
+const INFANTRY_MAX_SPEED = 142;
+const INFANTRY_MAX_ACCEL = 420;
+const INFANTRY_DRAG = 2.8;
+const INFANTRY_RADIUS = 16;
+const INFANTRY_MAX_HP = 100;
+
+// Suicide Drone (FPV loitering munition) constants
+const DRONE_ALTITUDE = 54; // flies over walls (36) & crates (34), weaves around tall buildings (95)
+const DRONE_MAX_SPEED = 250;
+const DRONE_MAX_ACCEL = 520;
+const DRONE_DRAG = 1.65;
+const DRONE_RADIUS = 14;
+const DRONE_MAX_HP = 35;
+const DRONE_DETONATE_TRIGGER = 40;
+const DRONE_BLAST_RADIUS = 125;
+const DRONE_BLAST_DAMAGE = 78;
+
 const UNIT_MAX_ENERGY = 100;
 const ENERGY_REGEN = 32;
 const FIRE_ENERGY_COST = 12;
 const FIRE_COOLDOWN = 0.28;
 const TX_ENERGY_COST = 1;
-const BULLET_SPEED = 780;
+const BULLET_SPEED = 800;
 const BULLET_DAMAGE = 15;
-const BULLET_MAX_AGE = 1.25;
+const BULLET_MAX_AGE = 1.2;
 const TRAIL_LENGTH = 16;
 
 const vecLen = (v: Vec2): number => Math.hypot(v[0], v[1]);
@@ -92,6 +105,7 @@ function makeStruct(
   cy: number,
   w: number,
   h: number,
+  height: number,
 ): ArenaStructure {
   return {
     id,
@@ -100,32 +114,30 @@ function makeStruct(
     pos: [cx, cy],
     w,
     h,
+    height,
     radius: Math.round(Math.hypot(w / 2, h / 2)),
   };
 }
 
 function createCompoundStructures(): ArenaStructure[] {
-  // Balanced urban compound inside R=1100 drone overwatch perimeter:
-  // Central Command Compound, North & South Flank Buildings, Mid Barricades, and Cargo Crates.
+  // Modern urban compound on Earth:
+  // Tall buildings (height 95-115) block both ground & drones;
+  // Blast walls (36) & cargo crates (34) provide ground cover while FPV drones fly over them!
   return [
-    // Central compound split by narrow cross-alley
-    makeStruct("b-mid-n", "Mid North Block", "building", 0, -145, 220, 110),
-    makeStruct("b-mid-s", "Mid South Block", "building", 0, 145, 220, 110),
-    // Outer north & south tactical buildings creating flank lanes
-    makeStruct("b-north", "North Warehouse", "building", 0, -520, 340, 140),
-    makeStruct("b-south", "South Depot", "building", 0, 520, 340, 140),
-    // Symmetric CT (left) and T (right) forward cover walls
-    makeStruct("w-ct-n", "West Wall North", "wall", -360, -290, 44, 210),
-    makeStruct("w-ct-s", "West Wall South", "wall", -360, 290, 44, 210),
-    makeStruct("w-t-n", "East Wall North", "wall", 360, -290, 44, 210),
-    makeStruct("w-t-s", "East Wall South", "wall", 360, 290, 44, 210),
-    // Mid-lane tactical cargo containers / crates for corner peeking
-    makeStruct("c-mid-w", "West Container", "crate", -210, 0, 76, 116),
-    makeStruct("c-mid-e", "East Container", "crate", 210, 0, 76, 116),
-    makeStruct("c-flank-nw", "NW Crates", "crate", -460, -580, 120, 64),
-    makeStruct("c-flank-se", "SE Crates", "crate", 460, 580, 120, 64),
-    makeStruct("c-flank-sw", "SW Crates", "crate", -460, 580, 120, 64),
-    makeStruct("c-flank-ne", "NE Crates", "crate", 460, -580, 120, 64),
+    makeStruct("b-mid-n", "Mid North Block", "building", 0, -155, 220, 110, 96),
+    makeStruct("b-mid-s", "Mid South Block", "building", 0, 155, 220, 110, 96),
+    makeStruct("b-north", "North Warehouse", "building", 0, -520, 340, 140, 110),
+    makeStruct("b-south", "South Depot", "building", 0, 520, 340, 140, 110),
+    makeStruct("w-ct-n", "West Wall North", "wall", -360, -290, 44, 210, 36),
+    makeStruct("w-ct-s", "West Wall South", "wall", -360, 290, 44, 210, 36),
+    makeStruct("w-t-n", "East Wall North", "wall", 360, -290, 44, 210, 36),
+    makeStruct("w-t-s", "East Wall South", "wall", 360, 290, 44, 210, 36),
+    makeStruct("c-mid-w", "West Container", "crate", -210, 0, 76, 116, 34),
+    makeStruct("c-mid-e", "East Container", "crate", 210, 0, 76, 116, 34),
+    makeStruct("c-flank-nw", "NW Crates", "crate", -460, -580, 120, 64, 32),
+    makeStruct("c-flank-se", "SE Crates", "crate", 460, 580, 120, 64, 32),
+    makeStruct("c-flank-sw", "SW Crates", "crate", -460, 580, 120, 64, 32),
+    makeStruct("c-flank-ne", "NE Crates", "crate", 460, -580, 120, 64, 32),
   ];
 }
 
@@ -149,7 +161,6 @@ function pointInsideRect(
   );
 }
 
-// Liang-Barsky segment vs AABB intersection for crisp wall line-of-sight
 function segmentHitsRect(a: Vec2, b: Vec2, st: ArenaStructure): boolean {
   const minX = st.pos[0] - st.w / 2;
   const maxX = st.pos[0] + st.w / 2;
@@ -217,7 +228,6 @@ function resolveCircleRectCollision(
       vel[1] -= vn * ny;
     }
   } else {
-    // Center is inside rect: push out along shallowest axis
     const overlapX = halfW + radius - Math.abs(pos[0] - st.pos[0]);
     const overlapY = halfH + radius - Math.abs(pos[1] - st.pos[1]);
     if (overlapX < overlapY) {
@@ -235,7 +245,9 @@ function resolveCircleRectCollision(
 function spawnTeamUnits(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
   const prefix = team === "blue" ? "CT" : "T";
-  const offsets: Vec2[] = [
+
+  // 5 ground combatants
+  const combatantOffsets: Vec2[] = [
     [0, 0],
     [-35 * sign, -120],
     [-35 * sign, 120],
@@ -243,25 +255,33 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     [35 * sign, 65],
   ];
 
-  return offsets.map((off, index) => {
+  // 3 aerial FPV suicide drones hovering behind/flanking the squad
+  const droneOffsets: Vec2[] = [
+    [-95 * sign, -165],
+    [-95 * sign, 0],
+    [-95 * sign, 165],
+  ];
+
+  const combatants: ShipState[] = combatantOffsets.map((off, index) => {
     const pos: Vec2 = [sign * 720 + off[0], off[1]];
-    const heading: Vec2 = [-sign, 0];
     return {
-      id: `${team}-${index + 1}`,
+      id: `${team}-c${index + 1}`,
       name: `${prefix}-${index + 1}`,
       index,
       team,
+      role: "combatant",
+      altitude: 0,
       pos,
       vel: [0, 0],
-      heading,
+      heading: [-sign, 0],
       thrust: [0, 0],
-      hp: UNIT_MAX_HP,
-      maxHp: UNIT_MAX_HP,
+      hp: INFANTRY_MAX_HP,
+      maxHp: INFANTRY_MAX_HP,
       energy: UNIT_MAX_ENERGY,
       maxEnergy: UNIT_MAX_ENERGY,
       cooldown: 0.2 + index * 0.05,
       alive: true,
-      radius: UNIT_RADIUS,
+      radius: INFANTRY_RADIUS,
       memory: {},
       trail: [pos],
       lastError: null,
@@ -275,6 +295,42 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       transmissionsSent: 0,
     };
   });
+
+  const drones: ShipState[] = droneOffsets.map((off, i) => {
+    const pos: Vec2 = [sign * 720 + off[0], off[1]];
+    return {
+      id: `${team}-d${i + 1}`,
+      name: `${prefix}-D${i + 1}`,
+      index: COMBATANTS_PER_TEAM + i,
+      team,
+      role: "drone",
+      altitude: DRONE_ALTITUDE,
+      pos,
+      vel: [-sign * 40, 0],
+      heading: [-sign, 0],
+      thrust: [0, 0],
+      hp: DRONE_MAX_HP,
+      maxHp: DRONE_MAX_HP,
+      energy: UNIT_MAX_ENERGY,
+      maxEnergy: UNIT_MAX_ENERGY,
+      cooldown: 0,
+      alive: true,
+      radius: DRONE_RADIUS,
+      memory: {},
+      trail: [pos],
+      lastError: null,
+      lastSensorEnemies: 0,
+      lastInboxCount: 0,
+      lastTxChannel: null,
+      kills: 0,
+      damageDealt: 0,
+      shotsFired: 0,
+      shotsHit: 0,
+      transmissionsSent: 0,
+    };
+  });
+
+  return [...combatants, ...drones];
 }
 
 export class BattleSimulation {
@@ -353,32 +409,74 @@ export class BattleSimulation {
     if (this.status === "paused") this.status = "running";
   }
 
+  private detonateDrone(drone: ShipState): void {
+    if (!drone.alive || drone.role !== "drone") return;
+    drone.alive = false;
+    drone.hp = 0;
+
+    this.explosions.push({
+      id: `blast-${this.nextId++}`,
+      pos: [drone.pos[0], drone.pos[1]],
+      altitude: 16,
+      team: drone.team,
+      age: 0,
+      maxAge: 0.75,
+      scale: DRONE_BLAST_RADIUS,
+      isBlast: true,
+    });
+
+    // Apply splash damage to all enemy units within DRONE_BLAST_RADIUS
+    for (const target of this.ships) {
+      if (!target.alive || target.team === drone.team) continue;
+      const d = Math.hypot(
+        target.pos[0] - drone.pos[0],
+        target.pos[1] - drone.pos[1],
+      );
+      if (d <= DRONE_BLAST_RADIUS) {
+        const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
+        const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff);
+        target.hp = Math.max(0, target.hp - dmg);
+        drone.damageDealt += dmg;
+        drone.shotsHit += 1;
+        if (target.hp <= 0) {
+          target.alive = false;
+          drone.kills += 1;
+        }
+      }
+    }
+  }
+
   stepFrame(dtRaw: number, triggerAi = true): void {
     if (this.status !== "running") return;
     const dt = Math.min(Math.max(dtRaw, 0.001), 0.05);
     this.elapsed += dt;
     this.aiAccum += dt;
 
-    // 1. Update operatives movement & wall collision
+    // 1. Update combatants & suicide drones
     for (const unit of this.ships) {
       if (!unit.alive) continue;
+
+      const isDrone = unit.role === "drone";
+      const maxAccel = isDrone ? DRONE_MAX_ACCEL : INFANTRY_MAX_ACCEL;
+      const maxSpeed = isDrone ? DRONE_MAX_SPEED : INFANTRY_MAX_SPEED;
+      const drag = isDrone ? DRONE_DRAG : INFANTRY_DRAG;
 
       unit.cooldown = Math.max(0, unit.cooldown - dt);
       unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
 
       const accel = clampVec(unit.thrust, 1);
-      unit.vel[0] += accel[0] * MAX_ACCEL * dt;
-      unit.vel[1] += accel[1] * MAX_ACCEL * dt;
+      unit.vel[0] += accel[0] * maxAccel * dt;
+      unit.vel[1] += accel[1] * maxAccel * dt;
 
-      const damping = Math.exp(-DRAG * dt);
+      const damping = Math.exp(-drag * dt);
       unit.vel[0] *= damping;
       unit.vel[1] *= damping;
 
-      unit.vel = clampVec(unit.vel, MAX_SPEED);
+      unit.vel = clampVec(unit.vel, maxSpeed);
       unit.pos[0] += unit.vel[0] * dt;
       unit.pos[1] += unit.vel[1] * dt;
 
-      // Circular overwatch perimeter containment
+      // Circular perimeter containment
       const distFromOrigin = vecLen(unit.pos);
       const maxR = ARENA_RADIUS - unit.radius;
       if (distFromOrigin > maxR) {
@@ -394,8 +492,9 @@ export class BattleSimulation {
         }
       }
 
-      // Building / wall / crate sliding collision
+      // Collision: combatants collide with ALL structures; drones fly over low walls/crates!
       for (const st of this.structures) {
+        if (isDrone && st.height < unit.altitude) continue;
         resolveCircleRectCollision(unit.pos, unit.vel, unit.radius, st);
       }
 
@@ -412,9 +511,23 @@ export class BattleSimulation {
         unit.trail.push([unit.pos[0], unit.pos[1]]);
         if (unit.trail.length > TRAIL_LENGTH) unit.trail.shift();
       }
+
+      // Proximity detonation for suicide drones
+      if (isDrone) {
+        const nearEnemy = this.ships.find(
+          (other) =>
+            other.alive &&
+            other.team !== unit.team &&
+            Math.hypot(other.pos[0] - unit.pos[0], other.pos[1] - unit.pos[1]) <=
+              DRONE_DETONATE_TRIGGER,
+        );
+        if (nearEnemy) {
+          this.detonateDrone(unit);
+        }
+      }
     }
 
-    // 2. Update tracer rounds & hit detection
+    // 2. Update rifle tracer rounds & hit detection (can hit both infantry & drones!)
     const survivingProjectiles: ProjectileState[] = [];
     for (const p of this.projectiles) {
       p.age += dt;
@@ -426,7 +539,6 @@ export class BattleSimulation {
 
       if (vecLen(p.pos) > ARENA_RADIUS) continue;
 
-      // Blocked by buildings, walls, and crates
       let blocked = false;
       for (const st of this.structures) {
         if (
@@ -437,9 +549,10 @@ export class BattleSimulation {
           this.explosions.push({
             id: `exp-${this.nextId++}`,
             pos: [p.pos[0], p.pos[1]],
+            altitude: 18,
             team: p.team,
             age: 0,
-            maxAge: 0.18,
+            maxAge: 0.16,
             scale: 12,
           });
           break;
@@ -451,7 +564,7 @@ export class BattleSimulation {
       for (const unit of this.ships) {
         if (!unit.alive || unit.team === p.team) continue;
         const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
-        if (d <= unit.radius + 5.5) {
+        if (d <= unit.radius + 7) {
           hit = true;
           unit.hp = Math.max(0, unit.hp - BULLET_DAMAGE);
           const owner = this.ships.find((s) => s.id === p.ownerId);
@@ -462,10 +575,11 @@ export class BattleSimulation {
           this.explosions.push({
             id: `exp-${this.nextId++}`,
             pos: [p.pos[0], p.pos[1]],
+            altitude: unit.role === "drone" ? DRONE_ALTITUDE : 18,
             team: p.team,
             age: 0,
-            maxAge: unit.hp <= 0 ? 0.85 : 0.24,
-            scale: unit.hp <= 0 ? 48 : 16,
+            maxAge: unit.hp <= 0 ? 0.65 : 0.22,
+            scale: unit.hp <= 0 ? 44 : 15,
           });
 
           if (unit.hp <= 0) {
@@ -490,7 +604,7 @@ export class BattleSimulation {
       return r.age < r.maxAge;
     });
 
-    // 4. Win / timeout check
+    // 4. Win check (round ends if all units on a side are eliminated, or all combatants on a side + no drones)
     const blueAlive = this.ships.filter((s) => s.team === "blue" && s.alive).length;
     const redAlive = this.ships.filter((s) => s.team === "red" && s.alive).length;
 
@@ -526,8 +640,10 @@ export class BattleSimulation {
             unit.team === "blue" ? this.compiledBlue : this.compiledRed;
           if (!script) return;
 
+          const isDrone = unit.role === "drone";
           const enemies: Array<Record<string, unknown>> = [];
           const allies: Array<Record<string, unknown>> = [];
+
           for (const other of livingUnits) {
             if (other.id === unit.id) continue;
             const dist = Math.hypot(
@@ -535,12 +651,19 @@ export class BattleSimulation {
               other.pos[1] - unit.pos[1],
             );
             if (dist > SENSOR_RANGE) continue;
-            const occluded = this.structures.some((st) =>
-              segmentHitsRect(unit.pos, other.pos, st),
-            );
+
+            // Drones see over low walls/crates; only tall buildings occlude aerial view
+            const occluded = this.structures.some((st) => {
+              if ((isDrone || other.role === "drone") && st.height < DRONE_ALTITUDE) {
+                return false;
+              }
+              return segmentHitsRect(unit.pos, other.pos, st);
+            });
+
             const entry = {
               id: other.id,
               name: other.name,
+              role: other.role,
               pos: [other.pos[0], other.pos[1]],
               vel: [other.vel[0], other.vel[1]],
               heading: [other.heading[0], other.heading[1]],
@@ -568,6 +691,7 @@ export class BattleSimulation {
           }
 
           const sensedStructures = this.structures
+            .filter((st) => !isDrone || st.height >= DRONE_ALTITUDE)
             .map((st) => ({
               id: st.id,
               name: st.name,
@@ -575,6 +699,7 @@ export class BattleSimulation {
               pos: [st.pos[0], st.pos[1]],
               w: st.w,
               h: st.h,
+              height: st.height,
               radius: st.radius,
               dist: pointToRectDistance(unit.pos[0], unit.pos[1], st),
             }))
@@ -600,6 +725,8 @@ export class BattleSimulation {
               name: unit.name,
               index: unit.index,
               team: unit.team,
+              role: unit.role,
+              altitude: unit.altitude,
               pos: [unit.pos[0], unit.pos[1]],
               vel: [unit.vel[0], unit.vel[1]],
               heading: [unit.heading[0], unit.heading[1]],
@@ -634,7 +761,6 @@ export class BattleSimulation {
           }
           const cmd = output as Record<string, unknown>;
 
-          // Support both `move` and `thrust` for seamless compatibility
           const moveVec = sanitizeVec2(cmd.move ?? cmd.thrust);
           if (moveVec) {
             unit.thrust = clampVec(moveVec, 1);
@@ -644,7 +770,15 @@ export class BattleSimulation {
             unit.memory = sanitizeMemory(cmd.memory);
           }
 
+          // Drones can trigger remote detonation early via `{ detonate: true }`
+          if (isDrone && cmd.detonate === true) {
+            this.detonateDrone(unit);
+            return;
+          }
+
+          // Combatants fire rifles (drones do not carry rifles; they are suicide drones)
           if (
+            !isDrone &&
             cmd.fire &&
             unit.cooldown <= 0 &&
             unit.energy >= FIRE_ENERGY_COST
@@ -672,11 +806,13 @@ export class BattleSimulation {
                 unit.pos[1] + aimDir[1] * (unit.radius + 5),
               ],
               vel: [aimDir[0] * BULLET_SPEED, aimDir[1] * BULLET_SPEED],
+              altitude: 22,
               age: 0,
               maxAge: BULLET_MAX_AGE,
             });
           }
 
+          // Squad radio transmissions (both combatants and scout drones can transmit!)
           if (
             cmd.transmit &&
             typeof cmd.transmit === "object" &&
@@ -716,7 +852,7 @@ export class BattleSimulation {
               team: unit.team,
               channel,
               age: 0,
-              maxAge: 0.72,
+              maxAge: 0.45,
             });
           }
         }),
@@ -731,6 +867,10 @@ export class BattleSimulation {
     return {
       team,
       alive: teamUnits.filter((s) => s.alive).length,
+      combatantsAlive: teamUnits.filter(
+        (s) => s.alive && s.role === "combatant",
+      ).length,
+      dronesAlive: teamUnits.filter((s) => s.alive && s.role === "drone").length,
       total: teamUnits.length,
       totalHp: Math.round(teamUnits.reduce((acc, s) => acc + s.hp, 0)),
       damageDealt: Math.round(
@@ -752,7 +892,9 @@ export class BattleSimulation {
     const red = this.getTeamTelemetry("red");
 
     let winner: TeamId | "draw" = "draw";
-    if (blue.alive !== red.alive) {
+    if (blue.combatantsAlive !== red.combatantsAlive) {
+      winner = blue.combatantsAlive > red.combatantsAlive ? "blue" : "red";
+    } else if (blue.alive !== red.alive) {
       winner = blue.alive > red.alive ? "blue" : "red";
     } else if (blue.totalHp !== red.totalHp) {
       winner = blue.totalHp > red.totalHp ? "blue" : "red";

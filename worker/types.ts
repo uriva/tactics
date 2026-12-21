@@ -1,7 +1,20 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  GEMINI_API_KEY?: string;
+}
+
+export interface RoomRow {
+  id: string;
+  token: string;
+  blue_name: string;
+  blue_script: string;
+  red_name: string;
+  red_script: string;
+  last_summary_json: string | null;
+  messages_json: string;
+  agent_connected: number;
+  updated_at: number;
+  created_at: number;
 }
 
 export interface AccountRow {

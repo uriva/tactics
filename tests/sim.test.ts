@@ -55,14 +55,18 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const snap = sim.getSnapshot();
     expect(snap.tick).toBeGreaterThanOrEqual(30);
     expect(snap.structures.length).toBeGreaterThanOrEqual(10);
+    expect(snap.blueStats.total).toBe(8); // 5 combatants + 3 suicide drones
+    expect(snap.redStats.total).toBe(8);
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
-    // Every living operative must stay within the operational perimeter and outside walls/buildings
+    // Every living unit must stay within perimeter and outside structures it cannot fly over
     for (const unit of snap.ships) {
+      if (!unit.alive) continue;
       const r = Math.hypot(unit.pos[0], unit.pos[1]);
       expect(r).toBeLessThanOrEqual(ARENA_RADIUS + 0.01);
       for (const st of snap.structures) {
+        if (unit.role === "drone" && st.height < unit.altitude) continue;
         const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
         const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
         expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 0.5);
