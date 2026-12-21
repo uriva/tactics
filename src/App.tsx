@@ -30,6 +30,7 @@ import { AboutPage } from "./components/AboutPage.tsx";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import { radioTts } from "./lib/radioTts.ts";
+import { combatSfx } from "./lib/sfx.ts";
 import {
   createRoom,
   fetchFleetByCode,
@@ -292,6 +293,7 @@ export function App() {
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(true);
   const [score, setScore] = useState({ blue: 0, red: 0, draws: 0 });
   const lastRecordedRoundRef = useRef<number>(0);
@@ -665,6 +667,7 @@ export function App() {
   ]);
 
   const handleStartOrToggle = () => {
+    combatSfx.unlock();
     const sim = simRef.current;
     if (sim.status === "idle") {
       sim.start();
@@ -681,8 +684,16 @@ export function App() {
 
   const handleReset = () => {
     radioTts.reset();
+    combatSfx.reset();
     simRef.current.reset(simRef.current.round);
     setSnapshot(simRef.current.getSnapshot());
+  };
+
+  const toggleSfx = () => {
+    combatSfx.unlock();
+    const next = !sfxEnabled;
+    setSfxEnabled(next);
+    combatSfx.setEnabled(next);
   };
 
   const toggleTts = () => {
@@ -1151,6 +1162,24 @@ export function App() {
                 >
                   <FastForward className="w-3 h-3" />
                   <span>{speedMultiplier}×</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleSfx}
+                  title={sfxEnabled ? "Mute combat SFX" : "Unmute combat SFX"}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs transition-colors cursor-pointer ${
+                    sfxEnabled
+                      ? "border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:border-black dark:hover:border-white"
+                      : "border-neutral-200 dark:border-neutral-800 text-neutral-400"
+                  }`}
+                >
+                  {sfxEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">SFX</span>
                 </button>
 
                 <button

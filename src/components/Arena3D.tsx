@@ -8,6 +8,7 @@ import {
   getBuildingWallSegments,
   type BattleSimulation,
 } from "../sim/engine.ts";
+import { combatSfx } from "../lib/sfx.ts";
 import type { ArenaStructure, ShipState } from "../sim/types.ts";
 
 interface Arena3DProps {
@@ -1228,6 +1229,7 @@ export function Arena3D({
           for (let i = 0; i < speedRef.current; i++) {
             sim.stepFrame(dt);
           }
+          combatSfx.ingest(sim);
         }
 
         // Rebuild 3D compound meshes automatically whenever a new round randomizes structures
