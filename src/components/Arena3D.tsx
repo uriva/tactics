@@ -1344,7 +1344,14 @@ export function Arena3D({
           entry.group.rotation.y = Math.atan2(unit.heading[0], unit.heading[1]);
 
           if (unit.role === "drone") {
-            entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.5;
+            entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.2;
+            // Nose-down dive / nose-up climb pitch from vertical velocity & forward speed
+            const horizSpeed = Math.hypot(unit.vel[0], unit.vel[1]);
+            const divePitch = Math.max(
+              -0.55,
+              Math.min(0.65, horizSpeed * 0.0012 - unit.vz * 0.0032),
+            );
+            entry.group.rotation.x = divePitch;
             for (const r of entry.rotors) {
               r.rotation.y += dt * 28;
             }

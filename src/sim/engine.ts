@@ -65,11 +65,16 @@ const GRENADE_GRAVITY = 380;
 const GRENADE_BLAST_RADIUS = 115;
 const GRENADE_BLAST_DAMAGE = 68;
 
-// Suicide Drone (FPV loitering munition) constants
-const DRONE_ALTITUDE = 54; // flies over walls (38) & crates (34), weaves around multi-story buildings
+// Suicide Drone (FPV loitering munition) constants — full 3D flight!
+const DRONE_ALTITUDE = 54; // default cruise altitude (flies over walls & crates)
+export const DRONE_MIN_ALTITUDE = 18;
+export const DRONE_MAX_ALTITUDE = 240; // can soar over 3-story rooftops (168u) and dive-bomb!
 const DRONE_MAX_SPEED = 250;
 const DRONE_MAX_ACCEL = 520;
 const DRONE_DRAG = 1.65;
+const DRONE_MAX_VZ = 165;
+const DRONE_MAX_VACCEL = 400;
+const DRONE_VDRAG = 2.1;
 const DRONE_RADIUS = 14;
 const DRONE_MAX_HP = 35;
 const DRONE_DETONATE_TRIGGER = 40;
@@ -903,8 +908,11 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       stairCooldown: 0,
       pos,
       vel: [0, 0],
+      vz: 0,
       heading: [-sign, 0],
       thrust: [0, 0],
+      climbThrust: 0,
+      targetAltitude: null,
       hp: INFANTRY_MAX_HP,
       maxHp: INFANTRY_MAX_HP,
       energy: UNIT_MAX_ENERGY,
@@ -951,8 +959,11 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       stairCooldown: 0,
       pos,
       vel: [-sign * 40, 0],
+      vz: 0,
       heading: [-sign, 0],
       thrust: [0, 0],
+      climbThrust: 0,
+      targetAltitude: null,
       hp: DRONE_MAX_HP,
       maxHp: DRONE_MAX_HP,
       energy: UNIT_MAX_ENERGY,
@@ -1231,6 +1242,32 @@ export class BattleSimulation {
       unit.pos[0] += unit.vel[0] * dt;
       unit.pos[1] += unit.vel[1] * dt;
 
+      // Full 3D vertical flight physics for FPV drones
+      if (isDrone) {
+        let vCmd = unit.climbThrust;
+        if (unit.targetAltitude !== null) {
+          const clampedTarget = Math.max(
+            DRONE_MIN_ALTITUDE,
+            Math.min(DRONE_MAX_ALTITUDE, unit.targetAltitude),
+          );
+          const diff = clampedTarget - unit.altitude;
+          vCmd = Math.max(-1, Math.min(1, diff / 45));
+        }
+        unit.vz += Math.max(-1, Math.min(1, vCmd)) * DRONE_MAX_VACCEL * dt;
+        unit.vz *= Math.exp(-DRONE_VDRAG * dt);
+        unit.vz = Math.max(-DRONE_MAX_VZ, Math.min(DRONE_MAX_VZ, unit.vz));
+        unit.altitude = Math.max(
+          DRONE_MIN_ALTITUDE,
+          Math.min(DRONE_MAX_ALTITUDE, unit.altitude + unit.vz * dt),
+        );
+        if (
+          (unit.altitude <= DRONE_MIN_ALTITUDE && unit.vz < 0) ||
+          (unit.altitude >= DRONE_MAX_ALTITUDE && unit.vz > 0)
+        ) {
+          unit.vz = 0;
+        }
+      }
+
       // Circular perimeter containment
       const distFromOrigin = vecLen(unit.pos);
       const maxR = ARENA_RADIUS - unit.radius;
@@ -1248,12 +1285,12 @@ export class BattleSimulation {
       }
 
       // Collision:
-      // - Combatants can walk through ground-floor building doorways and stay contained on upper floors.
-      // - Drones fly over low walls/crates, weave around multi-story buildings.
+      // - Combatants walk through ground-floor doorways and stay contained on upper floors.
+      // - Drones fly in full 3D: soar OVER buildings when altitude > st.height + 6, weave around below!
       for (const st of this.structures) {
         if (st.kind === "building") {
           if (isDrone) {
-            if (st.height >= unit.altitude) {
+            if (unit.altitude <= st.height + 6) {
               resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
                 cx: st.pos[0],
                 cy: st.pos[1],
@@ -1318,16 +1355,19 @@ export class BattleSimulation {
         if (unit.trail.length > TRAIL_LENGTH) unit.trail.shift();
       }
 
-      // Proximity detonation for suicide drones
+      // Proximity detonation for suicide drones (true 3D distance)
       if (isDrone) {
-        const nearEnemy = this.ships.find(
-          (other) =>
-            other.alive &&
-            other.team !== unit.team &&
-            Math.hypot(other.pos[0] - unit.pos[0], other.pos[1] - unit.pos[1]) <=
-              DRONE_DETONATE_TRIGGER &&
-            Math.abs(other.altitude + 18 - unit.altitude) <= 65,
-        );
+        const nearEnemy = this.ships.find((other) => {
+          if (!other.alive || other.team === unit.team) return false;
+          const d2d = Math.hypot(
+            other.pos[0] - unit.pos[0],
+            other.pos[1] - unit.pos[1],
+          );
+          const otherAlt =
+            other.role === "drone" ? other.altitude : other.altitude + 18;
+          const dz = otherAlt - unit.altitude;
+          return Math.hypot(d2d, dz) <= DRONE_DETONATE_TRIGGER + 8;
+        });
         if (nearEnemy) {
           this.detonateDrone(unit);
         }
@@ -1624,7 +1664,7 @@ export class BattleSimulation {
           }
 
           const sensedStructures = this.structures
-            .filter((st) => !isDrone || st.height >= DRONE_ALTITUDE)
+            .filter((st) => !isDrone || st.height >= unit.altitude - 6)
             .map((st) => ({
               id: st.id,
               name: st.name,
@@ -1687,6 +1727,7 @@ export class BattleSimulation {
               buildingId: unit.buildingId,
               pos: [unit.pos[0], unit.pos[1]],
               vel: [unit.vel[0], unit.vel[1]],
+              vz: Math.round(unit.vz),
               heading: [unit.heading[0], unit.heading[1]],
               hp: unit.hp,
               maxHp: unit.maxHp,
@@ -1731,9 +1772,42 @@ export class BattleSimulation {
           }
           const cmd = output as Record<string, unknown>;
 
-          const moveVec = sanitizeVec2(cmd.move ?? cmd.thrust);
+          const rawMove = cmd.move ?? cmd.thrust;
+          const moveVec = sanitizeVec2(rawMove);
           if (moveVec) {
             unit.thrust = clampVec(moveVec, 1);
+          }
+
+          // 3D vertical flight control for FPV drones: move[2], climb (-1..1), or targetAltitude (18..240)
+          if (isDrone) {
+            const moveZ =
+              Array.isArray(rawMove) && rawMove.length >= 3
+                ? Number(rawMove[2])
+                : NaN;
+            const climbVal =
+              typeof cmd.climb === "number" ? cmd.climb : Number.NaN;
+            const targetAltVal =
+              typeof cmd.targetAltitude === "number"
+                ? cmd.targetAltitude
+                : Number.NaN;
+
+            if (Number.isFinite(targetAltVal)) {
+              unit.targetAltitude = Math.max(
+                DRONE_MIN_ALTITUDE,
+                Math.min(DRONE_MAX_ALTITUDE, targetAltVal),
+              );
+              unit.climbThrust = 0;
+            } else if (Number.isFinite(climbVal)) {
+              unit.targetAltitude = null;
+              unit.climbThrust = Math.max(-1, Math.min(1, climbVal));
+            } else if (Number.isFinite(moveZ)) {
+              unit.targetAltitude = null;
+              unit.climbThrust = Math.max(-1, Math.min(1, moveZ));
+            } else {
+              // Backwards-compatible default: gently hold cruise altitude
+              unit.targetAltitude = DRONE_ALTITUDE;
+              unit.climbThrust = 0;
+            }
           }
 
           if (!isDrone) {

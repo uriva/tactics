@@ -55,22 +55,25 @@ step = (state) => {
     preyPos = prey != null ? prey.pos : (radio?.payload?.pos ?? null)
 
     if preyPos == null {
-      // Sweep wide over North, Mid, and South lanes to scout for the squad
+      // Sweep high over buildings (alt 195) on North, Mid, and South lanes to scout for the squad
       lane = me.index % 3
       laneY = lane == 0 ? -900 : (lane == 2 ? 900 : 0)
       sweep = vecNorm(vecSub([me.team == "blue" ? 950 : -950, laneY], me.pos))
-      return { move: vecAdd(sweep, safety), fire: false }
+      return { move: vecAdd(sweep, safety), targetAltitude: 195, fire: false }
     }
 
-    // Relay spotted enemy position to ground squad, then dive in to detonate
+    // Relay spotted enemy position to ground squad, then dive in 3D to detonate!
     dive = vecNorm(vecSub(preyPos, me.pos))
+    preyAlt = prey != null ? prey.altitude + 18 : 24
+    cruiseAlt = prey != null && prey.dist > 260 ? 195 : preyAlt
     tx = prey != null && (state.tick % 6 == 0)
       ? { channel: "contact", payload: { id: prey.id, pos: prey.pos, hp: prey.hp } }
       : null
 
     return {
       move: vecAdd(vecScale(dive, 1.2), safety),
-      detonate: prey != null && prey.dist < 48,
+      targetAltitude: cruiseAlt,
+      detonate: prey != null && prey.dist < 48 && mathAbs(me.altitude - preyAlt) < 42,
       transmit: tx
     }
   }

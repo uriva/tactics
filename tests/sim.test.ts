@@ -259,4 +259,32 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(speed).toBeGreaterThan(40);
     expect(speed).toBeLessThanOrEqual(72); // ~68 u/s max crouched speed
   });
+
+  it("lets FPV drones fly in full 3D (climb over 3-story buildings and dive)", async () => {
+    const fly3dScript = `
+      step = (state) => {
+        me = state.self
+        if me.role != "drone" { return { move: [0, 0] } }
+        targetAlt = state.tick <= 15 ? 210 : 22
+        return { move: [1, 0], targetAltitude: targetAlt }
+      }
+    `;
+    const sim = new BattleSimulation(fly3dScript, fly3dScript);
+    sim.start();
+    const drone = sim.ships.find((s) => s.id === "blue-d1")!;
+
+    // Climb over 3-story rooftops (> 175u)
+    for (let t = 0; t < 15; t++) {
+      await sim.runAiTick();
+      for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
+    }
+    expect(drone.altitude).toBeGreaterThan(175);
+
+    // Dive down toward ground targets (< 50u)
+    for (let t = 0; t < 20; t++) {
+      await sim.runAiTick();
+      for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
+    }
+    expect(drone.altitude).toBeLessThan(50);
+  });
 });

@@ -56,8 +56,11 @@ export interface ShipState {
   stairCooldown: number;
   pos: Vec2;
   vel: Vec2;
+  vz: number;
   heading: Vec2;
   thrust: Vec2;
+  climbThrust: number;
+  targetAltitude: number | null;
   hp: number;
   maxHp: number;
   energy: number;
