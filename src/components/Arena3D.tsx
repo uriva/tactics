@@ -672,8 +672,8 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext("2d")!;
 
-  // Neutral white-tinted mineral/paving detail map (multiplied by per-map vertex colors!)
-  ctx.fillStyle = "#e6e6e6";
+  // Organic wind-rippled earth/sand & pebbled soil detail (multiplied by per-map vertex colors)
+  ctx.fillStyle = "#e4e0d8";
   ctx.fillRect(0, 0, 512, 512);
 
   let s = 1337;
@@ -681,38 +681,112 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
-  for (let i = 0; i < 4200; i++) {
+
+  // Broad organic patchy soil/sand tone variation
+  for (let i = 0; i < 48; i++) {
     const x = rand() * 512;
     const y = rand() * 512;
-    const r = 1 + rand() * 3.5;
-    const dark = rand() > 0.5;
-    ctx.fillStyle = dark
-      ? isDark
-        ? "rgba(0,0,0,0.20)"
-        : "rgba(0,0,0,0.13)"
-      : "rgba(255,255,255,0.15)";
-    ctx.fillRect(x, y, r, r);
+    const rad = 28 + rand() * 68;
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, rad);
+    const dark = rand() > 0.45;
+    grad.addColorStop(
+      0,
+      dark ? "rgba(0,0,0,0.085)" : "rgba(255,250,240,0.095)",
+    );
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Subtle stone/concrete paving grid lines
-  ctx.strokeStyle = isDark ? "rgba(0,0,0,0.14)" : "rgba(0,0,0,0.09)";
-  ctx.lineWidth = 1;
-  for (let p = 0; p < 512; p += 64) {
+  // Wind-blown sand/earth ripples (seamless horizontal waves)
+  for (let y = 0; y < 512; y += 16) {
+    const phase = (y / 512) * Math.PI * 4;
+    ctx.strokeStyle = isDark ? "rgba(0,0,0,0.12)" : "rgba(0,0,0,0.065)";
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, 512);
+    for (let x = 0; x <= 512; x += 16) {
+      const wy = y + Math.sin((x / 512) * Math.PI * 4 + phase) * 5.5;
+      if (x === 0) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
     ctx.stroke();
+
+    ctx.strokeStyle = "rgba(255,252,245,0.08)";
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(512, p);
+    for (let x = 0; x <= 512; x += 16) {
+      const wy = y + 3 + Math.sin((x / 512) * Math.PI * 4 + phase) * 5.5;
+      if (x === 0) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
     ctx.stroke();
+  }
+
+  // Fine tactile gravel, mineral grain & pebbles
+  for (let i = 0; i < 6500; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const r = 0.8 + rand() * 2.4;
+    const dark = rand() > 0.48;
+    ctx.fillStyle = dark
+      ? isDark
+        ? "rgba(0,0,0,0.22)"
+        : "rgba(35,28,20,0.14)"
+      : "rgba(255,252,244,0.16)";
+    ctx.fillRect(x, y, r, r);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(22, 22);
+  tex.repeat.set(16, 16);
   return tex;
+}
+
+function createFireballSpriteTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0.0, "rgba(255, 255, 235, 1.0)");
+  grad.addColorStop(0.22, "rgba(255, 215, 95, 0.96)");
+  grad.addColorStop(0.5, "rgba(249, 115, 22, 0.78)");
+  grad.addColorStop(0.76, "rgba(185, 38, 18, 0.35)");
+  grad.addColorStop(1.0, "rgba(60, 15, 10, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  return tex;
+}
+
+function createSmokeSpriteTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  // Multi-lobed organic billowing cloud puff
+  const puffs: Array<[number, number, number, number]> = [
+    [64, 64, 42, 0.55],
+    [48, 56, 30, 0.45],
+    [80, 58, 28, 0.45],
+    [58, 76, 30, 0.42],
+    [74, 74, 26, 0.38],
+    [62, 46, 26, 0.4],
+  ];
+  for (const [px, py, pr, a] of puffs) {
+    const g = ctx.createRadialGradient(px, py, 3, px, py, pr);
+    g.addColorStop(0, `rgba(255,255,255,${a})`);
+    g.addColorStop(0.55, `rgba(235,235,235,${a * 0.6})`);
+    g.addColorStop(1, "rgba(200,200,200,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return new THREE.CanvasTexture(canvas);
 }
 
 function buildTerrainMesh(
@@ -784,6 +858,8 @@ function buildTerrainMesh(
 
   const mat = new THREE.MeshStandardMaterial({
     map: terrainTex,
+    bumpMap: terrainTex,
+    bumpScale: 1.9,
     vertexColors: true,
     roughness: 0.94,
     metalness: 0.02,
@@ -1646,7 +1722,7 @@ function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
   return g;
 }
 
-type TreeStyle = "oak" | "cypress" | "pine" | "olive";
+type TreeStyle = "oak" | "cypress" | "pine" | "olive" | "palm";
 
 function createTreeMesh(
   style: TreeStyle,
@@ -1654,6 +1730,73 @@ function createTreeMesh(
   mats: StreetscapeMaterials,
 ): THREE.Group {
   const g = new THREE.Group();
+
+  if (style === "palm") {
+    // Realistic desert/Mediterranean palm tree with curved trunk & arched radiating fronds
+    const segs = 5;
+    let cx = 0;
+    let cy = 0;
+    const leanX = 10 * scale;
+    for (let i = 0; i < segs; i++) {
+      const t0 = i / segs;
+      const t1 = (i + 1) / segs;
+      const segH = 15.5 * scale;
+      const nx = leanX * t1 * t1;
+      const ny = (i + 1) * segH;
+      const rBot = (4.6 - t0 * 1.7) * scale;
+      const rTop = (4.6 - t1 * 1.7) * scale;
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(rTop, rBot, segH + 1.2 * scale, 7),
+        mats.barkMat,
+      );
+      seg.position.set((cx + nx) * 0.5, (cy + ny) * 0.5, 0);
+      seg.rotation.z = -Math.atan2(nx - cx, segH);
+      seg.castShadow = true;
+      g.add(seg);
+      cx = nx;
+      cy = ny;
+    }
+
+    // Crown hub + 10 arched palm fronds casting star-shaped shadows
+    const crown = new THREE.Group();
+    crown.position.set(cx, cy, 0);
+    const frondCount = 10;
+    for (let i = 0; i < frondCount; i++) {
+      const ang = (i / frondCount) * Math.PI * 2 + (i % 2) * 0.14;
+      const frondGroup = new THREE.Group();
+      frondGroup.rotation.y = ang;
+      const frondMat =
+        i % 3 === 0
+          ? mats.foliageLightMat
+          : i % 3 === 1
+            ? mats.foliageMidMat
+            : mats.foliageDarkMat;
+
+      // Inner rising frond blade
+      const inner = new THREE.Mesh(
+        new THREE.BoxGeometry(24 * scale, 1.4 * scale, 7.5 * scale),
+        frondMat,
+      );
+      inner.position.set(12 * scale, 4.5 * scale, 0);
+      inner.rotation.z = 0.28;
+      inner.castShadow = true;
+      frondGroup.add(inner);
+
+      // Outer drooping arched frond tip
+      const outer = new THREE.Mesh(
+        new THREE.BoxGeometry(24 * scale, 1.2 * scale, 5.5 * scale),
+        frondMat,
+      );
+      outer.position.set(31 * scale, 1.2 * scale, 0);
+      outer.rotation.z = -0.38;
+      outer.castShadow = true;
+      frondGroup.add(outer);
+
+      crown.add(frondGroup);
+    }
+    g.add(crown);
+    return g;
+  }
 
   if (style === "cypress") {
     const trunk = new THREE.Mesh(
@@ -2161,15 +2304,15 @@ function buildStreetscape(
     placedProps.push([vx, vz, 68]);
   }
 
-  // 8. Trees (map-themed species) inside plazas/sidewalks AND lush groves outside the ring road
+  // 8. Trees (map-themed species including palm oases) inside plazas/sidewalks AND groves outside the ring road
   const mapTreeStyles: TreeStyle[] =
     mapId === "dust2" || mapId === "mirage"
-      ? ["olive", "cypress", "olive"]
+      ? ["palm", "palm", "olive", "cypress"]
       : mapId === "inferno"
         ? ["cypress", "oak", "olive"]
         : mapId === "nuke"
           ? ["pine", "pine", "oak"]
-          : ["oak", "cypress", "pine", "olive"];
+          : ["palm", "oak", "cypress", "pine"];
 
   // Inner arena sidewalk/courtyard trees
   for (let attempt = 0; attempt < 90; attempt++) {
@@ -2521,6 +2664,35 @@ function buildCompoundMeshes(
         );
         mast.position.set(cx + st.w * 0.34, baseY + 18, cy + st.h * 0.32);
         group.add(mast);
+
+        // Parabolic satellite dish & twin cooling fan housings on taller rooftops
+        if (floors >= 3 || idx % 2 === 0) {
+          const dishBase = new THREE.Mesh(
+            new THREE.CylinderGeometry(4.5, 6.5, 10, 8),
+            mats.railMat,
+          );
+          dishBase.position.set(cx - st.w * 0.28, baseY + 5, cy + st.h * 0.24);
+          group.add(dishBase);
+
+          const dish = new THREE.Mesh(
+            new THREE.SphereGeometry(14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42),
+            mats.stairMat,
+          );
+          dish.position.set(cx - st.w * 0.28, baseY + 15, cy + st.h * 0.24);
+          dish.rotation.x = 0.72;
+          dish.rotation.z = -0.35;
+          dish.castShadow = true;
+          group.add(dish);
+        }
+
+        for (const fOff of [-10, 10]) {
+          const fanRim = new THREE.Mesh(
+            new THREE.CylinderGeometry(6.5, 6.5, 4.5, 10),
+            mats.railMat,
+          );
+          fanRim.position.set(cx + fOff, baseY + 15.5, cy - st.h / 2 + 28);
+          group.add(fanRim);
+        }
       }
     }
 
@@ -2599,12 +2771,12 @@ export function Arena3D({
     const container = containerRef.current;
     if (!container) return;
 
-    // Always render the 3D battlefield in crisp daylight regardless of UI dark/light mode
+    // Always render the 3D battlefield in warm golden-hour daylight regardless of UI dark/light mode
     const isDark = false;
     const scene = new THREE.Scene();
-    const skyColor = 0xbcd8f2;
+    const skyColor = 0xc5daf0;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(0xc8dff4, 0.000045);
+    scene.fog = new THREE.FogExp2(0xd8cfc2, 0.000042);
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -2618,15 +2790,17 @@ export function Arena3D({
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Bright Counter-Strike daylight lighting + crisp cast shadows
-    const hemi = new THREE.HemisphereLight(0xf0f8ff, 0xa89880, 1.15);
+    // Warm golden-hour sunlight + rich grounded directional shadows + cool sky bounce
+    const hemi = new THREE.HemisphereLight(0xdceeff, 0x8f7a60, 0.92);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfffaf0, 1.85);
-    sun.position.set(-1800, 2600, -1400);
+    const sun = new THREE.DirectionalLight(0xffe7c2, 2.25);
+    sun.position.set(-2200, 2150, -1350);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
@@ -2640,7 +2814,7 @@ export function Arena3D({
     sun.shadow.bias = -0.0005;
     scene.add(sun);
 
-    const fill = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    const fill = new THREE.DirectionalLight(0xb8d4f2, 0.38);
     fill.position.set(1600, 1400, 1400);
     scene.add(fill);
 
@@ -2822,7 +2996,9 @@ export function Arena3D({
     scene.add(blastFlashLight);
     let blastFlashIntensity = 0;
 
-    // Shared geometries & materials for debris chunks, smoke plumes, sparks & scorch decals
+    // Shared geometries, volumetric sprite textures & materials for debris, billowing smoke, fireballs & scorch decals
+    const fireballSpriteTex = createFireballSpriteTexture();
+    const smokeSpriteTex = createSmokeSpriteTexture();
     const debrisGeo = new THREE.DodecahedronGeometry(2.6, 0);
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0x5c5346,
@@ -2830,7 +3006,46 @@ export function Arena3D({
       flatShading: true,
     });
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-    const smokeGeo = new THREE.SphereGeometry(1, 8, 6);
+
+    // Ambient circling birds gliding high above the battlefield
+    const birdGroup = new THREE.Group();
+    const birdMat = new THREE.MeshBasicMaterial({
+      color: 0x1e2024,
+      side: THREE.DoubleSide,
+    });
+    const birdWingGeo = new THREE.BoxGeometry(10, 0.8, 3.2);
+    const birds: Array<{
+      root: THREE.Group;
+      leftWing: THREE.Mesh;
+      rightWing: THREE.Mesh;
+      orbitR: number;
+      speed: number;
+      phase: number;
+      alt: number;
+      cx: number;
+      cz: number;
+    }> = [];
+    for (let i = 0; i < 8; i++) {
+      const root = new THREE.Group();
+      const leftWing = new THREE.Mesh(birdWingGeo, birdMat);
+      leftWing.position.x = -5;
+      const rightWing = new THREE.Mesh(birdWingGeo, birdMat);
+      rightWing.position.x = 5;
+      root.add(leftWing, rightWing);
+      birdGroup.add(root);
+      birds.push({
+        root,
+        leftWing,
+        rightWing,
+        orbitR: 620 + (i % 4) * 340,
+        speed: 0.14 + (i % 3) * 0.045,
+        phase: (i / 8) * Math.PI * 2,
+        alt: 460 + (i % 3) * 85,
+        cx: ((i % 3) - 1) * 420,
+        cz: (Math.floor(i / 3) - 1) * 380,
+      });
+    }
+    scene.add(birdGroup);
     const scorchDecalGeo = new THREE.CircleGeometry(1, 16);
     scorchDecalGeo.rotateX(-Math.PI / 2);
     const scorchDecalMat = new THREE.MeshBasicMaterial({
@@ -2847,7 +3062,7 @@ export function Arena3D({
     });
 
     interface EnvParticle {
-      mesh: THREE.Mesh;
+      mesh: THREE.Object3D;
       vx: number;
       vy: number;
       vz: number;
@@ -2867,7 +3082,7 @@ export function Arena3D({
         scorchGroup.remove(scorchGroup.children[0]);
       }
       for (const p of envParticles) {
-        if (p.kind === "smoke" && p.mesh.material instanceof THREE.Material) {
+        if (p.kind === "smoke" && p.mesh instanceof THREE.Sprite) {
           p.mesh.material.dispose();
         }
         debrisGroup.remove(p.mesh);
@@ -2937,29 +3152,34 @@ export function Arena3D({
           });
         }
 
-        // Rising dark smoke plume puffs
-        const smokeCount = Math.min(4, Math.max(0, 90 - envParticles.length));
+        // Rising volumetric billowing dark smoke cloud sprites
+        const smokeCount = Math.min(7, Math.max(0, 110 - envParticles.length));
         for (let i = 0; i < smokeCount; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const off = Math.random() * 20;
-          const sMat = new THREE.MeshBasicMaterial({
-            color: i % 2 === 0 ? 0x292524 : 0x44403c,
+          const off = Math.random() * 28;
+          const sMat = new THREE.SpriteMaterial({
+            map: smokeSpriteTex,
+            color: i % 3 === 0 ? 0x1c1917 : i % 3 === 1 ? 0x3f3a36 : 0x57524c,
             transparent: true,
-            opacity: 0.5,
+            opacity: 0.68,
             depthWrite: false,
           });
-          const m = new THREE.Mesh(smokeGeo, sMat);
-          const sc = 12 + Math.random() * 12;
-          m.scale.setScalar(sc);
-          m.position.set(ex + Math.cos(ang) * off, exp.altitude + 6, ez + Math.sin(ang) * off);
-          debrisGroup.add(m);
+          const sp = new THREE.Sprite(sMat);
+          const sc = 38 + Math.random() * 36;
+          sp.scale.set(sc, sc, 1);
+          sp.position.set(
+            ex + Math.cos(ang) * off,
+            exp.altitude + 8 + Math.random() * 14,
+            ez + Math.sin(ang) * off,
+          );
+          debrisGroup.add(sp);
           envParticles.push({
-            mesh: m,
-            vx: (Math.random() - 0.5) * 24,
-            vy: 38 + Math.random() * 40,
-            vz: (Math.random() - 0.5) * 24,
+            mesh: sp,
+            vx: (Math.random() - 0.5) * 32,
+            vy: 42 + Math.random() * 48,
+            vz: (Math.random() - 0.5) * 32,
             age: 0,
-            maxAge: 1.3 + Math.random() * 0.9,
+            maxAge: 1.6 + Math.random() * 1.2,
             kind: "smoke",
             baseScale: sc,
             spinX: 0,
@@ -3681,10 +3901,12 @@ export function Arena3D({
           grenadeGroup.add(led);
         }
 
-        // Update explosions, grenade blasts & suicide drone blasts
+        // Update explosions, grenade blasts & suicide drone blasts (layered volumetric fireball sprites!)
         while (fxGroup.children.length > 0) {
-          const child = fxGroup.children[0] as THREE.Mesh;
-          if (child.material instanceof THREE.Material) {
+          const child = fxGroup.children[0];
+          if (child instanceof THREE.Mesh && child.material instanceof THREE.Material) {
+            child.material.dispose();
+          } else if (child instanceof THREE.Sprite) {
             child.material.dispose();
           }
           fxGroup.remove(child);
@@ -3696,23 +3918,65 @@ export function Arena3D({
             spawnEnvReaction(exp, groundZ);
           }
           const t = exp.age / exp.maxAge;
-          const mat = new THREE.MeshBasicMaterial({
-            color: exp.isBlast
-              ? 0xf97316
-              : exp.team === "blue"
-                ? 0xbae6fd
-                : 0xfca5a5,
-            transparent: true,
-            opacity: (1 - t) * (exp.isBlast ? 0.65 : 0.75),
-          });
-          const s = exp.isBlast ? 12 + t * exp.scale * 0.85 : 3 + t * exp.scale * 0.6;
-          const m = new THREE.Mesh(blastGeo, mat);
-          m.position.set(exp.pos[0], exp.altitude, exp.pos[1]);
-          m.scale.set(s, exp.isBlast ? s * 0.55 : s, s);
-          fxGroup.add(m);
+          if (exp.isBlast) {
+            // Layered fiery core + orange-crimson outer blast cloud
+            const coreScale = 28 + t * exp.scale * 2.1;
+            const fireMat = new THREE.SpriteMaterial({
+              map: fireballSpriteTex,
+              color: 0xffffff,
+              transparent: true,
+              opacity: Math.max(0, (1 - t) * 0.95),
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            const fireSp = new THREE.Sprite(fireMat);
+            fireSp.position.set(exp.pos[0], exp.altitude + 10 + t * 22, exp.pos[1]);
+            fireSp.scale.set(coreScale, coreScale * 0.85, 1);
+            fxGroup.add(fireSp);
+
+            const cloudScale = 44 + t * exp.scale * 2.7;
+            const cloudMat = new THREE.SpriteMaterial({
+              map: smokeSpriteTex,
+              color: t < 0.35 ? 0xd97706 : 0x3f3a36,
+              transparent: true,
+              opacity: Math.max(0, (1 - t * 0.85) * 0.65),
+              depthWrite: false,
+            });
+            const cloudSp = new THREE.Sprite(cloudMat);
+            cloudSp.position.set(exp.pos[0], exp.altitude + 16 + t * 34, exp.pos[1]);
+            cloudSp.scale.set(cloudScale, cloudScale * 0.9, 1);
+            fxGroup.add(cloudSp);
+          } else {
+            const spMat = new THREE.SpriteMaterial({
+              map: fireballSpriteTex,
+              color: exp.team === "blue" ? 0xbae6fd : 0xfca5a5,
+              transparent: true,
+              opacity: (1 - t) * 0.85,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            const s = 10 + t * exp.scale * 1.4;
+            const sp = new THREE.Sprite(spMat);
+            sp.position.set(exp.pos[0], exp.altitude, exp.pos[1]);
+            sp.scale.set(s, s, 1);
+            fxGroup.add(sp);
+          }
         }
 
-        // Decay blast flash light & update flying debris / smoke plumes
+        // Update circling overhead birds
+        const tSec = now * 0.001;
+        for (const b of birds) {
+          const ang = b.phase + tSec * b.speed;
+          const bx = b.cx + Math.cos(ang) * b.orbitR;
+          const bz = b.cz + Math.sin(ang) * b.orbitR;
+          b.root.position.set(bx, b.alt + Math.sin(tSec * 0.8 + b.phase) * 14, bz);
+          b.root.rotation.y = -ang;
+          const flap = Math.sin(tSec * 7.5 + b.phase * 3) * 0.45;
+          b.leftWing.rotation.z = flap;
+          b.rightWing.rotation.z = -flap;
+        }
+
+        // Decay blast flash light & update flying debris / volumetric smoke plumes
         if (blastFlashIntensity > 0.02) {
           blastFlashIntensity *= Math.exp(-12 * dt);
           blastFlashLight.intensity = blastFlashIntensity;
@@ -3724,7 +3988,7 @@ export function Arena3D({
           const p = envParticles[i];
           p.age += dt;
           if (p.age >= p.maxAge) {
-            if (p.kind === "smoke" && p.mesh.material instanceof THREE.Material) {
+            if (p.kind === "smoke" && p.mesh instanceof THREE.Sprite) {
               p.mesh.material.dispose();
             }
             debrisGroup.remove(p.mesh);
@@ -3736,10 +4000,12 @@ export function Arena3D({
             p.mesh.position.x += p.vx * dt;
             p.mesh.position.y += p.vy * dt;
             p.mesh.position.z += p.vz * dt;
-            p.vy *= Math.exp(-0.7 * dt);
-            const sc = p.baseScale * (1 + t * 2.1);
-            p.mesh.scale.setScalar(sc);
-            (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.48;
+            p.vy *= Math.exp(-0.65 * dt);
+            const sc = p.baseScale * (1 + t * 2.2);
+            p.mesh.scale.set(sc, sc, 1);
+            if (p.mesh instanceof THREE.Sprite) {
+              p.mesh.material.opacity = (1 - t) * 0.62;
+            }
           } else {
             p.vy -= 380 * dt;
             p.mesh.position.x += p.vx * dt;
@@ -3886,7 +4152,10 @@ export function Arena3D({
       debrisGeo.dispose();
       debrisMat.dispose();
       sparkMat.dispose();
-      smokeGeo.dispose();
+      fireballSpriteTex.dispose();
+      smokeSpriteTex.dispose();
+      birdWingGeo.dispose();
+      birdMat.dispose();
       scorchDecalGeo.dispose();
       scorchDecalMat.dispose();
       bulletMarkMat.dispose();
