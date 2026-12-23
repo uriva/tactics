@@ -3225,6 +3225,9 @@ export function Arena3D({
         hpBarFill: THREE.Mesh;
         reloadBar: THREE.Mesh;
         stridePhase: number;
+        crouchBlend: number;
+        deathProgress: number;
+        wasAlive: boolean;
       }
     >();
 
@@ -3875,6 +3878,9 @@ export function Arena3D({
         hpBarFill,
         reloadBar,
         stridePhase: unit.index * 1.1,
+        crouchBlend: 0,
+        deathProgress: 0,
+        wasAlive: unit.alive,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -3932,12 +3938,19 @@ export function Arena3D({
           if (!unit.alive) {
             if (entry.xrayGroup) entry.xrayGroup.visible = false;
             if (unit.role === "combatant") {
-              // Fallen soldier corpse lying flush on flat floors OR sloped terrain hills/ramps
+              // Animated multi-phase dying collapse: hit stagger -> knee buckle -> gravity fall -> sloped ground settle
+              if (entry.wasAlive) {
+                entry.wasAlive = false;
+                entry.deathProgress = 0;
+              }
+              entry.deathProgress = Math.min(1, entry.deathProgress + dt / 0.68);
+              const dp = entry.deathProgress;
+
               entry.group.visible = true;
               entry.group.scale.y = 1;
               const fallSide = unit.index % 2 === 0 ? 1 : -1;
-              const fallYaw =
-                Math.atan2(unit.heading[0], unit.heading[1]) + fallSide * 0.35;
+              const startYaw = Math.atan2(unit.heading[0], unit.heading[1]);
+              const fallYaw = startYaw + fallSide * 0.35;
               const bodyDirX = Math.sin(fallYaw) * fallSide;
               const bodyDirZ = Math.cos(fallYaw) * fallSide;
               const px = unit.pos[0];
@@ -3981,22 +3994,56 @@ export function Arena3D({
                 }
               }
 
-              entry.group.position.set(px, baseY, pz);
-              entry.group.rotation.set(
-                fallSide * (Math.PI / 2 - slopeAngle),
-                fallYaw,
-                0,
-              );
+              // Phase curves: stagger (0..0.24), accelerating gravity fall (0.24..0.84), damped ground settle (0.84..1)
+              const targetPitch = fallSide * (Math.PI / 2 - slopeAngle);
+              let curPitch = 0;
+              let curRoll = 0;
+              let curY = unit.altitude;
+              if (dp < 0.24) {
+                const u = dp / 0.24;
+                const stagger = Math.sin(u * Math.PI * 0.5);
+                curPitch = -fallSide * 0.14 * stagger;
+                curRoll = fallSide * 0.09 * stagger;
+                curY = unit.altitude - stagger * 3.0;
+              } else if (dp < 0.84) {
+                const u = (dp - 0.24) / 0.6;
+                const fallCurve = u * u; // gravity acceleration
+                curPitch = -fallSide * 0.14 * (1 - u) + targetPitch * fallCurve;
+                curRoll = fallSide * 0.12 * Math.sin(u * Math.PI);
+                curY = unit.altitude - 3.0 * (1 - u) + (baseY - unit.altitude) * fallCurve;
+              } else {
+                const u = (dp - 0.84) / 0.16;
+                const bounce = Math.sin(u * Math.PI) * 0.055;
+                curPitch = targetPitch - fallSide * bounce;
+                curRoll = 0;
+                curY = baseY + Math.sin(u * Math.PI) * 1.1;
+              }
+
+              const curYaw = startYaw + fallSide * 0.35 * Math.min(1, dp * 1.25);
+              entry.group.position.set(px, curY, pz);
+              entry.group.rotation.set(curPitch, curYaw, curRoll);
+
               if (entry.leftLeg && entry.rightLeg) {
-                entry.leftLeg.rotation.x = 0.25;
-                entry.rightLeg.rotation.x = -0.18;
+                const buckle = dp < 0.4 ? Math.sin((dp / 0.4) * Math.PI * 0.5) * 0.65 : 0.65 * (1 - (dp - 0.4) / 0.6);
+                entry.leftLeg.rotation.x = 0.25 * dp - buckle * 0.4;
+                entry.rightLeg.rotation.x = -0.18 * dp + buckle * 0.55;
               }
               if (entry.weaponGroup) {
-                entry.weaponGroup.rotation.x = 0.6;
+                entry.weaponGroup.rotation.x = 0.62 * Math.min(1, dp * 1.3);
+                entry.weaponGroup.rotation.z = fallSide * 0.28 * Math.min(1, dp * 1.2);
               }
-              entry.corpseDecal.visible = true;
-              entry.corpseDecal.position.set(decalX, decalY, decalZ);
-              entry.corpseDecal.rotation.set(decalTiltX, 0, decalTiltZ);
+
+              // Crimson decal fades/expands smoothly once the body hits the ground
+              if (dp > 0.58) {
+                const decalGrow = Math.min(1, (dp - 0.58) / 0.42);
+                const easeGrow = 1 - (1 - decalGrow) * (1 - decalGrow);
+                entry.corpseDecal.visible = true;
+                entry.corpseDecal.scale.setScalar(0.15 + easeGrow * 0.85);
+                entry.corpseDecal.position.set(decalX, decalY, decalZ);
+                entry.corpseDecal.rotation.set(decalTiltX, 0, decalTiltZ);
+              } else {
+                entry.corpseDecal.visible = false;
+              }
             } else if (unit.detonated) {
               // Suicide drone detonated its warhead — vaporized, no corpse left behind
               entry.group.visible = false;
@@ -4028,6 +4075,8 @@ export function Arena3D({
             continue;
           }
 
+          entry.wasAlive = true;
+          entry.deathProgress = 0;
           entry.group.visible = true;
           if (entry.xrayGroup && frameCount % 4 === 0) {
             const cam2d: [number, number] = [camera.position.x, camera.position.z];
@@ -4068,31 +4117,43 @@ export function Arena3D({
               r.rotation.y += dt * 28;
             }
           } else if (entry.leftLeg && entry.rightLeg) {
+            // Smooth articulated crouch transition (no abrupt squashing!)
+            const targetCrouch = unit.crouching ? 1 : 0;
+            entry.crouchBlend += (targetCrouch - entry.crouchBlend) * (1 - Math.exp(-11 * dt));
+            const cb = entry.crouchBlend;
+
             const speed = Math.hypot(unit.vel[0], unit.vel[1]);
-            entry.group.scale.y = unit.crouching ? 0.74 : 1;
+            // Keep natural proportions (tiny 6% compression + real vertical stance drop & bent tactical knees)
+            entry.group.scale.y = 1 - cb * 0.06;
+            const crouchDrop = cb * 5.0;
+
             if (speed > 10) {
               entry.stridePhase += dt * (speed * 0.085);
               const swing =
                 Math.sin(entry.stridePhase) *
-                (unit.sprinting ? 0.78 : unit.crouching ? 0.32 : 0.55);
-              entry.leftLeg.rotation.x = swing;
-              entry.rightLeg.rotation.x = -swing;
+                (unit.sprinting ? 0.78 : 0.55 - cb * 0.2);
+              entry.leftLeg.rotation.x = -cb * 0.35 + swing;
+              entry.rightLeg.rotation.x = cb * 0.32 - swing;
               entry.group.position.y =
-                y +
+                y -
+                crouchDrop +
                 Math.abs(Math.sin(entry.stridePhase)) *
-                  (unit.sprinting ? 2.0 : unit.crouching ? 0.6 : 1.2);
-              entry.group.rotation.x = unit.sprinting
-                ? 0.14
-                : unit.crouching
-                  ? 0.08
-                  : 0;
+                  (unit.sprinting ? 2.0 : 1.2 - cb * 0.55);
+              entry.group.rotation.x =
+                (unit.sprinting ? 0.14 : 0) + cb * 0.18;
             } else {
-              entry.leftLeg.rotation.x *= 0.8;
-              entry.rightLeg.rotation.x *= 0.8;
-              entry.group.rotation.x = unit.crouching ? 0.08 : 0;
+              // Idle tactical stance: smoothly transition into kneeling/crouched firing stance
+              const idleLeft = -cb * 0.58;
+              const idleRight = cb * 0.54;
+              entry.leftLeg.rotation.x += (idleLeft - entry.leftLeg.rotation.x) * (1 - Math.exp(-12 * dt));
+              entry.rightLeg.rotation.x += (idleRight - entry.rightLeg.rotation.x) * (1 - Math.exp(-12 * dt));
+              entry.group.position.y = y + 0.6 - crouchDrop;
+              entry.group.rotation.x = cb * 0.2;
             }
             if (entry.weaponGroup) {
-              entry.weaponGroup.rotation.x = isReloading ? 0.45 : 0;
+              const targetWepX = isReloading ? 0.45 : -cb * 0.1;
+              entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * dt));
+              entry.weaponGroup.rotation.z *= 0.85;
             }
           }
 
@@ -4352,20 +4413,25 @@ export function Arena3D({
               fpvDesiredPos.z + dirZ * Math.cos(divePitch) * lookDist,
             );
           } else {
-            // Soldier helmet-cam + first-person carbine viewmodel with recoil, muzzle flash & ejecting brass
-            const eyeBase = fpvUnit.crouching ? 21.5 : 30.2;
+            // Soldier helmet-cam + first-person carbine viewmodel with smooth crouch & death-collapse transitions
+            const cb = watchedEntry?.crouchBlend ?? (fpvUnit.crouching ? 1 : 0);
+            const dp = watchedEntry?.deathProgress ?? (fpvUnit.alive ? 0 : 1);
+            const eyeBase = 30.2 - cb * 8.6;
             const stridePhase = watchedEntry?.stridePhase ?? 0;
             const strideBob =
               fpvUnit.alive && horizSpd > 10
                 ? Math.sin(stridePhase * 2) * (fpvUnit.sprinting ? 1.15 : 0.6)
                 : 0;
-            const eyeY = fpvUnit.alive ? fpvUnit.altitude + eyeBase + strideBob : fpvUnit.altitude + 9;
+            const eyeY = fpvUnit.alive
+              ? fpvUnit.altitude + eyeBase + strideBob
+              : fpvUnit.altitude + eyeBase * (1 - dp * dp * 0.72);
             fpvDesiredPos.set(
               fpvUnit.pos[0] + dirX * 4.5,
               eyeY,
               fpvUnit.pos[1] + dirZ * 4.5,
             );
-            const lookPitch = Math.max(-0.65, Math.min(0.65, -0.04 + fpvPitchOffset));
+            const deathTiltPitch = fpvUnit.alive ? 0 : -dp * dp * 0.35;
+            const lookPitch = Math.max(-0.65, Math.min(0.65, -0.04 + fpvPitchOffset + deathTiltPitch));
             const lookDist = 280;
             fpvDesiredLook.set(
               fpvDesiredPos.x + dirX * Math.cos(lookPitch) * lookDist,
