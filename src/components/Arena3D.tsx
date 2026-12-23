@@ -1016,6 +1016,9 @@ interface StreetscapeMaterials {
   lampMat: THREE.MeshBasicMaterial;
   woodMat: THREE.MeshStandardMaterial;
   bollardBandMat: THREE.MeshStandardMaterial;
+  tankArmorMat: THREE.MeshStandardMaterial;
+  tankDarkMat: THREE.MeshStandardMaterial;
+  canvasMat: THREE.MeshStandardMaterial;
   carPaintMats: THREE.MeshStandardMaterial[];
   textures: THREE.Texture[];
 }
@@ -1176,6 +1179,21 @@ function createStreetscapeMaterials(): StreetscapeMaterials {
       color: 0xd9a12b,
       roughness: 0.65,
     }),
+    tankArmorMat: new THREE.MeshStandardMaterial({
+      color: 0x5c614c,
+      roughness: 0.72,
+      metalness: 0.28,
+    }),
+    tankDarkMat: new THREE.MeshStandardMaterial({
+      color: 0x2d3029,
+      roughness: 0.68,
+      metalness: 0.42,
+    }),
+    canvasMat: new THREE.MeshStandardMaterial({
+      color: 0x6b6852,
+      roughness: 0.94,
+      metalness: 0.02,
+    }),
     carPaintMats: carColors.map(
       (c) =>
         new THREE.MeshStandardMaterial({
@@ -1209,6 +1227,9 @@ function disposeStreetscapeMaterials(mats: StreetscapeMaterials): void {
   mats.lampMat.dispose();
   mats.woodMat.dispose();
   mats.bollardBandMat.dispose();
+  mats.tankArmorMat.dispose();
+  mats.tankDarkMat.dispose();
+  mats.canvasMat.dispose();
   for (const m of mats.carPaintMats) m.dispose();
   for (const t of mats.textures) t.dispose();
 }
@@ -1350,6 +1371,274 @@ function createVehicleMesh(
 
       const rim = new THREE.Mesh(rimGeo, mats.rimMat);
       rim.position.set(ax, wheelR, side * (width * 0.46));
+      g.add(rim);
+    }
+  }
+
+  return g;
+}
+
+function createTankMesh(
+  mats: StreetscapeMaterials,
+  turretYaw = 0.25,
+): THREE.Group {
+  const g = new THREE.Group();
+  const hullLen = 148;
+  const hullW = 76;
+  const hullH = 24;
+
+  // Armored lower hull & upper glacis (+X is front)
+  const hull = new THREE.Mesh(
+    new THREE.BoxGeometry(hullLen, hullH, hullW * 0.76),
+    mats.tankArmorMat,
+  );
+  hull.position.set(0, 18, 0);
+  hull.castShadow = true;
+  hull.receiveShadow = true;
+  g.add(hull);
+
+  // Sloped front glacis plate
+  const glacis = new THREE.Mesh(
+    new THREE.BoxGeometry(28, 12, hullW * 0.74),
+    mats.tankArmorMat,
+  );
+  glacis.position.set(hullLen * 0.48, 18, 0);
+  glacis.rotation.z = -0.45;
+  glacis.castShadow = true;
+  g.add(glacis);
+
+  // Rear engine deck louvered grille
+  const engineDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(44, 3, hullW * 0.62),
+    mats.tankDarkMat,
+  );
+  engineDeck.position.set(-hullLen * 0.28, 31, 0);
+  g.add(engineDeck);
+
+  // Left & right armored track housings, ERA side skirts, and 6 road wheels per side
+  const wheelGeo = new THREE.CylinderGeometry(8.5, 8.5, 11, 10);
+  wheelGeo.rotateX(Math.PI / 2);
+  for (const side of [-1, 1]) {
+    const tz = side * (hullW * 0.44);
+    const trackBox = new THREE.Mesh(
+      new THREE.BoxGeometry(hullLen * 1.02, 16, 15),
+      mats.tireMat,
+    );
+    trackBox.position.set(0, 10, tz);
+    trackBox.castShadow = true;
+    g.add(trackBox);
+
+    // Side armored skirt + ERA reactive armor blocks
+    const skirt = new THREE.Mesh(
+      new THREE.BoxGeometry(hullLen * 0.96, 13, 3.2),
+      mats.tankArmorMat,
+    );
+    skirt.position.set(0, 19, side * (hullW * 0.54));
+    skirt.castShadow = true;
+    g.add(skirt);
+
+    for (let w = 0; w < 6; w++) {
+      const wx = -54 + w * 21.6;
+      const rw = new THREE.Mesh(wheelGeo, mats.tankDarkMat);
+      rw.position.set(wx, 9, tz);
+      g.add(rw);
+    }
+
+    // Headlight & taillight
+    const hl = new THREE.Mesh(
+      new THREE.BoxGeometry(3, 4.5, 5.5),
+      mats.headlightMat,
+    );
+    hl.position.set(hullLen * 0.51, 24, side * 24);
+    g.add(hl);
+  }
+
+  // Rotating low-profile armored turret
+  const turret = new THREE.Group();
+  turret.position.set(8, 32, 0);
+  turret.rotation.y = turretYaw;
+
+  const turretCore = new THREE.Mesh(
+    new THREE.BoxGeometry(74, 19, 54),
+    mats.tankArmorMat,
+  );
+  turretCore.position.set(-6, 9.5, 0);
+  turretCore.castShadow = true;
+  turretCore.receiveShadow = true;
+  turret.add(turretCore);
+
+  // Sloped turret cheeks
+  const turretFront = new THREE.Mesh(
+    new THREE.BoxGeometry(26, 16, 46),
+    mats.tankArmorMat,
+  );
+  turretFront.position.set(34, 8.5, 0);
+  turretFront.rotation.z = -0.22;
+  turretFront.castShadow = true;
+  turret.add(turretFront);
+
+  // Rear bustle stowage rack
+  const bustle = new THREE.Mesh(
+    new THREE.BoxGeometry(18, 12, 44),
+    mats.tankDarkMat,
+  );
+  bustle.position.set(-48, 10, 0);
+  turret.add(bustle);
+
+  // Commander cupola + hatch + pintle-mounted heavy MG
+  const cupola = new THREE.Mesh(
+    new THREE.CylinderGeometry(9.5, 10.5, 6, 10),
+    mats.tankDarkMat,
+  );
+  cupola.position.set(-6, 21, -11);
+  turret.add(cupola);
+
+  const mg = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 1.3, 24, 6),
+    mats.tankDarkMat,
+  );
+  mg.rotation.z = -Math.PI / 2;
+  mg.position.set(8, 25, -11);
+  turret.add(mg);
+
+  // 120mm main cannon barrel + thermal sleeve + bore evacuator + muzzle brake
+  const gunMantlet = new THREE.Mesh(
+    new THREE.BoxGeometry(14, 12, 18),
+    mats.tankDarkMat,
+  );
+  gunMantlet.position.set(44, 9.5, 0);
+  turret.add(gunMantlet);
+
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.6, 3.4, 118, 10),
+    mats.tankDarkMat,
+  );
+  barrel.rotation.z = -Math.PI / 2;
+  barrel.position.set(102, 10.5, 0);
+  barrel.castShadow = true;
+  turret.add(barrel);
+
+  const evacuator = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.8, 4.8, 18, 10),
+    mats.tankArmorMat,
+  );
+  evacuator.rotation.z = -Math.PI / 2;
+  evacuator.position.set(92, 10.5, 0);
+  turret.add(evacuator);
+
+  // Twin whip radio antennas
+  for (const side of [-1, 1]) {
+    const ant = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.35, 0.55, 42, 5),
+      mats.poleMat,
+    );
+    ant.position.set(-34, 36, side * 18);
+    turret.add(ant);
+  }
+
+  g.add(turret);
+  return g;
+}
+
+function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
+  const g = new THREE.Group();
+  const len = 152;
+  const wid = 58;
+  const wheelR = 13.5;
+
+  // Heavy chassis frame rails
+  const chassis = new THREE.Mesh(
+    new THREE.BoxGeometry(len * 0.96, 10, wid * 0.84),
+    mats.tankDarkMat,
+  );
+  chassis.position.set(0, wheelR + 4, 0);
+  chassis.castShadow = true;
+  g.add(chassis);
+
+  // Front hood & armored cab (+X is front)
+  const hood = new THREE.Mesh(
+    new THREE.BoxGeometry(34, 22, wid * 0.82),
+    mats.tankArmorMat,
+  );
+  hood.position.set(len * 0.36, wheelR + 18, 0);
+  hood.castShadow = true;
+  g.add(hood);
+
+  const cab = new THREE.Mesh(
+    new THREE.BoxGeometry(34, 34, wid * 0.88),
+    mats.tankArmorMat,
+  );
+  cab.position.set(len * 0.16, wheelR + 24, 0);
+  cab.castShadow = true;
+  g.add(cab);
+
+  const windshield = new THREE.Mesh(
+    new THREE.BoxGeometry(28, 14, wid * 0.9),
+    mats.glassMat,
+  );
+  windshield.position.set(len * 0.18, wheelR + 30, 0);
+  g.add(windshield);
+
+  // Front bullbar bumper + headlights
+  const bumper = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 10, wid * 0.94),
+    mats.bumperMat,
+  );
+  bumper.position.set(len * 0.5, wheelR + 10, 0);
+  g.add(bumper);
+
+  for (const side of [-1, 1]) {
+    const hl = new THREE.Mesh(
+      new THREE.BoxGeometry(2.5, 4.5, 7.5),
+      mats.headlightMat,
+    );
+    hl.position.set(len * 0.49, wheelR + 18, side * 19);
+    g.add(hl);
+  }
+
+  // Rear flatbed + arched canvas troop/cargo canopy
+  const bed = new THREE.Mesh(
+    new THREE.BoxGeometry(92, 12, wid * 0.94),
+    mats.tankArmorMat,
+  );
+  bed.position.set(-len * 0.18, wheelR + 14, 0);
+  bed.castShadow = true;
+  g.add(bed);
+
+  const canopy = new THREE.Mesh(
+    new THREE.BoxGeometry(88, 34, wid * 0.9),
+    mats.canvasMat,
+  );
+  canopy.position.set(-len * 0.18, wheelR + 36, 0);
+  canopy.castShadow = true;
+  canopy.receiveShadow = true;
+  g.add(canopy);
+
+  const canopyRoof = new THREE.Mesh(
+    new THREE.CylinderGeometry(wid * 0.45, wid * 0.45, 88, 10, 1, false, 0, Math.PI),
+    mats.canvasMat,
+  );
+  canopyRoof.rotation.z = Math.PI / 2;
+  canopyRoof.rotation.x = Math.PI / 2;
+  canopyRoof.scale.set(1, 1, 0.35);
+  canopyRoof.position.set(-len * 0.18, wheelR + 52, 0);
+  g.add(canopyRoof);
+
+  // 6x6 heavy off-road tires + steel rims (1 front axle, 2 rear tandem axles)
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 9, 12);
+  wheelGeo.rotateX(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.5, wheelR * 0.5, 9.6, 10);
+  rimGeo.rotateX(Math.PI / 2);
+
+  for (const ax of [len * 0.34, -len * 0.12, -len * 0.36]) {
+    for (const side of [-1, 1]) {
+      const wheel = new THREE.Mesh(wheelGeo, mats.tireMat);
+      wheel.position.set(ax, wheelR, side * (wid * 0.47));
+      wheel.castShadow = true;
+      g.add(wheel);
+
+      const rim = new THREE.Mesh(rimGeo, mats.tankDarkMat);
+      rim.position.set(ax, wheelR, side * (wid * 0.47));
       g.add(rim);
     }
   }
@@ -1788,14 +2077,70 @@ function buildStreetscape(
     group.add(lamp);
   }
 
-  // 7. Parked Cars, SUVs, Vans & Pickups along the perimeter ring road & side bays
+  // 7. Parked Cars, SUVs, Vans, Military 6x6 Trucks & Main Battle Tanks along roads & staging bays
   const vehicleKinds: VehicleKind[] = ["sedan", "suv", "sedan", "van", "truck"];
   const placedProps: Array<[number, number, number]> = [];
   const tooCloseToProp = (x: number, z: number, minD: number) =>
     placedProps.some(([px, pz, pr]) => Math.hypot(x - px, z - pz) < minD + pr);
 
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + 0.08 + rand() * 0.14;
+  const alignVehicleToSlope = (
+    obj: THREE.Object3D,
+    x: number,
+    z: number,
+    rotY: number,
+    halfLen: number,
+  ) => {
+    const fx = Math.cos(rotY);
+    const fz = -Math.sin(rotY);
+    const hFront = sampleTerrainHeight(x + fx * halfLen, z + fz * halfLen, terrainFeatures, ARENA_RADIUS);
+    const hBack = sampleTerrainHeight(x - fx * halfLen, z - fz * halfLen, terrainFeatures, ARENA_RADIUS);
+    const hMid = sampleTerrainHeight(x, z, terrainFeatures, ARENA_RADIUS);
+    obj.position.set(x, Math.max(hMid, (hFront + hBack) * 0.5) + 1.0, z);
+    obj.rotation.order = "YXZ";
+    obj.rotation.y = rotY;
+    obj.rotation.z = Math.atan2(hFront - hBack, halfLen * 2);
+  };
+
+  // Place 4 Main Battle Tanks at cardinal/diagonal staging points along the perimeter ring road
+  const tankAngles = [0.42, Math.PI - 0.42, Math.PI + 0.42, -0.42];
+  for (let i = 0; i < tankAngles.length; i++) {
+    const a = tankAngles[i] + (rand() - 0.5) * 0.12;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const tx = ca * (rOuter - 34);
+    const tz = sa * (rOuter - 34);
+    if (pointNearAnyStructure(tx, tz, structures, 85)) continue;
+    const hullYaw = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0.15 : -0.15);
+    const tank = createTankMesh(mats, i % 2 === 0 ? 0.45 : -0.45);
+    alignVehicleToSlope(tank, tx, tz, hullYaw, 68);
+    group.add(tank);
+    placedProps.push([tx, tz, 98]);
+  }
+
+  // Place 6 Military 6x6 Cargo Trucks along perimeter staging bays & outer approaches
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.28 + rand() * 0.1;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    if (Math.abs(ca * ringMidR) < roadHalfW + 100 || Math.abs(sa * ringMidR) < roadHalfW + 100) {
+      continue;
+    }
+    const laneR = i % 2 === 0 ? rOuter - 32 : rInner + 34;
+    const vx = ca * laneR;
+    const vz = sa * laneR;
+    if (pointNearAnyStructure(vx, vz, structures, 80) || tooCloseToProp(vx, vz, 95)) {
+      continue;
+    }
+    const truck = createMilitaryTruckMesh(mats);
+    const rotY = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
+    alignVehicleToSlope(truck, vx, vz, rotY, 68);
+    group.add(truck);
+    placedProps.push([vx, vz, 92]);
+  }
+
+  // Place parked civilian Cars, SUVs, Vans & Cargo Trucks along the ring road
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2 + 0.08 + rand() * 0.14;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     if (Math.abs(ca * ringMidR) < roadHalfW + 90 || Math.abs(sa * ringMidR) < roadHalfW + 90) {
@@ -1810,9 +2155,8 @@ function buildStreetscape(
     const kind = vehicleKinds[Math.floor(rand() * vehicleKinds.length)];
     const paintMat = mats.carPaintMats[Math.floor(rand() * mats.carPaintMats.length)];
     const car = createVehicleMesh(kind, paintMat, mats, 108, 50, 35);
-    const vy = sampleTerrainHeight(vx, vz, terrainFeatures, ARENA_RADIUS) + 1.2;
-    car.position.set(vx, vy, vz);
-    car.rotation.y = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
+    const rotY = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
+    alignVehicleToSlope(car, vx, vz, rotY, 48);
     group.add(car);
     placedProps.push([vx, vz, 68]);
   }
@@ -3104,14 +3448,59 @@ export function Arena3D({
           if (!unit.alive) {
             if (entry.xrayGroup) entry.xrayGroup.visible = false;
             if (unit.role === "combatant") {
-              // Fallen soldier corpse lying on the ground/floor where they died
+              // Fallen soldier corpse lying flush on flat floors OR sloped terrain hills/ramps
               entry.group.visible = true;
               entry.group.scale.y = 1;
               const fallSide = unit.index % 2 === 0 ? 1 : -1;
-              entry.group.position.set(unit.pos[0], unit.altitude + 4.5, unit.pos[1]);
+              const fallYaw =
+                Math.atan2(unit.heading[0], unit.heading[1]) + fallSide * 0.35;
+              const bodyDirX = Math.sin(fallYaw) * fallSide;
+              const bodyDirZ = Math.cos(fallYaw) * fallSide;
+              const px = unit.pos[0];
+              const pz = unit.pos[1];
+
+              let slopeAngle = 0;
+              let baseY = unit.altitude + 5.2;
+              let decalX = px + bodyDirX * 14;
+              let decalZ = pz + bodyDirZ * 14;
+              let decalY = unit.altitude + 1.4;
+              let decalTiltX = 0;
+              let decalTiltZ = 0;
+
+              if (unit.floor === 0) {
+                const hFeet = sim.getGroundHeight(px, pz);
+                const hMid = sim.getGroundHeight(
+                  px + bodyDirX * 16,
+                  pz + bodyDirZ * 16,
+                );
+                const hHead = sim.getGroundHeight(
+                  px + bodyDirX * 32,
+                  pz + bodyDirZ * 32,
+                );
+                // Only apply terrain slope when outdoors on terrain (not on an elevated flat building slab)
+                if (Math.abs(unit.altitude - hFeet) < 6) {
+                  slopeAngle = Math.max(
+                    -0.65,
+                    Math.min(0.65, Math.atan2(hHead - hFeet, 32)),
+                  );
+                  const expectedMid = hFeet + 16 * Math.sin(slopeAngle);
+                  const bulge = Math.max(0, hMid - expectedMid);
+                  baseY = Math.max(unit.altitude, hFeet) + bulge + 5.6;
+
+                  const hXp = sim.getGroundHeight(decalX + 10, decalZ);
+                  const hXm = sim.getGroundHeight(decalX - 10, decalZ);
+                  const hZp = sim.getGroundHeight(decalX, decalZ + 10);
+                  const hZm = sim.getGroundHeight(decalX, decalZ - 10);
+                  decalY = hMid + 1.5;
+                  decalTiltX = Math.atan2(hZp - hZm, 20);
+                  decalTiltZ = -Math.atan2(hXp - hXm, 20);
+                }
+              }
+
+              entry.group.position.set(px, baseY, pz);
               entry.group.rotation.set(
-                (Math.PI / 2) * fallSide,
-                Math.atan2(unit.heading[0], unit.heading[1]) + fallSide * 0.35,
+                fallSide * (Math.PI / 2 - slopeAngle),
+                fallYaw,
                 0,
               );
               if (entry.leftLeg && entry.rightLeg) {
@@ -3122,11 +3511,8 @@ export function Arena3D({
                 entry.weaponGroup.rotation.x = 0.6;
               }
               entry.corpseDecal.visible = true;
-              entry.corpseDecal.position.set(
-                unit.pos[0],
-                unit.altitude + 1.3,
-                unit.pos[1],
-              );
+              entry.corpseDecal.position.set(decalX, decalY, decalZ);
+              entry.corpseDecal.rotation.set(decalTiltX, 0, decalTiltZ);
             } else if (unit.detonated) {
               // Suicide drone detonated its warhead — vaporized, no corpse left behind
               entry.group.visible = false;
