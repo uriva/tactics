@@ -10,6 +10,7 @@ import {
   Info,
   LogOut,
   Mail,
+  MessageSquare,
   Moon,
   Pause,
   Play,
@@ -231,6 +232,8 @@ export function App() {
   });
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [tab, setTab] = useState<PanelTab>("coach");
+  const [mobileView, setMobileView] = useState<"game" | "chat">("game");
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const navigateTo = useCallback((next: "arena" | "about") => {
@@ -665,9 +668,24 @@ export function App() {
     }
   }, []);
 
+  const prevChatLenRef = useRef<number>(chatMessages.length);
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages]);
+    if (mobileView === "game" && chatMessages.length > prevChatLenRef.current) {
+      const added = chatMessages.slice(prevChatLenRef.current);
+      const nonUser = added.filter((m) => m.role !== "user").length;
+      if (nonUser > 0) {
+        setUnreadChatCount((c) => c + nonUser);
+      }
+    }
+    prevChatLenRef.current = chatMessages.length;
+  }, [chatMessages, mobileView]);
+
+  useEffect(() => {
+    if (mobileView === "chat") {
+      setUnreadChatCount(0);
+    }
+  }, [mobileView]);
 
   // Sync simulation snapshot into React UI (~8 Hz) & drive radio TTS
   const handleFrameUiSync = useCallback(() => {
@@ -975,9 +993,15 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-white text-[#0a0a0a] dark:bg-[#0a0a0a] dark:text-neutral-100">
+    <div
+      className={`${
+        page === "about"
+          ? "min-h-screen"
+          : "h-[100dvh] overflow-hidden overscroll-none"
+      } flex flex-col bg-white text-[#0a0a0a] dark:bg-[#0a0a0a] dark:text-neutral-100`}
+    >
       {/* Header — full-width responsive landscape */}
-      <header className="w-full px-4 sm:px-6 pt-3.5 pb-2.5 flex items-center justify-between gap-3 shrink-0">
+      <header className="w-full px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-2 sm:pb-2.5 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <a
             href="/"
@@ -1042,7 +1066,10 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setTab("opponents")}
+            onClick={() => {
+              setTab("opponents");
+              setMobileView("chat");
+            }}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-xs font-medium transition-colors cursor-pointer"
           >
             {opponentMode === "local_llm" ? (
@@ -1103,13 +1130,56 @@ export function App() {
           theme={theme}
         />
       ) : (
-      <main className="flex-1 min-h-0 w-full px-4 sm:px-6 pb-4 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <>
+      {/* Mobile Game / Chat Toggle Bar */}
+      <div className="lg:hidden px-3 pb-2 shrink-0">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100/80 dark:bg-[#141414]">
+          <button
+            type="button"
+            onClick={() => setMobileView("game")}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              mobileView === "game"
+                ? "bg-black text-white dark:bg-white dark:text-[#0a0a0a]"
+                : "text-neutral-600 dark:text-neutral-400"
+            }`}
+          >
+            <Swords className="w-3.5 h-3.5" />
+            <span>Game</span>
+            {snapshot.status === "running" && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileView("chat")}
+            className={`inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+              mobileView === "chat"
+                ? "bg-black text-white dark:bg-white dark:text-[#0a0a0a]"
+                : "text-neutral-600 dark:text-neutral-400"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Chat</span>
+            {unreadChatCount > 0 && mobileView !== "chat" && (
+              <span className="px-1.5 rounded-full bg-emerald-500 text-white text-[10px] font-mono-code leading-tight">
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <main className="flex-1 min-h-0 w-full px-2 sm:px-6 pb-2 sm:pb-4 pt-0 sm:pt-1 flex flex-col lg:grid lg:grid-cols-12 lg:gap-4 overflow-hidden">
         {/* Left Column: Full-height Tilted 3D Earth Battlefield */}
-        <section className="lg:col-span-8 xl:col-span-9 flex flex-col min-h-0">
+        <section
+          className={`${
+            mobileView === "game" ? "flex flex-1" : "hidden"
+          } lg:flex lg:col-span-8 xl:col-span-9 flex-col min-h-0`}
+        >
           <div className="flex-1 min-h-0 border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden bg-white dark:bg-[#111111] flex flex-col">
             {/* Arena Top Bar */}
-            <div className="px-4 py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 text-xs">
+            <div className="px-2.5 sm:px-4 py-2 sm:py-2.5 border-b border-neutral-100 dark:border-neutral-800/80 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+              <div className="flex items-center gap-2 sm:gap-3 text-xs">
                 <select
                   aria-label="Select arena map"
                   value={mapId}
@@ -1143,7 +1213,7 @@ export function App() {
                     >
                       <History className="w-2.5 h-2.5" />
                       <span>{blueBrainId}</span>
-                      <span className="opacity-70">
+                      <span className="hidden sm:inline opacity-70">
                         · {globalBlueBrain?.elo ?? activeBlueBrain?.elo ?? 1200}
                       </span>
                     </button>
@@ -1166,7 +1236,7 @@ export function App() {
                     >
                       <History className="w-2.5 h-2.5" />
                       <span>{redBrainId}</span>
-                      <span className="opacity-70">
+                      <span className="hidden sm:inline opacity-70">
                         · {globalRedBrain?.elo ?? activeRedBrain?.elo ?? 1200}
                       </span>
                     </button>
@@ -1174,7 +1244,7 @@ export function App() {
 
                   {/* Brain Version Switcher Popover */}
                   {versionMenuTeam && (
-                    <div className="absolute left-0 top-8 z-30 w-72 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141414] shadow-2xl p-2.5 space-y-1.5 animate-msg">
+                    <div className="absolute left-0 top-8 z-30 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#141414] shadow-2xl p-2.5 space-y-1.5 animate-msg">
                       <div className="px-2 py-1 flex items-center justify-between text-[11px] font-mono-code text-neutral-400">
                         <span>
                           {versionMenuTeam === "blue"
@@ -1349,7 +1419,7 @@ export function App() {
             </div>
 
             {/* Tilted 3D Earth Battlefield Viewport */}
-            <div className="relative flex-1 min-h-[460px] lg:min-h-0 w-full">
+            <div className="relative flex-1 min-h-0 w-full">
               <Arena3D
                 simRef={simRef}
                 theme={theme}
@@ -1367,10 +1437,13 @@ export function App() {
                 <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
                   Drag to pan · Right-drag to rotate · Scroll to zoom · Click unit
                 </div>
+                <div className="sm:hidden px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[10px] text-neutral-200">
+                  Drag pan · Pinch zoom · 2-finger angle
+                </div>
               </div>
 
               {selectedShip && (
-                <div className="absolute top-3 right-3 w-56 rounded-xl bg-white/90 dark:bg-[#111111]/90 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 p-3 text-xs space-y-2 shadow-lg animate-msg">
+                <div className="absolute top-3 right-3 w-44 sm:w-56 rounded-xl bg-white/90 dark:bg-[#111111]/90 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 p-2.5 sm:p-3 text-xs space-y-1.5 sm:space-y-2 shadow-lg animate-msg">
                   <div className="flex items-center justify-between">
                     <span
                       className={`font-semibold ${
@@ -1491,7 +1564,11 @@ export function App() {
         </section>
 
         {/* Right Column: Crush-styled Local LLM Coach / SafeScript / Opponents Panel */}
-        <section className="lg:col-span-4 xl:col-span-3 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex flex-col overflow-hidden h-[580px] lg:h-full min-h-0">
+        <section
+          className={`${
+            mobileView === "chat" ? "flex flex-1" : "hidden"
+          } lg:flex lg:col-span-4 xl:col-span-3 border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-[#111111] flex-col overflow-hidden min-h-0 h-full`}
+        >
           <div className="p-2 border-b border-neutral-100 dark:border-neutral-800/80 grid grid-cols-3 gap-1">
             {(
               [
@@ -1622,7 +1699,7 @@ export function App() {
                   value={coachInput}
                   onChange={(e) => setCoachInput(e.target.value)}
                   placeholder="Tell your local LLM how to change your squad..."
-                  className="flex-1 px-3.5 py-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] text-sm outline-none focus:border-black dark:focus:border-white transition-colors"
+                  className="flex-1 px-3.5 py-2 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] text-base sm:text-sm outline-none focus:border-black dark:focus:border-white transition-colors"
                 />
                 <button
                   type="submit"
@@ -1951,6 +2028,7 @@ export function App() {
           )}
         </section>
       </main>
+      </>
       )}
 
       <EmailModal

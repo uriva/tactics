@@ -38,219 +38,509 @@ function createCombatantMesh(
   isDark: boolean,
 ): CombatantRig {
   const group = new THREE.Group();
+  const isBlue = teamHex === 0x38bdf8;
 
-  const bduColor = isDark ? 0x2b333d : 0x3b444f;
-  const vestColor = 0x1e242b;
-  const bootColor = 0x14171a;
-  const skinColor = 0xd6a98a;
-  const gunMetal = 0x262c34;
-  const gunAccent = 0x64748b;
+  // Authentic tactical uniform palettes (Navy/Slate CT vs Olive-Khaki OpFor) while keeping strong team IFF accents
+  const bduColor = isBlue
+    ? isDark
+      ? 0x263240
+      : 0x303e4f
+    : isDark
+      ? 0x3d3a2f
+      : 0x4f4a3b;
+  const pantColor = isBlue ? 0x242e3b : 0x454033;
+  const vestColor = isBlue ? 0x1a2029 : 0x2b2924;
+  const pouchColor = isBlue ? 0x242c37 : 0x3b372c;
+  const bootColor = isBlue ? 0x16181c : 0x3a3228;
+  const gloveColor = 0x1c1e22;
+  const gaiterColor = isBlue ? 0x1e2630 : 0x2f2b22;
+  const skinColor = 0xd2a484;
+  const gunMetal = 0x23272e;
+  const gunAccent = 0x525b68;
 
   const bduMat = new THREE.MeshStandardMaterial({
     color: bduColor,
-    roughness: 0.85,
-    metalness: 0.05,
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+  const pantMat = new THREE.MeshStandardMaterial({
+    color: pantColor,
+    roughness: 0.9,
+    metalness: 0.03,
   });
   const vestMat = new THREE.MeshStandardMaterial({
     color: vestColor,
-    roughness: 0.72,
-    metalness: 0.12,
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const pouchMat = new THREE.MeshStandardMaterial({
+    color: pouchColor,
+    roughness: 0.82,
+    metalness: 0.06,
   });
   const teamMat = new THREE.MeshStandardMaterial({
     color: teamHex,
-    roughness: 0.45,
-    metalness: 0.2,
+    roughness: 0.42,
+    metalness: 0.18,
   });
   const helmetMat = new THREE.MeshStandardMaterial({
     color: helmetHex,
-    roughness: 0.5,
-    metalness: 0.22,
+    roughness: 0.52,
+    metalness: 0.18,
   });
   const bootMat = new THREE.MeshStandardMaterial({
     color: bootColor,
+    roughness: 0.88,
+  });
+  const soleMat = new THREE.MeshStandardMaterial({
+    color: 0x111214,
+    roughness: 0.95,
+  });
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: gloveColor,
+    roughness: 0.75,
+  });
+  const gaiterMat = new THREE.MeshStandardMaterial({
+    color: gaiterColor,
     roughness: 0.9,
   });
   const skinMat = new THREE.MeshStandardMaterial({
     color: skinColor,
-    roughness: 0.75,
+    roughness: 0.72,
   });
   const gunMat = new THREE.MeshStandardMaterial({
     color: gunMetal,
-    roughness: 0.4,
-    metalness: 0.65,
+    roughness: 0.38,
+    metalness: 0.68,
   });
   const gunAccentMat = new THREE.MeshStandardMaterial({
     color: gunAccent,
     roughness: 0.35,
-    metalness: 0.7,
+    metalness: 0.72,
   });
 
-  // Articulated legs (pivoted at hip y = 13)
-  const makeLeg = (xOff: number): THREE.Group => {
+  // Articulated anatomical legs (pivoted at hip y = 13.6)
+  const makeLeg = (xOff: number, isRight: boolean): THREE.Group => {
     const leg = new THREE.Group();
-    leg.position.set(xOff, 13, 0);
+    leg.position.set(xOff, 13.6, 0);
 
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 7.2, 4.4), bduMat);
-    thigh.position.y = -3.4;
+    // Hip joint
+    const hip = new THREE.Mesh(new THREE.SphereGeometry(2.3, 8, 6), pantMat);
+    hip.scale.set(1, 0.9, 1.05);
+    leg.add(hip);
+
+    // Tapered thigh
+    const thigh = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.35, 1.85, 6.8, 8),
+      pantMat,
+    );
+    thigh.position.set(0, -3.4, 0.1);
     thigh.castShadow = true;
     leg.add(thigh);
 
-    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(4.5, 2.2, 1.4), vestMat);
-    kneePad.position.set(0, -6.8, 2.0);
+    // Cargo pocket / drop-leg holster on right thigh
+    const thighGear = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 3.0, 2.2),
+      isRight ? vestMat : pouchMat,
+    );
+    thighGear.position.set(isRight ? 2.15 : -2.15, -3.5, 0.2);
+    leg.add(thighGear);
+
+    // Sculpted tactical knee pad
+    const kneePad = new THREE.Mesh(
+      new THREE.SphereGeometry(1.85, 8, 6),
+      vestMat,
+    );
+    kneePad.scale.set(1.05, 1.1, 0.72);
+    kneePad.position.set(0, -6.9, 1.45);
     leg.add(kneePad);
 
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(3.6, 5.2, 3.8), bduMat);
-    shin.position.y = -9.4;
+    // Tapered calf / shin
+    const shin = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.8, 1.42, 5.4, 8),
+      pantMat,
+    );
+    shin.position.set(0, -9.5, -0.15);
     shin.castShadow = true;
     leg.add(shin);
 
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.8, 6.2), bootMat);
-    boot.position.set(0, -11.6, 1.0);
-    boot.castShadow = true;
-    leg.add(boot);
+    // Tactical combat boot (ankle shaft + foot + rounded toe cap + treaded sole)
+    const bootAnkle = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.52, 1.62, 2.2, 8),
+      bootMat,
+    );
+    bootAnkle.position.set(0, -11.4, 0.0);
+    bootAnkle.castShadow = true;
+    leg.add(bootAnkle);
+
+    const bootFoot = new THREE.Mesh(
+      new THREE.BoxGeometry(3.0, 1.8, 4.4),
+      bootMat,
+    );
+    bootFoot.position.set(0, -12.4, 1.2);
+    bootFoot.castShadow = true;
+    leg.add(bootFoot);
+
+    const bootToe = new THREE.Mesh(
+      new THREE.SphereGeometry(1.48, 8, 6),
+      bootMat,
+    );
+    bootToe.scale.set(1.0, 0.65, 1.2);
+    bootToe.position.set(0, -12.5, 3.3);
+    leg.add(bootToe);
+
+    const bootSole = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.65, 6.2),
+      soleMat,
+    );
+    bootSole.position.set(0, -13.28, 1.5);
+    leg.add(bootSole);
 
     return leg;
   };
 
-  const leftLeg = makeLeg(-2.9);
-  const rightLeg = makeLeg(2.9);
+  const leftLeg = makeLeg(-2.55, false);
+  const rightLeg = makeLeg(2.55, true);
   group.add(leftLeg, rightLeg);
 
-  // Pelvis / tactical belt
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.6, 6.2), vestMat);
-  belt.position.y = 13.6;
-  belt.castShadow = true;
+  // Pelvis & tactical battle belt
+  const pelvis = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.4, 4.1, 3.2, 10),
+    pantMat,
+  );
+  pelvis.scale.set(1.12, 1, 0.72);
+  pelvis.position.set(0, 14.3, 0);
+  pelvis.castShadow = true;
+  group.add(pelvis);
+
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.65, 4.65, 1.5, 10),
+    vestMat,
+  );
+  belt.scale.set(1.12, 1, 0.75);
+  belt.position.set(0, 15.5, 0);
   group.add(belt);
 
-  // Torso (BDU + Plate Carrier Vest)
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(11.2, 11.5, 6.6), bduMat);
-  torso.position.y = 20.2;
+  // Belt buckle + rear dump pouch
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.4, 0.8), gunAccentMat);
+  buckle.position.set(0, 15.5, 3.55);
+  group.add(buckle);
+
+  const dumpPouch = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.4, 2.0), pouchMat);
+  dumpPouch.position.set(-2.2, 14.8, -3.5);
+  group.add(dumpPouch);
+
+  // Sculpted anatomical torso (wider chest tapering to waist)
+  const torso = new THREE.Mesh(
+    new THREE.CylinderGeometry(5.3, 4.2, 10.8, 10),
+    bduMat,
+  );
+  torso.scale.set(1.14, 1, 0.68);
+  torso.position.set(0, 21.0, 0);
   torso.castShadow = true;
   torso.receiveShadow = true;
   group.add(torso);
 
-  const vest = new THREE.Mesh(new THREE.BoxGeometry(10.2, 9.4, 7.6), vestMat);
-  vest.position.y = 20.6;
-  vest.castShadow = true;
-  group.add(vest);
+  // Contoured MOLLE Plate Carrier (front & back ballistic plates + cummerbund + shoulder straps)
+  const frontPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(8.4, 8.2, 1.5),
+    vestMat,
+  );
+  frontPlate.position.set(0, 21.2, 3.35);
+  frontPlate.rotation.x = -0.05;
+  frontPlate.castShadow = true;
+  group.add(frontPlate);
 
-  // Chest mag pouches (3x)
-  for (let i = -1; i <= 1; i++) {
-    const pouch = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.4, 1.4), teamMat);
-    pouch.position.set(i * 2.6, 18.8, 4.1);
-    group.add(pouch);
+  const backPlate = new THREE.Mesh(
+    new THREE.BoxGeometry(8.2, 8.2, 1.5),
+    vestMat,
+  );
+  backPlate.position.set(0, 21.2, -3.2);
+  backPlate.castShadow = true;
+  group.add(backPlate);
+
+  const cummerbund = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.95, 4.75, 4.6, 10),
+    vestMat,
+  );
+  cummerbund.scale.set(1.16, 1, 0.76);
+  cummerbund.position.set(0, 19.0, 0);
+  group.add(cummerbund);
+
+  for (const side of [-1, 1]) {
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.2, 7.0), vestMat);
+    strap.position.set(side * 3.1, 25.7, 0.05);
+    group.add(strap);
   }
 
-  // Team-colored shoulder pads / IFF patches (readable from RTS camera)
-  const shoulderGeo = new THREE.BoxGeometry(3.2, 3.6, 5.2);
-  const leftShoulder = new THREE.Mesh(shoulderGeo, teamMat);
-  leftShoulder.position.set(-6.8, 23.6, 0.2);
-  leftShoulder.castShadow = true;
-  const rightShoulder = new THREE.Mesh(shoulderGeo, teamMat);
-  rightShoulder.position.set(6.8, 23.6, 0.2);
-  rightShoulder.castShadow = true;
-  group.add(leftShoulder, rightShoulder);
+  // Triple STANAG chest magazine pouches + admin IFF chest strip
+  for (let i = -1; i <= 1; i++) {
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.4, 1.35), pouchMat);
+    pouch.position.set(i * 2.35, 19.2, 4.35);
+    group.add(pouch);
+  }
+  const chestPatch = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.35, 0.5), teamMat);
+  chestPatch.position.set(0, 23.4, 4.15);
+  group.add(chestPatch);
 
-  // Tactical backpack + comms antenna
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(8.2, 9.2, 4.2), vestMat);
-  pack.position.set(0, 20.6, -5.0);
+  // Rounded deltoid shoulders + team IFF Velcro patches (clearly visible from RTS camera)
+  for (const side of [-1, 1]) {
+    const shoulder = new THREE.Mesh(
+      new THREE.SphereGeometry(2.65, 8, 6),
+      bduMat,
+    );
+    shoulder.scale.set(0.95, 1.05, 1.0);
+    shoulder.position.set(side * 6.0, 24.4, 0.0);
+    shoulder.castShadow = true;
+    group.add(shoulder);
+
+    const iffPatch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 2.4, 2.8),
+      teamMat,
+    );
+    iffPatch.position.set(side * 7.8, 23.7, 0.15);
+    group.add(iffPatch);
+  }
+
+  // Tactical assault pack + hydration tube + whip comms antenna
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(7.2, 8.2, 3.4), pouchMat);
+  pack.position.set(0, 21.0, -5.0);
   pack.castShadow = true;
   group.add(pack);
 
+  const packTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.4, 3.6, 1.6, 8),
+    vestMat,
+  );
+  packTop.scale.set(1.0, 1, 0.55);
+  packTop.position.set(0, 25.3, -4.9);
+  group.add(packTop);
+
+  const radio = new THREE.Mesh(new THREE.BoxGeometry(1.6, 3.2, 1.4), vestMat);
+  radio.position.set(-4.2, 22.0, -3.5);
+  group.add(radio);
+
   const antenna = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.36, 11, 5),
+    new THREE.CylinderGeometry(0.18, 0.28, 12.5, 5),
     gunAccentMat,
   );
-  antenna.position.set(-2.8, 28.5, -5.5);
+  antenna.position.set(-4.2, 29.5, -3.8);
+  antenna.rotation.z = 0.08;
   group.add(antenna);
 
-  // Head + Ballistic FAST Helmet + Visor Goggles + Ear-Pro
-  const head = new THREE.Mesh(new THREE.SphereGeometry(4.1, 10, 8), skinMat);
-  head.position.set(0, 29.2, 0.3);
+  // Neck + tactical neck gaiter / balaclava
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.15, 2.55, 2.8, 8),
+    gaiterMat,
+  );
+  neck.position.set(0, 26.8, 0.15);
+  group.add(neck);
+
+  // Sculpted head + lower-face tactical balaclava
+  const head = new THREE.Mesh(new THREE.SphereGeometry(3.75, 12, 10), skinMat);
+  head.scale.set(0.92, 1.06, 0.98);
+  head.position.set(0, 29.8, 0.35);
   head.castShadow = true;
   group.add(head);
 
+  const mask = new THREE.Mesh(
+    new THREE.SphereGeometry(3.82, 10, 8, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52),
+    gaiterMat,
+  );
+  mask.scale.set(0.92, 1.02, 1.0);
+  mask.position.set(0, 29.6, 0.42);
+  group.add(mask);
+
+  // Ops-Core FAST high-cut ballistic helmet
   const helmet = new THREE.Mesh(
-    new THREE.SphereGeometry(4.9, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    new THREE.SphereGeometry(4.45, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
     helmetMat,
   );
-  helmet.position.set(0, 29.9, 0);
+  helmet.scale.set(0.96, 1.02, 1.05);
+  helmet.position.set(0, 30.5, 0.1);
   helmet.castShadow = true;
   group.add(helmet);
 
-  // Team IFF helmet band (clear top-down team identification)
+  // NVG shroud mount on front of helmet + side ARC rails
+  const nvgMount = new THREE.Mesh(
+    new THREE.BoxGeometry(1.8, 1.8, 1.0),
+    gunMat,
+  );
+  nvgMount.position.set(0, 32.3, 4.45);
+  nvgMount.rotation.x = -0.25;
+  group.add(nvgMount);
+
+  // ComTac tactical ear-pro headset cups
+  for (const side of [-1, 1]) {
+    const earCup = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.35, 1.35, 1.2, 8),
+      vestMat,
+    );
+    earCup.rotation.z = Math.PI / 2;
+    earCup.position.set(side * 3.85, 29.9, 0.15);
+    group.add(earCup);
+  }
+
+  // Team IFF helmet band + top strobe (high readability from RTS camera)
   const helmetBand = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.95, 5.05, 1.4, 12),
+    new THREE.CylinderGeometry(4.32, 4.52, 1.25, 14),
     teamMat,
   );
-  helmetBand.position.set(0, 30.6, 0);
+  helmetBand.scale.set(0.96, 1, 1.05);
+  helmetBand.position.set(0, 31.3, 0.1);
   group.add(helmetBand);
 
-  // Dark ballistic goggles / visor
+  const strobe = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 2.2), teamMat);
+  strobe.position.set(0, 34.8, -0.4);
+  group.add(strobe);
+
+  // Wrap-around dark ballistic goggles / visor
   const goggles = new THREE.Mesh(
-    new THREE.BoxGeometry(6.6, 2.0, 2.2),
+    new THREE.CylinderGeometry(3.7, 3.7, 1.7, 12, 1, false, -Math.PI * 0.34, Math.PI * 0.68),
     new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.15,
-      metalness: 0.8,
+      color: 0x0b1220,
+      roughness: 0.12,
+      metalness: 0.85,
     }),
   );
-  goggles.position.set(0, 29.6, 3.6);
+  goggles.position.set(0, 30.3, 0.7);
   group.add(goggles);
 
-  // Arms & Tactical Carbine Rifle (pointing along +Z)
+  // Articulated arms & detailed M4/HK416 Tactical Carbine (pointing along +Z)
   const weaponGroup = new THREE.Group();
-  weaponGroup.position.set(0, 21.0, 2.0);
+  weaponGroup.position.set(0, 21.6, 1.8);
 
-  const rightArm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 7.6), bduMat);
-  rightArm.position.set(5.4, -0.8, 3.2);
-  rightArm.rotation.y = -0.22;
-  rightArm.castShadow = true;
-  weaponGroup.add(rightArm);
+  // Right upper arm + elbow + forearm + gloved trigger hand
+  const rightUpper = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.55, 1.32, 5.8, 8),
+    bduMat,
+  );
+  rightUpper.position.set(5.4, 0.6, 1.0);
+  rightUpper.rotation.set(0.65, 0, -0.22);
+  rightUpper.castShadow = true;
+  weaponGroup.add(rightUpper);
 
-  const leftArm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 9.2), bduMat);
-  leftArm.position.set(-2.6, -1.2, 6.2);
-  leftArm.rotation.y = 0.58;
-  leftArm.castShadow = true;
-  weaponGroup.add(leftArm);
+  const rightForearm = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.3, 1.1, 5.6, 8),
+    bduMat,
+  );
+  rightForearm.position.set(4.2, -1.2, 4.6);
+  rightForearm.rotation.set(Math.PI / 2 - 0.12, 0, 0.34);
+  rightForearm.castShadow = true;
+  weaponGroup.add(rightForearm);
 
-  // Carbine receiver + stock + handguard + barrel + optic + magazine
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.8, 10.5), gunMat);
-  receiver.position.set(3.2, -0.4, 7.5);
+  const rightHand = new THREE.Mesh(
+    new THREE.SphereGeometry(1.15, 7, 6),
+    gloveMat,
+  );
+  rightHand.position.set(3.2, -1.6, 6.8);
+  weaponGroup.add(rightHand);
+
+  // Left upper arm + forearm reaching across to grip rifle handguard
+  const leftUpper = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.55, 1.32, 5.8, 8),
+    bduMat,
+  );
+  leftUpper.position.set(-5.0, 0.3, 1.8);
+  leftUpper.rotation.set(0.82, 0, 0.35);
+  leftUpper.castShadow = true;
+  weaponGroup.add(leftUpper);
+
+  const leftForearm = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.3, 1.08, 7.6, 8),
+    bduMat,
+  );
+  leftForearm.position.set(-0.6, -1.2, 8.6);
+  leftForearm.rotation.set(Math.PI / 2 - 0.08, 0, -0.78);
+  leftForearm.castShadow = true;
+  weaponGroup.add(leftForearm);
+
+  const leftHand = new THREE.Mesh(
+    new THREE.SphereGeometry(1.15, 7, 6),
+    gloveMat,
+  );
+  leftHand.position.set(3.0, -1.2, 13.4);
+  weaponGroup.add(leftHand);
+
+  // M4/HK416 Carbine: Crane buttstock, buffer tube, receiver, pistol grip, curved STANAG mag, M-LOK rail, foregrip, optic, PEQ laser, barrel + suppressor
+  const stock = new THREE.Mesh(new THREE.BoxGeometry(1.5, 3.0, 4.8), vestMat);
+  stock.position.set(3.4, -0.5, 0.6);
+  weaponGroup.add(stock);
+
+  const bufferTube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.58, 0.58, 4.2, 6),
+    gunMat,
+  );
+  bufferTube.rotation.x = Math.PI / 2;
+  bufferTube.position.set(3.2, 0.2, 3.4);
+  weaponGroup.add(bufferTube);
+
+  const receiver = new THREE.Mesh(
+    new THREE.BoxGeometry(1.65, 2.35, 8.2),
+    gunMat,
+  );
+  receiver.position.set(3.2, -0.25, 8.4);
   receiver.castShadow = true;
   weaponGroup.add(receiver);
 
-  const stock = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.0, 6.2), vestMat);
-  stock.position.set(4.0, -0.6, 0.2);
-  weaponGroup.add(stock);
+  const pistolGrip = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 2.8, 1.4),
+    vestMat,
+  );
+  pistolGrip.position.set(3.2, -2.0, 6.4);
+  pistolGrip.rotation.x = -0.32;
+  weaponGroup.add(pistolGrip);
 
-  const handguard = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.2, 8.2), gunAccentMat);
-  handguard.position.set(3.2, -0.2, 16.0);
+  const mag = new THREE.Mesh(new THREE.BoxGeometry(1.05, 4.2, 2.0), gunAccentMat);
+  mag.position.set(3.2, -3.1, 10.2);
+  mag.rotation.x = 0.24;
+  weaponGroup.add(mag);
+
+  const handguard = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.95, 0.98, 8.6, 8),
+    gunAccentMat,
+  );
+  handguard.rotation.x = Math.PI / 2;
+  handguard.position.set(3.2, 0.05, 16.4);
   weaponGroup.add(handguard);
 
+  const foregrip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.48, 2.4, 6),
+    vestMat,
+  );
+  foregrip.position.set(3.2, -1.6, 14.2);
+  weaponGroup.add(foregrip);
+
+  const optic = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.45, 2.8), gunMat);
+  optic.position.set(3.2, 1.55, 8.6);
+  weaponGroup.add(optic);
+
+  const peqLaser = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.7, 2.2), pouchMat);
+  peqLaser.position.set(3.2, 1.15, 18.2);
+  weaponGroup.add(peqLaser);
+
   const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.65, 8.5, 6),
+    new THREE.CylinderGeometry(0.38, 0.44, 5.4, 6),
     gunMat,
   );
   barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(3.2, -0.1, 23.2);
+  barrel.position.set(3.2, 0.08, 22.8);
   weaponGroup.add(barrel);
 
-  const mag = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.4, 2.4), vestMat);
-  mag.position.set(3.2, -3.4, 9.6);
-  mag.rotation.x = 0.22;
-  weaponGroup.add(mag);
-
-  const optic = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.5, 3.4), gunAccentMat);
-  optic.position.set(3.2, 1.6, 7.8);
-  weaponGroup.add(optic);
+  const suppressor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.68, 0.68, 4.4, 8),
+    vestMat,
+  );
+  suppressor.rotation.x = Math.PI / 2;
+  suppressor.position.set(3.2, 0.08, 26.8);
+  weaponGroup.add(suppressor);
 
   group.add(weaponGroup);
 
   // X-ray silhouette & crisp outline — toggled visible ONLY when occluded from the camera by a building/wall/crate
   const xrayGroup = new THREE.Group();
   xrayGroup.visible = false;
-  const outlineHex = teamHex === 0x38bdf8 ? 0x7dd3fc : 0xfca5a5;
+  const outlineHex = isBlue ? 0x7dd3fc : 0xfca5a5;
   const xrayFillMat = new THREE.MeshBasicMaterial({
     color: teamHex,
     transparent: true,
@@ -286,10 +576,10 @@ function createCombatantMesh(
     xrayGroup.add(edges);
   };
 
-  addXrayPart(new THREE.BoxGeometry(10.4, 10.4, 10.4), 0, 29.8, 0); // helmet/head
-  addXrayPart(new THREE.BoxGeometry(15.6, 13.6, 9.6), 0, 20.4, 0); // torso + shoulders
-  addXrayPart(new THREE.BoxGeometry(5.2, 13.4, 6.4), -3.2, 6.7, 0); // left leg
-  addXrayPart(new THREE.BoxGeometry(5.2, 13.4, 6.4), 3.2, 6.7, 0); // right leg
+  addXrayPart(new THREE.BoxGeometry(9.6, 9.6, 9.6), 0, 30.2, 0); // helmet/head
+  addXrayPart(new THREE.BoxGeometry(14.8, 13.0, 9.0), 0, 20.8, 0); // torso + shoulders
+  addXrayPart(new THREE.BoxGeometry(4.8, 13.4, 6.0), -2.8, 6.8, 0); // left leg
+  addXrayPart(new THREE.BoxGeometry(4.8, 13.4, 6.0), 2.8, 6.8, 0); // right leg
 
   group.add(xrayGroup);
 
@@ -695,11 +985,914 @@ function disposeCompoundMaterials(mats: CompoundMaterials): void {
 }
 
 function disposeGroupGeometries(group: THREE.Group): void {
+  const seen = new Set<THREE.BufferGeometry>();
   group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.geometry) {
+    if (obj instanceof THREE.Mesh && obj.geometry && !seen.has(obj.geometry)) {
+      seen.add(obj.geometry);
       obj.geometry.dispose();
     }
   });
+}
+
+interface StreetscapeMaterials {
+  asphaltMat: THREE.MeshStandardMaterial;
+  ringAsphaltMat: THREE.MeshStandardMaterial;
+  curbMat: THREE.MeshStandardMaterial;
+  crosswalkMat: THREE.MeshStandardMaterial;
+  barkMat: THREE.MeshStandardMaterial;
+  foliageLightMat: THREE.MeshStandardMaterial;
+  foliageMidMat: THREE.MeshStandardMaterial;
+  foliageDarkMat: THREE.MeshStandardMaterial;
+  cypressMat: THREE.MeshStandardMaterial;
+  pineMat: THREE.MeshStandardMaterial;
+  tireMat: THREE.MeshStandardMaterial;
+  rimMat: THREE.MeshStandardMaterial;
+  glassMat: THREE.MeshStandardMaterial;
+  bumperMat: THREE.MeshStandardMaterial;
+  headlightMat: THREE.MeshBasicMaterial;
+  taillightMat: THREE.MeshBasicMaterial;
+  poleMat: THREE.MeshStandardMaterial;
+  lampMat: THREE.MeshBasicMaterial;
+  woodMat: THREE.MeshStandardMaterial;
+  bollardBandMat: THREE.MeshStandardMaterial;
+  carPaintMats: THREE.MeshStandardMaterial[];
+  textures: THREE.Texture[];
+}
+
+function createAsphaltTexture(withLaneDashes: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#34373c";
+  ctx.fillRect(0, 0, 256, 256);
+
+  let s = 4242;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < 3000; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    const v = rand() > 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.12)";
+    ctx.fillStyle = v;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Subtle tire wear tracks
+  ctx.fillStyle = "rgba(0,0,0,0.08)";
+  ctx.fillRect(48, 0, 44, 256);
+  ctx.fillRect(164, 0, 44, 256);
+
+  // Crisp shoulder lines
+  ctx.fillStyle = "rgba(235,235,230,0.55)";
+  ctx.fillRect(12, 0, 5, 256);
+  ctx.fillRect(239, 0, 5, 256);
+
+  // Dashed center lane marking
+  if (withLaneDashes) {
+    ctx.fillStyle = "rgba(242,202,82,0.75)";
+    for (let y = 16; y < 256; y += 64) {
+      ctx.fillRect(125, y, 6, 34);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function createStreetscapeMaterials(): StreetscapeMaterials {
+  const aveTex = createAsphaltTexture(true);
+  aveTex.repeat.set(1, 24);
+  const ringTex = createAsphaltTexture(true);
+  ringTex.repeat.set(1, 56);
+
+  const carColors = [
+    0xd4d8de, // silver/white
+    0x3b4d63, // slate blue
+    0x6b3a36, // muted burgundy
+    0x4b5548, // olive grey
+    0xc4b79c, // desert beige
+    0x2c3036, // charcoal
+    0x7c858f, // steel grey
+    0xb58d52, // sand gold
+  ];
+
+  return {
+    asphaltMat: new THREE.MeshStandardMaterial({
+      map: aveTex,
+      roughness: 0.92,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    ringAsphaltMat: new THREE.MeshStandardMaterial({
+      map: ringTex,
+      roughness: 0.92,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    curbMat: new THREE.MeshStandardMaterial({
+      color: 0xbcb8ae,
+      roughness: 0.9,
+      metalness: 0.04,
+    }),
+    crosswalkMat: new THREE.MeshStandardMaterial({
+      color: 0xe5e5e0,
+      roughness: 0.85,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+    barkMat: new THREE.MeshStandardMaterial({
+      color: 0x5c4736,
+      roughness: 0.95,
+    }),
+    foliageLightMat: new THREE.MeshStandardMaterial({
+      color: 0x5c7a45,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+    foliageMidMat: new THREE.MeshStandardMaterial({
+      color: 0x466337,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+    foliageDarkMat: new THREE.MeshStandardMaterial({
+      color: 0x354d2b,
+      roughness: 0.94,
+      flatShading: true,
+    }),
+    cypressMat: new THREE.MeshStandardMaterial({
+      color: 0x3a5432,
+      roughness: 0.92,
+      flatShading: true,
+    }),
+    pineMat: new THREE.MeshStandardMaterial({
+      color: 0x2f4b38,
+      roughness: 0.93,
+      flatShading: true,
+    }),
+    tireMat: new THREE.MeshStandardMaterial({
+      color: 0x191b1f,
+      roughness: 0.92,
+    }),
+    rimMat: new THREE.MeshStandardMaterial({
+      color: 0x9aa3ad,
+      roughness: 0.35,
+      metalness: 0.72,
+    }),
+    glassMat: new THREE.MeshStandardMaterial({
+      color: 0x182534,
+      roughness: 0.14,
+      metalness: 0.82,
+    }),
+    bumperMat: new THREE.MeshStandardMaterial({
+      color: 0x24282e,
+      roughness: 0.75,
+      metalness: 0.18,
+    }),
+    headlightMat: new THREE.MeshBasicMaterial({ color: 0xfef3c7 }),
+    taillightMat: new THREE.MeshBasicMaterial({ color: 0xdc2626 }),
+    poleMat: new THREE.MeshStandardMaterial({
+      color: 0x5e6772,
+      roughness: 0.45,
+      metalness: 0.65,
+    }),
+    lampMat: new THREE.MeshBasicMaterial({ color: 0xfff8dc }),
+    woodMat: new THREE.MeshStandardMaterial({
+      color: 0x7c5838,
+      roughness: 0.88,
+    }),
+    bollardBandMat: new THREE.MeshStandardMaterial({
+      color: 0xd9a12b,
+      roughness: 0.65,
+    }),
+    carPaintMats: carColors.map(
+      (c) =>
+        new THREE.MeshStandardMaterial({
+          color: c,
+          roughness: 0.36,
+          metalness: 0.45,
+        }),
+    ),
+    textures: [aveTex, ringTex],
+  };
+}
+
+function disposeStreetscapeMaterials(mats: StreetscapeMaterials): void {
+  mats.asphaltMat.dispose();
+  mats.ringAsphaltMat.dispose();
+  mats.curbMat.dispose();
+  mats.crosswalkMat.dispose();
+  mats.barkMat.dispose();
+  mats.foliageLightMat.dispose();
+  mats.foliageMidMat.dispose();
+  mats.foliageDarkMat.dispose();
+  mats.cypressMat.dispose();
+  mats.pineMat.dispose();
+  mats.tireMat.dispose();
+  mats.rimMat.dispose();
+  mats.glassMat.dispose();
+  mats.bumperMat.dispose();
+  mats.headlightMat.dispose();
+  mats.taillightMat.dispose();
+  mats.poleMat.dispose();
+  mats.lampMat.dispose();
+  mats.woodMat.dispose();
+  mats.bollardBandMat.dispose();
+  for (const m of mats.carPaintMats) m.dispose();
+  for (const t of mats.textures) t.dispose();
+}
+
+type VehicleKind = "sedan" | "suv" | "van" | "truck";
+
+function createVehicleMesh(
+  kind: VehicleKind,
+  paintMat: THREE.MeshStandardMaterial,
+  mats: StreetscapeMaterials,
+  length = 112,
+  width = 52,
+  height = 36,
+): THREE.Group {
+  const g = new THREE.Group();
+  const wheelR = Math.min(11, height * 0.3);
+  const wheelW = Math.max(5.5, width * 0.14);
+  const chassisBottom = wheelR * 0.62;
+  const bodyH =
+    kind === "van" ? height * 0.46 : kind === "truck" ? height * 0.38 : height * 0.38;
+
+  // Lower chassis body (oriented along +X length, width along Z)
+  const lowerBody = new THREE.Mesh(
+    new THREE.BoxGeometry(length * 0.96, bodyH, width * 0.94),
+    paintMat,
+  );
+  lowerBody.position.set(0, chassisBottom + bodyH / 2, 0);
+  lowerBody.castShadow = true;
+  lowerBody.receiveShadow = true;
+  g.add(lowerBody);
+
+  // Front & rear bumpers
+  for (const dir of [-1, 1]) {
+    const bumper = new THREE.Mesh(
+      new THREE.BoxGeometry(length * 0.06, bodyH * 0.48, width * 0.96),
+      mats.bumperMat,
+    );
+    bumper.position.set(dir * (length * 0.48), chassisBottom + bodyH * 0.28, 0);
+    g.add(bumper);
+  }
+
+  // Cabin / greenhouse or truck cab + cargo box
+  if (kind === "truck") {
+    // Cab at front (+X)
+    const cabLen = length * 0.34;
+    const cabH = height * 0.48;
+    const cab = new THREE.Mesh(
+      new THREE.BoxGeometry(cabLen, cabH, width * 0.86),
+      paintMat,
+    );
+    cab.position.set(length * 0.22, chassisBottom + bodyH + cabH / 2 - 1, 0);
+    cab.castShadow = true;
+    g.add(cab);
+
+    const cabGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(cabLen * 0.86, cabH * 0.62, width * 0.88),
+      mats.glassMat,
+    );
+    cabGlass.position.set(length * 0.24, chassisBottom + bodyH + cabH * 0.52, 0);
+    g.add(cabGlass);
+
+    // Cargo bed / enclosed box at rear (-X)
+    const boxLen = length * 0.56;
+    const boxH = height * 0.58;
+    const cargo = new THREE.Mesh(
+      new THREE.BoxGeometry(boxLen, boxH, width * 0.92),
+      mats.curbMat,
+    );
+    cargo.position.set(-length * 0.2, chassisBottom + bodyH + boxH / 2 - 2, 0);
+    cargo.castShadow = true;
+    cargo.receiveShadow = true;
+    g.add(cargo);
+  } else {
+    const cabinLen =
+      kind === "van" ? length * 0.72 : kind === "suv" ? length * 0.6 : length * 0.48;
+    const cabinX =
+      kind === "van" ? -length * 0.04 : kind === "suv" ? -length * 0.06 : -length * 0.05;
+    const cabinH = height * (kind === "sedan" ? 0.36 : 0.42);
+    const cabin = new THREE.Mesh(
+      new THREE.BoxGeometry(cabinLen, cabinH, width * 0.84),
+      paintMat,
+    );
+    cabin.position.set(cabinX, chassisBottom + bodyH + cabinH / 2 - 1, 0);
+    cabin.castShadow = true;
+    g.add(cabin);
+
+    // Tinted windshield + side windows band
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(cabinLen * 0.92, cabinH * 0.66, width * 0.86),
+      mats.glassMat,
+    );
+    glass.position.set(cabinX, chassisBottom + bodyH + cabinH * 0.5, 0);
+    g.add(glass);
+
+    // Sloped front windshield prism illusion
+    const windshield = new THREE.Mesh(
+      new THREE.BoxGeometry(cabinLen * 0.22, cabinH * 0.82, width * 0.82),
+      mats.glassMat,
+    );
+    windshield.position.set(
+      cabinX + cabinLen * 0.48,
+      chassisBottom + bodyH + cabinH * 0.36,
+      0,
+    );
+    windshield.rotation.z = 0.46;
+    g.add(windshield);
+  }
+
+  // Headlights (+X front) & Taillights (-X rear)
+  const lightY = chassisBottom + bodyH * 0.66;
+  for (const side of [-1, 1]) {
+    const hl = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 4.2, 8.5),
+      mats.headlightMat,
+    );
+    hl.position.set(length * 0.485, lightY, side * (width * 0.33));
+    g.add(hl);
+
+    const tl = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 4.0, 9.5),
+      mats.taillightMat,
+    );
+    tl.position.set(-length * 0.485, lightY, side * (width * 0.33));
+    g.add(tl);
+  }
+
+  // 4 rubber tires + alloy rims
+  const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 12);
+  wheelGeo.rotateX(Math.PI / 2);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.56, wheelR * 0.56, wheelW + 0.6, 10);
+  rimGeo.rotateX(Math.PI / 2);
+
+  for (const ax of [-length * 0.31, length * 0.31]) {
+    for (const side of [-1, 1]) {
+      const wheel = new THREE.Mesh(wheelGeo, mats.tireMat);
+      wheel.position.set(ax, wheelR, side * (width * 0.46));
+      wheel.castShadow = true;
+      g.add(wheel);
+
+      const rim = new THREE.Mesh(rimGeo, mats.rimMat);
+      rim.position.set(ax, wheelR, side * (width * 0.46));
+      g.add(rim);
+    }
+  }
+
+  return g;
+}
+
+type TreeStyle = "oak" | "cypress" | "pine" | "olive";
+
+function createTreeMesh(
+  style: TreeStyle,
+  scale: number,
+  mats: StreetscapeMaterials,
+): THREE.Group {
+  const g = new THREE.Group();
+
+  if (style === "cypress") {
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2 * scale, 4.8 * scale, 34 * scale, 7),
+      mats.barkMat,
+    );
+    trunk.position.y = 17 * scale;
+    trunk.castShadow = true;
+    g.add(trunk);
+
+    for (let i = 0; i < 4; i++) {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(
+          (18 - i * 3.1) * scale,
+          (42 - i * 4) * scale,
+          7,
+        ),
+        i % 2 === 0 ? mats.cypressMat : mats.foliageDarkMat,
+      );
+      cone.position.y = (42 + i * 22) * scale;
+      cone.castShadow = true;
+      g.add(cone);
+    }
+  } else if (style === "pine") {
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.5 * scale, 5.4 * scale, 48 * scale, 7),
+      mats.barkMat,
+    );
+    trunk.position.y = 24 * scale;
+    trunk.castShadow = true;
+    g.add(trunk);
+
+    for (let i = 0; i < 4; i++) {
+      const tier = new THREE.Mesh(
+        new THREE.ConeGeometry(
+          (34 - i * 6.5) * scale,
+          (34 - i * 3) * scale,
+          8,
+        ),
+        i === 3 ? mats.foliageMidMat : mats.pineMat,
+      );
+      tier.position.y = (44 + i * 20) * scale;
+      tier.castShadow = true;
+      g.add(tier);
+    }
+  } else {
+    // Oak or Mediterranean olive: sturdy trunk + branching canopy clusters
+    const isOlive = style === "olive";
+    const trunkH = (isOlive ? 34 : 44) * scale;
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2 * scale, 6.6 * scale, trunkH, 7),
+      mats.barkMat,
+    );
+    trunk.position.y = trunkH / 2;
+    trunk.castShadow = true;
+    g.add(trunk);
+
+    // 2 angled main limbs
+    for (const side of [-1, 1]) {
+      const limb = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.0 * scale, 3.2 * scale, 22 * scale, 6),
+        mats.barkMat,
+      );
+      limb.position.set(side * 8 * scale, trunkH * 0.92, side * 3 * scale);
+      limb.rotation.z = -side * 0.55;
+      g.add(limb);
+    }
+
+    const clusters: Array<[number, number, number, number, THREE.MeshStandardMaterial]> = isOlive
+      ? [
+          [0, trunkH + 16 * scale, 0, 24 * scale, mats.foliageMidMat],
+          [-16 * scale, trunkH + 10 * scale, 8 * scale, 18 * scale, mats.foliageLightMat],
+          [16 * scale, trunkH + 12 * scale, -7 * scale, 19 * scale, mats.foliageMidMat],
+          [5 * scale, trunkH + 22 * scale, 12 * scale, 16 * scale, mats.foliageLightMat],
+        ]
+      : [
+          [0, trunkH + 22 * scale, 0, 29 * scale, mats.foliageMidMat],
+          [-18 * scale, trunkH + 14 * scale, 10 * scale, 21 * scale, mats.foliageDarkMat],
+          [18 * scale, trunkH + 16 * scale, -10 * scale, 22 * scale, mats.foliageLightMat],
+          [-6 * scale, trunkH + 28 * scale, -12 * scale, 19 * scale, mats.foliageLightMat],
+          [10 * scale, trunkH + 12 * scale, 16 * scale, 18 * scale, mats.foliageDarkMat],
+        ];
+
+    for (const [cx, cy, cz, r, mat] of clusters) {
+      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), mat);
+      crown.scale.set(1.15, isOlive ? 0.68 : 0.85, 1.1);
+      crown.position.set(cx, cy, cz);
+      crown.castShadow = true;
+      g.add(crown);
+    }
+  }
+
+  return g;
+}
+
+function createStreetlightMesh(mats: StreetscapeMaterials): THREE.Group {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.6, 2.5, 92, 7),
+    mats.poleMat,
+  );
+  pole.position.y = 46;
+  pole.castShadow = true;
+  g.add(pole);
+
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(26, 2.0, 2.2), mats.poleMat);
+  arm.position.set(12, 91, 0);
+  g.add(arm);
+
+  const housing = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 2.8, 5.2),
+    mats.poleMat,
+  );
+  housing.position.set(22, 90, 0);
+  g.add(housing);
+
+  const bulb = new THREE.Mesh(new THREE.BoxGeometry(8, 1.2, 3.8), mats.lampMat);
+  bulb.position.set(22, 88.4, 0);
+  g.add(bulb);
+
+  return g;
+}
+
+function createBenchMesh(mats: StreetscapeMaterials): THREE.Group {
+  const g = new THREE.Group();
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(36, 2.2, 11), mats.woodMat);
+  seat.position.y = 9.5;
+  seat.castShadow = true;
+  g.add(seat);
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(36, 9, 2.0), mats.woodMat);
+  back.position.set(0, 15.5, -5.0);
+  back.rotation.x = -0.15;
+  back.castShadow = true;
+  g.add(back);
+
+  for (const x of [-14, 14]) {
+    const leg = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 9.5, 10),
+      mats.poleMat,
+    );
+    leg.position.set(x, 4.75, 0);
+    g.add(leg);
+  }
+  return g;
+}
+
+function createBollardMesh(mats: StreetscapeMaterials): THREE.Group {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.2, 3.6, 18, 8),
+    mats.curbMat,
+  );
+  body.position.y = 9;
+  body.castShadow = true;
+  g.add(body);
+
+  const band = new THREE.Mesh(
+    new THREE.CylinderGeometry(3.35, 3.35, 3.2, 8),
+    mats.bollardBandMat,
+  );
+  band.position.y = 14.5;
+  g.add(band);
+  return g;
+}
+
+function pointNearAnyStructure(
+  x: number,
+  z: number,
+  structures: readonly ArenaStructure[],
+  margin: number,
+): boolean {
+  for (let i = 0; i < structures.length; i++) {
+    const st = structures[i];
+    if (
+      Math.abs(x - st.pos[0]) <= st.w * 0.5 + margin &&
+      Math.abs(z - st.pos[1]) <= st.h * 0.5 + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pointInsideAnyBuilding(
+  x: number,
+  z: number,
+  buildings: readonly ArenaStructure[],
+  margin: number,
+): ArenaStructure | null {
+  for (let i = 0; i < buildings.length; i++) {
+    const st = buildings[i];
+    if (
+      Math.abs(x - st.pos[0]) <= st.w * 0.5 + margin &&
+      Math.abs(z - st.pos[1]) <= st.h * 0.5 + margin
+    ) {
+      return st;
+    }
+  }
+  return null;
+}
+
+function buildStreetscape(
+  mapId: MapId,
+  terrainFeatures: readonly TerrainFeature[],
+  structures: readonly ArenaStructure[],
+  mats: StreetscapeMaterials,
+): THREE.Group {
+  const group = new THREE.Group();
+  const buildings = structures.filter((s) => s.kind === "building");
+  const roadHalfW = 92; // 184u wide two-lane urban avenues
+  const ringMidR = ARENA_RADIUS - 135;
+  const ringHalfW = 92;
+
+  const sampleRoadY = (x: number, z: number): number => {
+    const bldg = pointInsideAnyBuilding(x, z, buildings, 10);
+    if (bldg) return (bldg.baseAlt ?? 0) - 3.5;
+    return sampleTerrainHeight(x, z, terrainFeatures, ARENA_RADIUS) + 1.4;
+  };
+
+  // 1. East-West Main Avenue (terrain-conforming)
+  const ewLen = (ringMidR - ringHalfW + 10) * 2;
+  const ewGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
+  ewGeo.rotateX(-Math.PI / 2);
+  ewGeo.rotateY(Math.PI / 2);
+  const ewPos = ewGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < ewPos.count; i++) {
+    const x = ewPos.getX(i);
+    const z = ewPos.getZ(i);
+    ewPos.setY(i, sampleRoadY(x, z));
+  }
+  ewGeo.computeVertexNormals();
+  const ewRoad = new THREE.Mesh(ewGeo, mats.asphaltMat);
+  ewRoad.receiveShadow = true;
+  group.add(ewRoad);
+
+  // 2. North-South Cross Avenue (terrain-conforming)
+  const nsGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
+  nsGeo.rotateX(-Math.PI / 2);
+  const nsPos = nsGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < nsPos.count; i++) {
+    const x = nsPos.getX(i);
+    const z = nsPos.getZ(i);
+    // Slightly below E-W inside the central intersection to avoid overlap flicker
+    const inCross = Math.abs(x) < roadHalfW && Math.abs(z) < roadHalfW;
+    nsPos.setY(i, sampleRoadY(x, z) - (inCross ? 0.15 : 0));
+  }
+  nsGeo.computeVertexNormals();
+  const nsRoad = new THREE.Mesh(nsGeo, mats.asphaltMat);
+  nsRoad.receiveShadow = true;
+  group.add(nsRoad);
+
+  // 3. Perimeter Ring Road around the operational zone
+  const ringSegs = 96;
+  const ringPositions: number[] = [];
+  const ringUvs: number[] = [];
+  const ringIndices: number[] = [];
+  const rInner = ringMidR - ringHalfW;
+  const rOuter = ringMidR + ringHalfW;
+  for (let i = 0; i <= ringSegs; i++) {
+    const a = (i / ringSegs) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ix = ca * rInner;
+    const iz = sa * rInner;
+    const ox = ca * rOuter;
+    const oz = sa * rOuter;
+    ringPositions.push(ix, sampleRoadY(ix, iz) - 0.08, iz);
+    ringPositions.push(ox, sampleRoadY(ox, oz) - 0.08, oz);
+    ringUvs.push(0, i / ringSegs);
+    ringUvs.push(1, i / ringSegs);
+    if (i < ringSegs) {
+      const base = i * 2;
+      ringIndices.push(base, base + 1, base + 2);
+      ringIndices.push(base + 1, base + 3, base + 2);
+    }
+  }
+  const ringGeo = new THREE.BufferGeometry();
+  ringGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(ringPositions, 3),
+  );
+  ringGeo.setAttribute("uv", new THREE.Float32BufferAttribute(ringUvs, 2));
+  ringGeo.setIndex(ringIndices);
+  ringGeo.computeVertexNormals();
+  const ringRoad = new THREE.Mesh(ringGeo, mats.ringAsphaltMat);
+  ringRoad.receiveShadow = true;
+  group.add(ringRoad);
+
+  // 4. Zebra Crosswalks around central intersection (skip if blocked by structure)
+  const cwOffsets: Array<[number, number, boolean]> = [
+    [-roadHalfW - 22, 0, false],
+    [roadHalfW + 22, 0, false],
+    [0, -roadHalfW - 22, true],
+    [0, roadHalfW + 22, true],
+  ];
+  for (const [cx, cz, isHoriz] of cwOffsets) {
+    if (pointNearAnyStructure(cx, cz, structures, 26)) continue;
+    for (let s = -64; s <= 64; s += 26) {
+      const sx = isHoriz ? cx + s : cx;
+      const sz = isHoriz ? cz : cz + s;
+      const sy = sampleTerrainHeight(sx, sz, terrainFeatures, ARENA_RADIUS) + 1.85;
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(isHoriz ? 12 : 34, 0.5, isHoriz ? 34 : 12),
+        mats.crosswalkMat,
+      );
+      stripe.position.set(sx, sy, sz);
+      group.add(stripe);
+    }
+  }
+
+  // 5. Raised Concrete Curbs along avenues & perimeter ring road
+  const curbH = 6.5;
+  const curbW = 14;
+  const curbSegLen = 88;
+  const curbGeo = new THREE.BoxGeometry(curbSegLen, curbH, curbW);
+
+  const placeCurbSegment = (
+    x: number,
+    z: number,
+    rotY: number,
+    dxSample: number,
+    dzSample: number,
+  ) => {
+    if (pointNearAnyStructure(x, z, structures, 18)) return;
+    const h0 = sampleTerrainHeight(x - dxSample, z - dzSample, terrainFeatures, ARENA_RADIUS);
+    const h1 = sampleTerrainHeight(x + dxSample, z + dzSample, terrainFeatures, ARENA_RADIUS);
+    const y = (h0 + h1) * 0.5 + curbH * 0.32;
+    const seg = new THREE.Mesh(curbGeo, mats.curbMat);
+    seg.position.set(x, y, z);
+    seg.rotation.y = rotY;
+    seg.rotation.z = Math.atan2(h1 - h0, Math.hypot(dxSample * 2, dzSample * 2));
+    seg.receiveShadow = true;
+    seg.castShadow = true;
+    group.add(seg);
+  };
+
+  // E-W & N-S avenue curbs (skip intersection & ring road overlap)
+  const maxAve = rInner - 28;
+  for (let p = -maxAve; p <= maxAve; p += curbSegLen + 2) {
+    if (Math.abs(p) < roadHalfW + 42) continue;
+    for (const side of [-1, 1]) {
+      const offset = side * (roadHalfW + curbW * 0.5);
+      placeCurbSegment(p, offset, 0, curbSegLen * 0.45, 0);
+      placeCurbSegment(offset, p, Math.PI / 2, 0, -curbSegLen * 0.45);
+    }
+  }
+
+  // Ring road inner & outer curbs
+  const ringCurbCount = 72;
+  for (let i = 0; i < ringCurbCount; i++) {
+    const a = ((i + 0.5) / ringCurbCount) * Math.PI * 2;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const nearAveEntry =
+      Math.abs(ca * rInner) < roadHalfW + 32 || Math.abs(sa * rInner) < roadHalfW + 32;
+    const tangentX = -sa;
+    const tangentZ = ca;
+    const rotY = Math.atan2(-tangentZ, tangentX);
+
+    if (!nearAveEntry) {
+      const ix = ca * (rInner - curbW * 0.5);
+      const iz = sa * (rInner - curbW * 0.5);
+      placeCurbSegment(ix, iz, rotY, tangentX * 36, tangentZ * 36);
+    }
+    const ox = ca * (rOuter + curbW * 0.5);
+    const oz = sa * (rOuter + curbW * 0.5);
+    placeCurbSegment(ox, oz, rotY, tangentX * 36, tangentZ * 36);
+  }
+
+  // Deterministic PRNG seeded by mapId so props stay stable per map
+  let seed = 918273;
+  for (let i = 0; i < mapId.length; i++) {
+    seed = (seed * 31 + mapId.charCodeAt(i)) >>> 0;
+  }
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Helper: check if a spot is on road asphalt
+  const onRoad = (x: number, z: number, pad = 18): boolean => {
+    const r = Math.hypot(x, z);
+    if (r >= rInner - pad && r <= rOuter + pad) return true;
+    if (r < rInner && (Math.abs(x) <= roadHalfW + pad || Math.abs(z) <= roadHalfW + pad)) {
+      return true;
+    }
+    return false;
+  };
+
+  // Helper: keep team spawn areas (West x≈-1350..1650 & East x≈1350..1650 near z≈0) clear of tall obstacles
+  const nearSpawn = (x: number, z: number): boolean =>
+    Math.abs(Math.abs(x) - 1450) < 280 && Math.abs(z) < 420;
+
+  // 6. Streetlights along avenues & ring road curbs
+  for (let p = -1800; p <= 1800; p += 460) {
+    if (Math.abs(p) < roadHalfW + 90) continue;
+    for (const [lx, lz, rot] of [
+      [p, -(roadHalfW + 24), -Math.PI / 2],
+      [p, roadHalfW + 24, Math.PI / 2],
+      [-(roadHalfW + 24), p, 0],
+      [roadHalfW + 24, p, Math.PI],
+    ] as Array<[number, number, number]>) {
+      if (Math.hypot(lx, lz) > rInner - 35) continue;
+      if (pointNearAnyStructure(lx, lz, structures, 28)) continue;
+      const lamp = createStreetlightMesh(mats);
+      const ly = sampleTerrainHeight(lx, lz, terrainFeatures, ARENA_RADIUS);
+      lamp.position.set(lx, ly, lz);
+      lamp.rotation.y = rot;
+      group.add(lamp);
+    }
+  }
+
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.14;
+    const lx = Math.cos(a) * (rOuter + 24);
+    const lz = Math.sin(a) * (rOuter + 24);
+    const lamp = createStreetlightMesh(mats);
+    lamp.position.set(lx, 0, lz);
+    lamp.rotation.y = Math.atan2(-lz, -lx);
+    group.add(lamp);
+  }
+
+  // 7. Parked Cars, SUVs, Vans & Pickups along the perimeter ring road & side bays
+  const vehicleKinds: VehicleKind[] = ["sedan", "suv", "sedan", "van", "truck"];
+  const placedProps: Array<[number, number, number]> = [];
+  const tooCloseToProp = (x: number, z: number, minD: number) =>
+    placedProps.some(([px, pz, pr]) => Math.hypot(x - px, z - pz) < minD + pr);
+
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.08 + rand() * 0.14;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    if (Math.abs(ca * ringMidR) < roadHalfW + 90 || Math.abs(sa * ringMidR) < roadHalfW + 90) {
+      continue;
+    }
+    const laneR = i % 2 === 0 ? rOuter - 32 : rInner + 32;
+    const vx = ca * laneR;
+    const vz = sa * laneR;
+    if (pointNearAnyStructure(vx, vz, structures, 65) || tooCloseToProp(vx, vz, 85)) {
+      continue;
+    }
+    const kind = vehicleKinds[Math.floor(rand() * vehicleKinds.length)];
+    const paintMat = mats.carPaintMats[Math.floor(rand() * mats.carPaintMats.length)];
+    const car = createVehicleMesh(kind, paintMat, mats, 108, 50, 35);
+    const vy = sampleTerrainHeight(vx, vz, terrainFeatures, ARENA_RADIUS) + 1.2;
+    car.position.set(vx, vy, vz);
+    car.rotation.y = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
+    group.add(car);
+    placedProps.push([vx, vz, 68]);
+  }
+
+  // 8. Trees (map-themed species) inside plazas/sidewalks AND lush groves outside the ring road
+  const mapTreeStyles: TreeStyle[] =
+    mapId === "dust2" || mapId === "mirage"
+      ? ["olive", "cypress", "olive"]
+      : mapId === "inferno"
+        ? ["cypress", "oak", "olive"]
+        : mapId === "nuke"
+          ? ["pine", "pine", "oak"]
+          : ["oak", "cypress", "pine", "olive"];
+
+  // Inner arena sidewalk/courtyard trees
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const a = rand() * Math.PI * 2;
+    const r = 340 + rand() * (rInner - 420);
+    const tx = Math.cos(a) * r;
+    const tz = Math.sin(a) * r;
+    if (
+      onRoad(tx, tz, 44) ||
+      nearSpawn(tx, tz) ||
+      pointNearAnyStructure(tx, tz, structures, 75) ||
+      tooCloseToProp(tx, tz, 110)
+    ) {
+      continue;
+    }
+    const style = mapTreeStyles[Math.floor(rand() * mapTreeStyles.length)];
+    const tree = createTreeMesh(style, 0.85 + rand() * 0.45, mats);
+    const ty = sampleTerrainHeight(tx, tz, terrainFeatures, ARENA_RADIUS);
+    tree.position.set(tx, ty - 1, tz);
+    tree.rotation.y = rand() * Math.PI * 2;
+    group.add(tree);
+    placedProps.push([tx, tz, 55]);
+    if (placedProps.length >= 34) break;
+  }
+
+  // Outer perimeter tree groves beyond the ring road
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * Math.PI * 2 + (rand() - 0.5) * 0.09;
+    const dist = ARENA_RADIUS + 85 + (i % 4) * 165 + rand() * 70;
+    const tx = Math.cos(a) * dist;
+    const tz = Math.sin(a) * dist;
+    const style = mapTreeStyles[i % mapTreeStyles.length];
+    const tree = createTreeMesh(style, 1.0 + rand() * 0.6, mats);
+    tree.position.set(tx, -1.2, tz);
+    tree.rotation.y = rand() * Math.PI * 2;
+    group.add(tree);
+  }
+
+  // 9. Concrete Bollards & Street Benches near avenue sidewalks
+  for (const [bx, bz, rot] of [
+    [-roadHalfW - 36, -roadHalfW - 36, Math.PI / 4],
+    [roadHalfW + 36, -roadHalfW - 36, -Math.PI / 4],
+    [-roadHalfW - 36, roadHalfW + 36, (3 * Math.PI) / 4],
+    [roadHalfW + 36, roadHalfW + 36, -(3 * Math.PI) / 4],
+  ] as Array<[number, number, number]>) {
+    if (!pointNearAnyStructure(bx, bz, structures, 22)) {
+      const bol = createBollardMesh(mats);
+      bol.position.set(bx, sampleTerrainHeight(bx, bz, terrainFeatures, ARENA_RADIUS), bz);
+      group.add(bol);
+    }
+    const benchX = bx * 2.1;
+    const benchZ = bz * 1.15;
+    if (
+      !onRoad(benchX, benchZ, 26) &&
+      !pointNearAnyStructure(benchX, benchZ, structures, 38)
+    ) {
+      const bench = createBenchMesh(mats);
+      bench.position.set(
+        benchX,
+        sampleTerrainHeight(benchX, benchZ, terrainFeatures, ARENA_RADIUS),
+        benchZ,
+      );
+      bench.rotation.y = rot;
+      group.add(bench);
+    }
+  }
+
+  return group;
 }
 
 function buildPerimeterDecor(isDark: boolean): THREE.Group {
@@ -713,9 +1906,9 @@ function buildPerimeterDecor(isDark: boolean): THREE.Group {
     roughness: 0.95,
     flatShading: true,
   });
-  for (let i = 0; i < 64; i++) {
-    const angle = (i / 64) * Math.PI * 2 + (i % 3) * 0.08;
-    const dist = ARENA_RADIUS + 60 + (i % 5) * 140;
+  for (let i = 0; i < 44; i++) {
+    const angle = (i / 44) * Math.PI * 2 + (i % 3) * 0.08;
+    const dist = ARENA_RADIUS + 90 + (i % 5) * 160;
     const x = Math.cos(angle) * dist;
     const z = Math.sin(angle) * dist;
     if (i % 2 === 0) {
@@ -724,7 +1917,7 @@ function buildPerimeterDecor(isDark: boolean): THREE.Group {
         bushMat,
       );
       bush.scale.set(1.2, 0.7, 1.1);
-      bush.position.set(x, 7, z);
+      bush.position.set(x, 6, z);
       bush.castShadow = true;
       group.add(bush);
     } else {
@@ -733,7 +1926,7 @@ function buildPerimeterDecor(isDark: boolean): THREE.Group {
         rockMat,
       );
       rock.scale.set(1.3, 0.65, 1.0);
-      rock.position.set(x, 5, z);
+      rock.position.set(x, 4, z);
       rock.castShadow = true;
       group.add(rock);
     }
@@ -744,6 +1937,7 @@ function buildPerimeterDecor(isDark: boolean): THREE.Group {
 function buildCompoundMeshes(
   structures: ArenaStructure[],
   mats: CompoundMaterials,
+  streetMats: StreetscapeMaterials,
 ): THREE.Group {
   const group = new THREE.Group();
 
@@ -751,6 +1945,32 @@ function buildCompoundMeshes(
     const baseY0 = st.baseAlt ?? 0;
 
     if (st.kind !== "building") {
+      // Render named tactical cover vehicles (Long A Car, B Van, A Site Truck, Banana Car, etc.) as actual 3D vehicles!
+      const lowerName = st.name.toLowerCase();
+      if (
+        st.kind === "crate" &&
+        (lowerName.includes("car") ||
+          lowerName.includes("van") ||
+          lowerName.includes("truck"))
+      ) {
+        const kind: VehicleKind = lowerName.includes("truck")
+          ? "truck"
+          : lowerName.includes("van")
+            ? "van"
+            : idx % 2 === 0
+              ? "sedan"
+              : "suv";
+        const horiz = st.w >= st.h;
+        const vLen = horiz ? st.w : st.h;
+        const vWid = horiz ? st.h : st.w;
+        const paintMat = streetMats.carPaintMats[idx % streetMats.carPaintMats.length];
+        const car = createVehicleMesh(kind, paintMat, streetMats, vLen, vWid, st.height + 4);
+        car.position.set(st.pos[0], baseY0 - 1, st.pos[1]);
+        if (!horiz) car.rotation.y = Math.PI / 2;
+        group.add(car);
+        return;
+      }
+
       const mat =
         st.kind === "wall"
           ? mats.wallMat
@@ -1123,11 +2343,13 @@ export function Arena3D({
     const perimeterDecor = buildPerimeterDecor(isDark);
     scene.add(perimeterDecor);
 
-    // Map-themed materials for dynamic structures (rebuilt when mapId changes)
+    // Map-themed materials for dynamic structures & urban streetscape (roads, curbs, trees, cars, props)
+    const streetMats = createStreetscapeMaterials();
     let compoundMats = createCompoundMaterials(
       simRef.current?.mapId ?? "random",
     );
     let compoundGroup: THREE.Group | null = null;
+    let streetscapeGroup: THREE.Group | null = null;
     let renderedStructures: ArenaStructure[] | null = null;
 
     const syncTerrainAndCompounds = (
@@ -1144,7 +2366,10 @@ export function Arena3D({
         renderedStructures = null; // force compound rebuild with new map palette
       }
 
-      if (mapChanged || renderedTerrain !== terrainFeatures || renderedStructures !== structures) {
+      const terrainOrLayoutChanged =
+        mapChanged || renderedTerrain !== terrainFeatures || renderedStructures !== structures;
+
+      if (terrainOrLayoutChanged) {
         if (terrainMesh) {
           scene.remove(terrainMesh);
           terrainMesh.geometry.dispose();
@@ -1157,6 +2382,19 @@ export function Arena3D({
           terrainTex,
         );
         scene.add(terrainMesh);
+
+        if (streetscapeGroup) {
+          scene.remove(streetscapeGroup);
+          disposeGroupGeometries(streetscapeGroup);
+        }
+        streetscapeGroup = buildStreetscape(
+          mapId,
+          terrainFeatures,
+          structures,
+          streetMats,
+        );
+        scene.add(streetscapeGroup);
+
         renderedTerrain = terrainFeatures;
         renderedMapId = mapId;
       }
@@ -1166,7 +2404,7 @@ export function Arena3D({
           scene.remove(compoundGroup);
           disposeGroupGeometries(compoundGroup);
         }
-        compoundGroup = buildCompoundMeshes(structures, compoundMats);
+        compoundGroup = buildCompoundMeshes(structures, compoundMats, streetMats);
         scene.add(compoundGroup);
         renderedStructures = structures;
       }
@@ -1459,6 +2697,28 @@ export function Arena3D({
     let downPos = { x: 0, y: 0 };
     let lastPos = { x: 0, y: 0 };
 
+    // Multi-touch tracking for pinch-to-zoom and two-finger camera angle (yaw + pitch)
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let gestureHadMultiTouch = false;
+    let prevPinchDist = 0;
+    let prevPinchAngle = 0;
+    let prevPinchMid = { x: 0, y: 0 };
+
+    const getTwoPointers = () => {
+      const iter = activePointers.values();
+      const p1 = iter.next().value as { x: number; y: number };
+      const p2 = iter.next().value as { x: number; y: number };
+      return [p1, p2] as const;
+    };
+
+    const syncTwoFingerBaseline = () => {
+      if (activePointers.size < 2) return;
+      const [p1, p2] = getTwoPointers();
+      prevPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      prevPinchAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      prevPinchMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+    };
+
     const updateCamera = () => {
       const clampedPitch = Math.max(0.28, Math.min(1.45, pitch));
       camera.position.set(
@@ -1474,13 +2734,54 @@ export function Arena3D({
     const pointerNdc = new THREE.Vector2();
 
     const onPointerDown = (e: PointerEvent) => {
-      dragging = true;
-      isPanning = e.button === 0 && !e.shiftKey;
-      downPos = { x: e.clientX, y: e.clientY };
-      lastPos = { x: e.clientX, y: e.clientY };
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        dragging = true;
+        gestureHadMultiTouch = false;
+        isPanning = e.pointerType === "touch" || (e.button === 0 && !e.shiftKey);
+        downPos = { x: e.clientX, y: e.clientY };
+        lastPos = { x: e.clientX, y: e.clientY };
+      } else if (activePointers.size === 2) {
+        dragging = false;
+        gestureHadMultiTouch = true;
+        syncTwoFingerBaseline();
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size >= 2) {
+        const [p1, p2] = getTwoPointers();
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+        const mid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+
+        // Pinch to zoom
+        if (prevPinchDist > 10 && dist > 10) {
+          radius = Math.max(550, Math.min(8400, radius * (prevPinchDist / dist)));
+        }
+
+        // Two-finger twist rotates yaw
+        let dAngle = angle - prevPinchAngle;
+        if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+        if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+        yaw += dAngle;
+
+        // Two-finger drag orbits yaw (horizontal) and tilts pitch (vertical)
+        const midDx = mid.x - prevPinchMid.x;
+        const midDy = mid.y - prevPinchMid.y;
+        yaw -= midDx * 0.0055;
+        pitch = Math.max(0.28, Math.min(1.45, pitch + midDy * 0.0055));
+
+        prevPinchDist = dist;
+        prevPinchAngle = angle;
+        prevPinchMid = mid;
+        updateCamera();
+        return;
+      }
+
       if (!dragging) return;
       const dx = e.clientX - lastPos.x;
       const dy = e.clientY - lastPos.y;
@@ -1501,11 +2802,37 @@ export function Arena3D({
       updateCamera();
     };
 
-    const onPointerUp = (e: PointerEvent) => {
-      if (!dragging) return;
+    const onPointerUpOrCancel = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.delete(e.pointerId);
+
+      if (activePointers.size >= 2) {
+        syncTwoFingerBaseline();
+        return;
+      }
+
+      if (activePointers.size === 1) {
+        // Transition smoothly from 2-finger gesture to 1-finger pan without jumping
+        const remaining = activePointers.values().next().value as {
+          x: number;
+          y: number;
+        };
+        dragging = true;
+        isPanning = true;
+        lastPos = { x: remaining.x, y: remaining.y };
+        return;
+      }
+
+      const wasDragging = dragging;
+      const hadMulti = gestureHadMultiTouch;
       dragging = false;
+      gestureHadMultiTouch = false;
+
+      if (e.type === "pointercancel" || !wasDragging || hadMulti) return;
+
+      const tapThreshold = e.pointerType === "touch" ? 10 : 5;
       const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
-      if (moved < 5) {
+      if (moved < tapThreshold) {
         const rect = renderer.domElement.getBoundingClientRect();
         pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -1544,9 +2871,11 @@ export function Arena3D({
     };
 
     const domEl = renderer.domElement;
+    domEl.style.touchAction = "none";
     domEl.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointerup", onPointerUpOrCancel);
+    window.addEventListener("pointercancel", onPointerUpOrCancel);
     domEl.addEventListener("wheel", onWheel, { passive: false });
     domEl.addEventListener("contextmenu", onContextMenu);
     domEl.addEventListener("dblclick", onDblClick);
@@ -1554,7 +2883,8 @@ export function Arena3D({
     const onResize = () => {
       if (!container) return;
       const w = container.clientWidth;
-      const h = Math.max(1, container.clientHeight);
+      const h = container.clientHeight;
+      if (w === 0 || h === 0) return;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -2017,7 +3347,8 @@ export function Arena3D({
       resizeObserver.disconnect();
       domEl.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointerup", onPointerUpOrCancel);
+      window.removeEventListener("pointercancel", onPointerUpOrCancel);
       domEl.removeEventListener("wheel", onWheel);
       domEl.removeEventListener("contextmenu", onContextMenu);
       domEl.removeEventListener("dblclick", onDblClick);
@@ -2037,7 +3368,11 @@ export function Arena3D({
       if (compoundGroup) {
         disposeGroupGeometries(compoundGroup);
       }
+      if (streetscapeGroup) {
+        disposeGroupGeometries(streetscapeGroup);
+      }
       disposeCompoundMaterials(compoundMats);
+      disposeStreetscapeMaterials(streetMats);
       terrainTex.dispose();
       renderer.dispose();
     };
@@ -2046,7 +3381,7 @@ export function Arena3D({
   return (
     <div
       ref={containerRef}
-      className="w-full h-full cursor-grab active:cursor-grabbing select-none"
+      className="w-full h-full cursor-grab active:cursor-grabbing select-none touch-none"
       aria-label="Tilted 3D modern combat arena on Earth"
     />
   );
