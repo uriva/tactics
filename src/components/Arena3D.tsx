@@ -21,6 +21,7 @@ interface Arena3DProps {
   onSelectShip: (shipId: string | null) => void;
   onFrameUiSync: () => void;
   speedMultiplier: number;
+  fpvMode?: boolean;
   silent?: boolean;
 }
 
@@ -2232,16 +2233,19 @@ export function Arena3D({
   onSelectShip,
   onFrameUiSync,
   speedMultiplier,
+  fpvMode = false,
   silent = false,
 }: Arena3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const speedRef = useRef(speedMultiplier);
+  const fpvRef = useRef(fpvMode);
   const silentRef = useRef(silent);
   const selectedRef = useRef(selectedShipId);
   const onSelectRef = useRef(onSelectShip);
   const onSyncRef = useRef(onFrameUiSync);
 
   speedRef.current = speedMultiplier;
+  fpvRef.current = fpvMode;
   silentRef.current = silent;
   selectedRef.current = selectedShipId;
   onSelectRef.current = onSelectShip;
@@ -2686,11 +2690,23 @@ export function Arena3D({
     const grenadeLedOffMat = new THREE.MeshBasicMaterial({ color: 0x7c2d12 });
     const blastGeo = new THREE.SphereGeometry(1, 18, 14);
 
-    // Tilted 3D RTS camera on Earth
+    // Tilted 3D RTS camera on Earth + FPV camera state
     let yaw = 0.0;
     let pitch = 0.88;
     let radius = 4400;
     const target = new THREE.Vector3(0, 0, 0);
+
+    // FPV state (free-look offsets + smooth chase vectors)
+    let wasFpv = false;
+    let fpvUnitId: string | null = null;
+    let fpvYawOffset = 0;
+    let fpvPitchOffset = 0;
+    let fpvFovZoom = 0;
+    const fpvPos = new THREE.Vector3();
+    const fpvLook = new THREE.Vector3();
+    const fpvDesiredPos = new THREE.Vector3();
+    const fpvDesiredLook = new THREE.Vector3();
+    let fpvInitialized = false;
 
     let dragging = false;
     let isPanning = false;
@@ -2758,6 +2774,16 @@ export function Arena3D({
         const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
         const mid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
 
+        if (fpvRef.current) {
+          if (prevPinchDist > 10 && dist > 10) {
+            fpvFovZoom = Math.max(-24, Math.min(22, fpvFovZoom + (prevPinchDist - dist) * 0.08));
+          }
+          prevPinchDist = dist;
+          prevPinchAngle = angle;
+          prevPinchMid = mid;
+          return;
+        }
+
         // Pinch to zoom
         if (prevPinchDist > 10 && dist > 10) {
           radius = Math.max(550, Math.min(8400, radius * (prevPinchDist / dist)));
@@ -2786,6 +2812,12 @@ export function Arena3D({
       const dx = e.clientX - lastPos.x;
       const dy = e.clientY - lastPos.y;
       lastPos = { x: e.clientX, y: e.clientY };
+
+      if (fpvRef.current) {
+        fpvYawOffset = Math.max(-Math.PI * 0.85, Math.min(Math.PI * 0.85, fpvYawOffset - dx * 0.0055));
+        fpvPitchOffset = Math.max(-0.65, Math.min(0.65, fpvPitchOffset - dy * 0.0045));
+        return;
+      }
 
       if (isPanning) {
         const panScale = radius * 0.0012;
@@ -2856,6 +2888,10 @@ export function Arena3D({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (fpvRef.current) {
+        fpvFovZoom = Math.max(-24, Math.min(22, fpvFovZoom + e.deltaY * 0.02));
+        return;
+      }
       radius = Math.max(550, Math.min(8400, radius + e.deltaY * 2.2));
       updateCamera();
     };
@@ -2863,6 +2899,12 @@ export function Arena3D({
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
     const onDblClick = () => {
+      if (fpvRef.current) {
+        fpvYawOffset = 0;
+        fpvPitchOffset = 0;
+        fpvFovZoom = 0;
+        return;
+      }
       yaw = 0;
       pitch = 0.88;
       radius = 4400;
@@ -3328,6 +3370,108 @@ export function Arena3D({
             }
             p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
           }
+        }
+        // FPV camera tracking vs RTS overview camera
+        const wantFpv = fpvRef.current && selectedRef.current !== null;
+        const fpvUnit = wantFpv
+          ? sim.ships.find((s) => s.id === selectedRef.current) ?? null
+          : null;
+
+        if (wantFpv && fpvUnit) {
+          if (!wasFpv || fpvUnitId !== fpvUnit.id) {
+            fpvInitialized = false;
+            fpvYawOffset = 0;
+            fpvPitchOffset = 0;
+            fpvUnitId = fpvUnit.id;
+          }
+          wasFpv = true;
+
+          // Hide watched unit's own model & HUD markers so nothing blocks the lens
+          const watchedEntry = unitEntries.get(fpvUnit.id);
+          if (watchedEntry && fpvUnit.alive) {
+            watchedEntry.group.visible = false;
+            watchedEntry.selectRing.visible = false;
+            watchedEntry.hpBarBg.visible = false;
+            watchedEntry.hpBarFill.visible = false;
+            watchedEntry.reloadBar.visible = false;
+            sensorRing.visible = false;
+          }
+
+          const baseFov = fpvUnit.role === "drone" ? 76 : 64;
+          const nextFov = Math.max(42, Math.min(98, baseFov + fpvFovZoom));
+          if (Math.abs(camera.fov - nextFov) > 0.1 || camera.near !== 2) {
+            camera.fov = nextFov;
+            camera.near = 2;
+            camera.updateProjectionMatrix();
+          }
+
+          const baseYaw = Math.atan2(fpvUnit.heading[0], fpvUnit.heading[1]) + fpvYawOffset;
+          const dirX = Math.sin(baseYaw);
+          const dirZ = Math.cos(baseYaw);
+          const horizSpd = Math.hypot(fpvUnit.vel[0], fpvUnit.vel[1]);
+
+          if (fpvUnit.role === "drone") {
+            // Nose-mounted FPV drone camera with dynamic dive pitch
+            const divePitch = Math.max(
+              -0.75,
+              Math.min(0.55, fpvUnit.vz * 0.004 - horizSpd * 0.00055 + fpvPitchOffset),
+            );
+            fpvDesiredPos.set(
+              fpvUnit.pos[0] + dirX * 9,
+              fpvUnit.altitude + 2.5,
+              fpvUnit.pos[1] + dirZ * 9,
+            );
+            const lookDist = 260;
+            fpvDesiredLook.set(
+              fpvDesiredPos.x + dirX * Math.cos(divePitch) * lookDist,
+              fpvDesiredPos.y + Math.sin(divePitch) * lookDist,
+              fpvDesiredPos.z + dirZ * Math.cos(divePitch) * lookDist,
+            );
+          } else {
+            // Soldier helmet-cam at eye height with subtle stride bob
+            const eyeBase = fpvUnit.crouching ? 21.5 : 30.2;
+            const strideBob =
+              fpvUnit.alive && horizSpd > 10 && watchedEntry
+                ? Math.sin(watchedEntry.stridePhase * 2) * (fpvUnit.sprinting ? 1.15 : 0.6)
+                : 0;
+            const eyeY = fpvUnit.alive ? fpvUnit.altitude + eyeBase + strideBob : fpvUnit.altitude + 9;
+            fpvDesiredPos.set(
+              fpvUnit.pos[0] + dirX * 4.5,
+              eyeY,
+              fpvUnit.pos[1] + dirZ * 4.5,
+            );
+            const lookPitch = Math.max(-0.65, Math.min(0.65, -0.04 + fpvPitchOffset));
+            const lookDist = 280;
+            fpvDesiredLook.set(
+              fpvDesiredPos.x + dirX * Math.cos(lookPitch) * lookDist,
+              fpvDesiredPos.y + Math.sin(lookPitch) * lookDist,
+              fpvDesiredPos.z + dirZ * Math.cos(lookPitch) * lookDist,
+            );
+          }
+
+          if (!fpvInitialized) {
+            fpvPos.copy(fpvDesiredPos);
+            fpvLook.copy(fpvDesiredLook);
+            fpvInitialized = true;
+          } else {
+            const posAlpha = 1 - Math.exp(-22 * dt);
+            const lookAlpha = 1 - Math.exp(-14 * dt);
+            fpvPos.lerp(fpvDesiredPos, posAlpha);
+            fpvLook.lerp(fpvDesiredLook, lookAlpha);
+          }
+          camera.position.copy(fpvPos);
+          camera.lookAt(fpvLook);
+        } else if (wasFpv) {
+          wasFpv = false;
+          fpvUnitId = null;
+          fpvInitialized = false;
+          fpvYawOffset = 0;
+          fpvPitchOffset = 0;
+          fpvFovZoom = 0;
+          camera.fov = 42;
+          camera.near = 15;
+          camera.updateProjectionMatrix();
+          updateCamera();
         }
       }
 

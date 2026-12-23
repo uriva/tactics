@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
   Cpu,
+  Eye,
   FastForward,
   History,
   Info,
@@ -351,6 +354,7 @@ export function App() {
     simRef.current.getSnapshot(),
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
+  const [fpvMode, setFpvMode] = useState<boolean>(false);
   const [mapId, setMapId] = useState<MapId>("random");
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
@@ -382,6 +386,50 @@ export function App() {
         setSpeedMultiplier((cur) => {
           const idx = SPEEDS.indexOf(cur);
           return SPEEDS[Math.max(0, (idx < 0 ? 2 : idx) - 1)];
+        });
+      } else if (e.key === "v" || e.key === "V") {
+        e.preventDefault();
+        setFpvMode((cur) => {
+          if (cur) return false;
+          const ships = simRef.current.ships;
+          const alive = ships.filter((s) => s.alive);
+          setSelectedShipId((sel) => {
+            if (sel && alive.some((s) => s.id === sel)) return sel;
+            const pick =
+              alive.find((s) => s.team === "blue" && s.role === "drone") ??
+              alive.find((s) => s.team === "blue") ??
+              alive[0];
+            return pick?.id ?? null;
+          });
+          return true;
+        });
+      } else if (e.key === "Escape") {
+        setFpvMode(false);
+      } else if (e.key === "ArrowRight" || e.key === "]") {
+        setFpvMode((cur) => {
+          if (!cur) return cur;
+          e.preventDefault();
+          const alive = simRef.current.ships.filter((s) => s.alive);
+          if (alive.length > 0) {
+            setSelectedShipId((sel) => {
+              const idx = alive.findIndex((s) => s.id === sel);
+              return alive[(idx + 1 + alive.length) % alive.length].id;
+            });
+          }
+          return cur;
+        });
+      } else if (e.key === "ArrowLeft" || e.key === "[") {
+        setFpvMode((cur) => {
+          if (!cur) return cur;
+          e.preventDefault();
+          const alive = simRef.current.ships.filter((s) => s.alive);
+          if (alive.length > 0) {
+            setSelectedShipId((sel) => {
+              const idx = alive.findIndex((s) => s.id === sel);
+              return alive[(idx - 1 + alive.length) % alive.length].id;
+            });
+          }
+          return cur;
         });
       }
     };
@@ -992,6 +1040,54 @@ export function App() {
     [snapshot.ships, selectedShipId],
   );
 
+  const toggleFpvMode = useCallback(() => {
+    setFpvMode((cur) => {
+      if (cur) return false;
+      const alive = simRef.current.ships.filter((s) => s.alive);
+      const currentAlive = selectedShipId
+        ? alive.find((s) => s.id === selectedShipId)
+        : null;
+      if (!currentAlive) {
+        const pick =
+          alive.find((s) => s.team === "blue" && s.role === "drone") ??
+          alive.find((s) => s.team === "blue") ??
+          alive[0] ??
+          simRef.current.ships[0];
+        if (pick) setSelectedShipId(pick.id);
+      }
+      return true;
+    });
+  }, [selectedShipId]);
+
+  const cycleFpvUnit = useCallback(
+    (delta: 1 | -1) => {
+      const alive = snapshot.ships.filter((s) => s.alive);
+      if (alive.length === 0) return;
+      const idx = alive.findIndex((s) => s.id === selectedShipId);
+      const next =
+        idx < 0
+          ? alive[0]
+          : alive[(idx + delta + alive.length) % alive.length];
+      setSelectedShipId(next.id);
+    },
+    [snapshot.ships, selectedShipId],
+  );
+
+  // If the watched FPV unit dies or detonates, briefly show SIGNAL LOST then switch to next alive teammate
+  useEffect(() => {
+    if (!fpvMode || !selectedShip || selectedShip.alive) return;
+    const alive = snapshot.ships.filter((s) => s.alive);
+    if (alive.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const next =
+        alive.find((s) => s.team === selectedShip.team && s.role === selectedShip.role) ??
+        alive.find((s) => s.team === selectedShip.team) ??
+        alive[0];
+      if (next) setSelectedShipId(next.id);
+    }, 950);
+    return () => window.clearTimeout(timer);
+  }, [fpvMode, selectedShip, snapshot.ships]);
+
   return (
     <div
       className={`${
@@ -1409,6 +1505,20 @@ export function App() {
 
                 <button
                   type="button"
+                  onClick={toggleFpvMode}
+                  title="First-Person View camera (V)"
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                    fpvMode
+                      ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-[#0a0a0a]"
+                      : "border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 hover:border-black dark:hover:border-white"
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>FPV</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleReset}
                   title="Reset round"
                   className="p-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
@@ -1427,6 +1537,7 @@ export function App() {
                 onSelectShip={setSelectedShipId}
                 onFrameUiSync={handleFrameUiSync}
                 speedMultiplier={speedMultiplier}
+                fpvMode={fpvMode}
               />
 
               <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
@@ -1434,15 +1545,102 @@ export function App() {
                   {score.blue}–{score.red}
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
                 </div>
-                <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
-                  Drag to pan · Right-drag to rotate · Scroll to zoom · Click unit
-                </div>
-                <div className="sm:hidden px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[10px] text-neutral-200">
-                  Drag pan · Pinch zoom · 2-finger angle
-                </div>
+                {!fpvMode && (
+                  <>
+                    <div className="hidden sm:block px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[11px] text-neutral-200">
+                      Drag to pan · Right-drag to rotate · Scroll to zoom · Click unit
+                    </div>
+                    <div className="sm:hidden px-2 py-1 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 text-[10px] text-neutral-200">
+                      Drag pan · Pinch zoom · 2-finger angle
+                    </div>
+                  </>
+                )}
               </div>
 
-              {selectedShip && (
+              {/* FPV Reticle & Bottom Tactical OSD */}
+              {fpvMode && selectedShip && (
+                <>
+                  {/* Center reticle */}
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    {selectedShip.alive ? (
+                      selectedShip.role === "drone" ? (
+                        <div className="relative w-24 h-16 flex items-center justify-center">
+                          <div className="absolute left-0 top-0 bottom-0 w-2 border-l-2 border-t-2 border-b-2 border-emerald-400/75" />
+                          <div className="absolute right-0 top-0 bottom-0 w-2 border-r-2 border-t-2 border-b-2 border-emerald-400/75" />
+                          <div className="w-1.5 h-1.5 rounded-full bg-emerald-400/90" />
+                        </div>
+                      ) : (
+                        <div className="relative w-6 h-6 flex items-center justify-center">
+                          <div className="absolute w-5 h-[1.5px] bg-white/75" />
+                          <div className="absolute h-5 w-[1.5px] bg-white/75" />
+                        </div>
+                      )
+                    ) : (
+                      <div className="px-3.5 py-1.5 rounded-lg bg-red-950/80 border border-red-500/60 font-mono-code text-xs text-red-200 tracking-wider animate-pulse">
+                        SIGNAL LOST · SWITCHING FEED…
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bottom FPV Switcher & Telemetry Bar */}
+                  <div className="absolute inset-x-3 bottom-3 z-20 flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl bg-black/75 backdrop-blur-md border border-white/15 text-white text-xs">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => cycleFpvUnit(-1)}
+                        aria-label="Previous unit"
+                        className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cycleFpvUnit(1)}
+                        aria-label="Next unit"
+                        className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                      <div className="min-w-0 pl-1">
+                        <div className="flex items-center gap-1.5 font-semibold truncate">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              selectedShip.team === "blue"
+                                ? "bg-sky-400"
+                                : "bg-red-400"
+                            }`}
+                          />
+                          <span className="truncate">{selectedShip.name}</span>
+                          <span className="font-mono-code text-[10px] uppercase text-neutral-400 shrink-0">
+                            {selectedShip.role}
+                          </span>
+                        </div>
+                        <div className="font-mono-code text-[10px] text-neutral-300 flex items-center gap-2.5">
+                          <span>HP {Math.round(selectedShip.hp)}</span>
+                          <span>ALT {Math.round(selectedShip.altitude)}u</span>
+                          {selectedShip.role === "combatant" && (
+                            <span>
+                              {selectedShip.reloadTimer > 0
+                                ? "RELOADING"
+                                : `AMMO ${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setFpvMode(false)}
+                      className="shrink-0 px-3 py-1.5 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      Exit FPV
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {!fpvMode && selectedShip && (
                 <div className="absolute top-3 right-3 w-44 sm:w-56 rounded-xl bg-white/90 dark:bg-[#111111]/90 backdrop-blur-md border border-neutral-200 dark:border-neutral-800 p-2.5 sm:p-3 text-xs space-y-1.5 sm:space-y-2 shadow-lg animate-msg">
                   <div className="flex items-center justify-between">
                     <span
@@ -1511,6 +1709,14 @@ export function App() {
                   <div className="font-mono-code text-[10px] text-neutral-400 truncate">
                     pos [{selectedShip.pos.map((n) => Math.round(n)).join(", ")}]
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setFpvMode(true)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-black text-white dark:bg-white dark:text-[#0a0a0a] text-[11px] font-medium hover:opacity-90 transition-opacity cursor-pointer"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Watch FPV</span>
+                  </button>
                   {selectedShip.lastError && (
                     <div className="text-[10px] text-rose-500 break-words">
                       err: {selectedShip.lastError}
