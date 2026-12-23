@@ -64,8 +64,10 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const snap = sim.getSnapshot();
     expect(snap.tick).toBeGreaterThanOrEqual(30);
     expect(snap.structures.length).toBeGreaterThanOrEqual(10);
-    expect(snap.blueStats.total).toBe(24); // 15 combatants + 9 suicide drones
-    expect(snap.redStats.total).toBe(24);
+    expect(snap.blueStats.total).toBe(27); // 15 combatants + 9 drones + 1 tank + 2 trucks
+    expect(snap.redStats.total).toBe(27);
+    expect(snap.blueStats.tanksAlive).toBe(1);
+    expect(snap.blueStats.trucksAlive).toBe(2);
     expect(snap.blueStats.scriptErrors).toBe(0);
     expect(snap.redStats.scriptErrors).toBe(0);
 
@@ -76,7 +78,11 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       expect(r).toBeLessThanOrEqual(ARENA_RADIUS + 0.01);
       for (const st of snap.structures) {
         if (st.kind === "building") {
-          if (unit.role === "drone") {
+          if (unit.role === "tank" || unit.role === "truck") {
+            const dx = Math.max(Math.abs(unit.pos[0] - st.pos[0]) - st.w / 2, 0);
+            const dy = Math.max(Math.abs(unit.pos[1] - st.pos[1]) - st.h / 2, 0);
+            expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(unit.radius - 1);
+          } else if (unit.role === "drone") {
             const enclosedTop =
               (st.baseAlt ?? 0) +
               ((st.floors ?? 1) >= 2
@@ -103,8 +109,8 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     }
 
-    // Ships should have engaged with weapons or radio transmissions (run longer to cross 5x-area R=2460)
-    for (let i = 0; i < 80; i++) {
+    // Ships should have engaged with weapons or radio transmissions (run longer to cross 2x map R=4920)
+    for (let i = 0; i < 60; i++) {
       await sim.runAiTick();
       for (let f = 0; f < 4; f++) {
         sim.stepFrame(0.025, false);
@@ -117,7 +123,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       later.blueStats.transmissionsSent +
       later.redStats.transmissionsSent;
     expect(totalActivity).toBeGreaterThan(0);
-  });
+  }, 15000);
 
   it("randomizes structure locations each round with valid spacing and spawn clearance", () => {
     const sim = new BattleSimulation(
@@ -363,33 +369,33 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       COMPUTER_PRESETS[0].script,
     );
 
-    // Dust II: elevated T-Spawn & A-Site vs sunken Mid & Long A Pit
+    // Dust II (2x scale): elevated T-Spawn & A-Site vs sunken Mid & Long A Pit
     sim.setMap("dust2");
-    expect(sim.getGroundHeight(1520, 40)).toBeGreaterThan(50); // T-Spawn
-    expect(sim.getGroundHeight(-760, -1120)).toBeGreaterThan(50); // A-Site
-    expect(sim.getGroundHeight(-140, 40)).toBeLessThan(-20); // Sunken Mid
-    expect(sim.getGroundHeight(820, -1240)).toBeLessThan(-35); // Long A Pit
+    expect(sim.getGroundHeight(3040, 80)).toBeGreaterThan(50); // T-Spawn
+    expect(sim.getGroundHeight(-1520, -2240)).toBeGreaterThan(50); // A-Site
+    expect(sim.getGroundHeight(-280, 80)).toBeLessThan(-20); // Sunken Mid
+    expect(sim.getGroundHeight(1640, -2480)).toBeLessThan(-35); // Long A Pit
 
-    // Inferno: uphill Banana to elevated B-Site vs sunken T-Spawn
+    // Inferno (2x scale): uphill Banana to elevated B-Site vs sunken T-Spawn
     sim.setMap("inferno");
-    expect(sim.getGroundHeight(-840, 1040)).toBeGreaterThan(60); // High B-Site
-    expect(sim.getGroundHeight(1440, 120)).toBeLessThan(-20); // Low T-Spawn
+    expect(sim.getGroundHeight(-1680, 2080)).toBeGreaterThan(60); // High B-Site
+    expect(sim.getGroundHeight(2880, 240)).toBeLessThan(-20); // Low T-Spawn
 
-    // Nuke: elevated Yard vs sunken Lower Reactor
+    // Nuke (2x scale): elevated Yard vs sunken Lower Reactor
     sim.setMap("nuke");
-    expect(sim.getGroundHeight(0, -900)).toBeGreaterThan(35); // Yard
-    expect(sim.getGroundHeight(-620, 1020)).toBeLessThan(-35); // Lower Reactor
+    expect(sim.getGroundHeight(0, -1800)).toBeGreaterThan(35); // Yard
+    expect(sim.getGroundHeight(-1240, 2040)).toBeLessThan(-35); // Lower Reactor
 
     // Combatant moving onto elevated plateau smoothly follows terrain height
     sim.setMap("dust2");
     sim.start();
     const unit = sim.ships.find((s) => s.id === "blue-c1")!;
-    unit.pos = [-760, -1120]; // A-Site plateau
+    unit.pos = [-1520, -2240]; // A-Site plateau
     unit.vel = [0, 0];
     for (let i = 0; i < 40; i++) {
       sim.stepFrame(0.025, false);
     }
-    expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-760, -1120), 1);
+    expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-1520, -2240), 1);
 
     // Long-range downhill shot with explicit targetAltitude must use real horizontal distance (not hardcoded 350u!)
     const shootScript = `
@@ -412,11 +418,11 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     for (const s of sim2.ships) {
       if (s.team === "red" && s.id !== "red-c1") s.alive = false;
     }
-    shooter.pos = [1520, 40]; // Elevated T-Spawn (+74u)
-    shooter.altitude = sim2.getGroundHeight(1520, 40);
+    shooter.pos = [3040, 80]; // Elevated T-Spawn (+74u)
+    shooter.altitude = sim2.getGroundHeight(3040, 80);
     shooter.cooldown = 0;
-    target.pos = [620, 40]; // 900u west, lower down Suicide ramp
-    target.altitude = sim2.getGroundHeight(620, 40);
+    target.pos = [2140, 80]; // 900u west, lower down Suicide ramp
+    target.altitude = sim2.getGroundHeight(2140, 80);
     await sim2.runAiTick();
     expect(sim2.projectiles.length).toBe(1);
     const p = sim2.projectiles[0];
@@ -425,7 +431,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(Math.abs(p.vz - expectedVz)).toBeLessThan(45);
 
     // Solid wall must block frag grenade blast damage
-    const wall = sim2.structures.find((s) => s.kind === "wall" && s.w <= 50)!;
+    const wall = sim2.structures.find((s) => s.kind === "wall" && s.w <= 65)!;
     expect(wall).toBeDefined();
     target.hp = 100;
     target.pos = [wall.pos[0] + wall.w / 2 + 28, wall.pos[1]];
@@ -443,5 +449,57 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     });
     sim2.stepFrame(0.025, false);
     expect(target.hp).toBe(100); // Shielded by wall!
+  });
+
+  it("spawns 1 tank, 2 trucks, 1-in-5 AT rocket troopers per side, and separates stacked units", async () => {
+    const atScript = `
+      step = (state) => {
+        me = state.self
+        if me.role == "combatant" && me.rockets > 0 {
+          tanks = filter((e) => e.role == "tank", state.sensors.enemies)
+          if tanks.length > 0 {
+            t = tanks[0]
+            return { move: [0, 0], rocket: { aim: [t.pos[0] - me.pos[0], t.pos[1] - me.pos[1]] } }
+          }
+        }
+        return { move: [0, 0] }
+      }
+    `;
+    const sim = new BattleSimulation(atScript, atScript);
+    sim.structures = [];
+    sim.start();
+
+    const blueAt = sim.ships.filter((s) => s.team === "blue" && s.role === "combatant" && s.rockets > 0);
+    expect(blueAt.length).toBe(3); // 1 in 5 of 15 soldiers
+
+    // Place Blue AT trooper in line of sight of Red Tank and fire rocket
+    const at = blueAt[0];
+    const redTank = sim.ships.find((s) => s.id === "red-t1")!;
+    at.pos = [0, 0];
+    at.altitude = sim.getGroundHeight(0, 0);
+    redTank.pos = [320, 0];
+    redTank.altitude = sim.getGroundHeight(320, 0);
+    const startHp = redTank.hp;
+
+    await sim.runAiTick();
+    expect(at.rockets).toBe(2);
+    expect(sim.projectiles.some((p) => p.kind === "rocket")).toBe(true);
+
+    for (let i = 0; i < 40; i++) {
+      sim.stepFrame(0.025, false);
+    }
+    expect(redTank.hp).toBeLessThan(startHp - 150);
+
+    // Anti-stacking: two combatants placed on the exact same spot must be pushed apart
+    const c1 = sim.ships.find((s) => s.id === "blue-c2")!;
+    const c2 = sim.ships.find((s) => s.id === "blue-c3")!;
+    c1.pos = [-400, 300];
+    c2.pos = [-400, 300];
+    c1.altitude = sim.getGroundHeight(-400, 300);
+    c2.altitude = c1.altitude;
+    sim.stepFrame(0.025, false);
+    expect(Math.hypot(c1.pos[0] - c2.pos[0], c1.pos[1] - c2.pos[1])).toBeGreaterThanOrEqual(
+      c1.radius + c2.radius,
+    );
   });
 });

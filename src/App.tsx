@@ -1669,28 +1669,44 @@ export function App() {
                         {Math.round(selectedShip.altitude)}u{selectedShip.role === "combatant" ? ` (F${selectedShip.floor + 1})` : ""}
                       </span>
                     </div>
-                    {selectedShip.role === "combatant" && (
+                    {(selectedShip.role === "combatant" ||
+                      selectedShip.role === "tank" ||
+                      selectedShip.role === "truck") && (
                       <>
                         <div className="text-neutral-500">
                           Ammo:{" "}
                           <span className="text-neutral-900 dark:text-neutral-100">
                             {selectedShip.reloadTimer > 0
                               ? "RLD"
-                              : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
+                              : selectedShip.role === "tank"
+                                ? `${selectedShip.ammo} HE`
+                                : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
                           </span>
                         </div>
-                        <div className="text-neutral-500">
-                          Frags:{" "}
-                          <span className="text-neutral-900 dark:text-neutral-100">
-                            {selectedShip.grenades}
-                          </span>
-                        </div>
-                        <div className="text-neutral-500">
-                          Stamina:{" "}
-                          <span className="text-neutral-900 dark:text-neutral-100">
-                            {Math.round(selectedShip.stamina)}%
-                          </span>
-                        </div>
+                        {selectedShip.role === "combatant" && (
+                          <>
+                            <div className="text-neutral-500">
+                              Frags:{" "}
+                              <span className="text-neutral-900 dark:text-neutral-100">
+                                {selectedShip.grenades}
+                              </span>
+                            </div>
+                            {selectedShip.rockets > 0 && (
+                              <div className="text-neutral-500">
+                                AT Rkt:{" "}
+                                <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                  {selectedShip.rockets}
+                                </span>
+                              </div>
+                            )}
+                            <div className="text-neutral-500">
+                              Stamina:{" "}
+                              <span className="text-neutral-900 dark:text-neutral-100">
+                                {Math.round(selectedShip.stamina)}%
+                              </span>
+                            </div>
+                          </>
+                        )}
                       </>
                     )}
                     <div className="text-neutral-500">

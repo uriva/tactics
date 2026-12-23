@@ -6,7 +6,7 @@ export interface FleetPreset {
   readonly script: string;
 }
 
-export const DEFAULT_PLAYER_SCRIPT = `// Air-Superiority & Cluster-Hunter 3D Drones + Fire Discipline + Crouch-Aim + Buildings + Frags
+export const DEFAULT_PLAYER_SCRIPT = `// Combined-Arms Flagship — Tanks + Gun-Trucks + AT Rocket Troopers + 3D Drones + Infantry
 vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
 vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
 vecScale = (v, s) => [v[0] * s, v[1] * s]
@@ -16,17 +16,17 @@ vecNorm = (v) => {
   return d < 0.001 ? [0, 0] : [v[0] / d, v[1] / d]
 }
 
-avoidSolidCover = (pos, structures, index, isDrone) => {
-  blockers = isDrone ? structures : filter((s) => s.kind != "building", structures)
+avoidSolidCover = (pos, structures, index, blockAll, pad) => {
+  blockers = blockAll ? structures : filter((s) => s.kind != "building", structures)
   near = sortBy((s) => s.dist, blockers)[0] ?? null
-  if near == null || near.dist > 78 {
+  if near == null || near.dist > pad {
     return [0, 0]
   }
   away = vecNorm(vecSub(pos, near.pos))
   spin = (index % 2 == 0) ? 1 : -1
   slide = [-away[1] * spin, away[0] * spin]
-  strength = mathClamp({ value: (78 - near.dist) / 36, min: 0.35, max: 2.0 })
-  return vecAdd(vecScale(away, strength), vecScale(slide, 0.95))
+  strength = mathClamp({ value: (pad - near.dist) / (pad * 0.45), min: 0.4, max: 2.2 })
+  return vecAdd(vecScale(away, strength), vecScale(slide, 1.05))
 }
 
 step = (state) => {
@@ -38,78 +38,176 @@ step = (state) => {
   forwardX = me.team == "blue" ? 1 : -1
 
   distFromCenter = vecLen(me.pos)
-  wallPull = distFromCenter > me.arenaRadius * 0.84
+  wallPull = distFromCenter > me.arenaRadius * 0.85
     ? vecScale(vecNorm(me.pos), -2.2)
     : [0, 0]
-  coverAvoid = avoidSolidCover(me.pos, structures, me.index, me.role == "drone")
+  isVehicle = me.role == "tank" || me.role == "truck"
+  avoidPad = isVehicle ? 145 : 78
+  coverAvoid = avoidSolidCover(me.pos, structures, me.index, me.role == "drone" || isVehicle, avoidPad)
 
   nearNades = sortBy((g) => g.dist, filter((g) => g.dist < 180 && mathAbs(g.altitude - me.altitude) < 50, state.sensors.grenades))
   liveNade = nearNades[0] ?? null
-  nadeDodge = liveNade != null ? vecScale(vecNorm(vecSub(me.pos, liveNade.pos)), 2.8) : [0, 0]
+  nadeDodge = (!isVehicle && liveNade != null) ? vecScale(vecNorm(vecSub(me.pos, liveNade.pos)), 2.8) : [0, 0]
 
-  threats = sortBy((p) => p.dist, filter((p) => p.team != me.team && p.dist < 240 && mathAbs(p.altitude - (me.altitude + 18)) < 40, state.sensors.projectiles))
+  threats = sortBy((p) => p.dist, filter((p) => p.team != me.team && p.dist < 260 && mathAbs(p.altitude - (me.altitude + 18)) < 44, state.sensors.projectiles))
   threat = threats[0] ?? null
-  bulletDodge = threat != null ? vecScale(vecNorm([-threat.vel[1], threat.vel[0]]), 1.25) : [0, 0]
+  bulletDodge = (!isVehicle && threat != null) ? vecScale(vecNorm([-threat.vel[1], threat.vel[0]]), 1.25) : [0, 0]
 
   safety = vecAdd(vecAdd(wallPull, coverAvoid), vecAdd(nadeDodge, bulletDodge))
 
-  // ── 9 SMART 3D FPV DRONES: Air-to-Air Interceptors + Cluster-Hunting Kamikazes ──
+  // ── 1 MAIN BATTLE TANK: Heavy Armor Hunter & 120mm Fire Support ──
+  if me.role == "tank" {
+    clearTanks = sortBy((e) => e.dist, filter((e) => e.role == "tank" && !e.occluded, enemies))
+    clearTrucks = sortBy((e) => e.dist, filter((e) => e.role == "truck" && !e.occluded, enemies))
+    clearInf = sortBy((e) => e.dist, filter((e) => e.role == "combatant" && !e.occluded, enemies))
+    anyClear = sortBy((e) => e.dist, filter((e) => !e.occluded, enemies))
+    target = clearTanks[0] ?? (clearTrucks[0] ?? (clearInf[0] ?? (anyClear[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null))))
+
+    radio = find((m) => (m.channel == "armor" || m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+    tPos = target != null ? target.pos : (radio?.payload?.pos ?? null)
+    tVel = target != null ? target.vel : (radio?.payload?.vel ?? [0, 0])
+    tAlt = target != null ? target.altitude : (radio?.payload?.alt ?? 0)
+
+    moveVec = [forwardX * 0.85, 0]
+    if tPos != null {
+      toT = vecSub(tPos, me.pos)
+      dT = vecLen(toT)
+      dirT = vecNorm(toT)
+      perpT = [-dirT[1], dirT[0]]
+      if target != null && target.role == "tank" {
+        radial = dT > 1250 ? 0.9 : (dT < 680 ? -0.5 : 0.15)
+        moveVec = vecAdd(vecScale(dirT, radial), vecScale(perpT, 0.45))
+      } else {
+        radial = dT > 950 ? 0.95 : (dT < 420 ? -0.4 : 0.25)
+        moveVec = vecAdd(vecScale(dirT, radial), vecScale(perpT, 0.35))
+      }
+    } else {
+      moveVec = vecNorm(vecSub([forwardX * 1400, 0], me.pos))
+    }
+
+    dAim = tPos != null ? vecLen(vecSub(tPos, me.pos)) : 9999
+    leadT = mathClamp({ value: dAim / 1350, min: 0.02, max: 1.4 })
+    aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT)) : me.pos
+    aimDir = vecNorm(vecSub(aimPt, me.pos))
+    canFire = target != null && !target.occluded && me.cooldown <= 0 && me.ammo > 0 && dAim < 2300
+
+    txTank = target != null && (state.tick % 8 == 0)
+      ? { channel: target.role == "tank" ? "armor" : "contact", payload: { id: target.id, role: target.role, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
+      : null
+
+    return {
+      move: vecAdd(moveVec, safety),
+      fire: canFire ? { aim: aimDir, targetAltitude: tAlt + 20 } : false,
+      transmit: txTank
+    }
+  }
+
+  // ── 2 MILITARY GUN-TRUCKS: Fast Flankers, Anti-Drone & Infantry Shredders ──
+  if me.role == "truck" {
+    flankDir = (me.index % 2 == 0) ? -1 : 1
+    enemyTanks = sortBy((e) => e.dist, filter((e) => e.role == "tank", enemies))
+    nearTank = enemyTanks[0] ?? null
+    tankAvoid = nearTank != null && nearTank.dist < 980
+      ? vecScale(vecNorm(vecSub(me.pos, nearTank.pos)), 1.65)
+      : [0, 0]
+
+    nearDrones = sortBy((e) => e.dist, filter((e) => e.role == "drone" && !e.occluded && e.dist < 850, enemies))
+    clearTrucks = sortBy((e) => e.dist, filter((e) => e.role == "truck" && !e.occluded, enemies))
+    clearInf = sortBy((e) => e.dist, filter((e) => e.role == "combatant" && !e.occluded, enemies))
+    target = nearDrones[0] ?? (clearInf[0] ?? (clearTrucks[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)))
+
+    radio = find((m) => (m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+    tPos = target != null ? target.pos : (radio?.payload?.pos ?? null)
+    tVel = target != null ? target.vel : (radio?.payload?.vel ?? [0, 0])
+    tAlt = target != null ? target.altitude : (radio?.payload?.alt ?? 0)
+
+    moveVec = [forwardX, 0]
+    if tPos == null {
+      wp = [forwardX * 1650, flankDir * 1750]
+      moveVec = vecNorm(vecSub(wp, me.pos))
+    } else {
+      toT = vecSub(tPos, me.pos)
+      dT = vecLen(toT)
+      dirT = vecNorm(toT)
+      perpT = [-dirT[1] * flankDir, dirT[0] * flankDir]
+      radial = dT > 720 ? 0.85 : (dT < 320 ? -0.65 : 0.1)
+      moveVec = vecAdd(vecScale(dirT, radial), vecScale(perpT, 0.95))
+    }
+
+    dAim = tPos != null ? vecLen(vecSub(tPos, me.pos)) : 9999
+    leadT = mathClamp({ value: dAim / 1180, min: 0.02, max: 1.2 })
+    aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT)) : me.pos
+    aimDir = vecNorm(vecSub(aimPt, me.pos))
+    canFire = target != null && !target.occluded && target.role != "tank" && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && dAim < 1450
+    wantReload = !me.reloading && me.ammo <= 12 && me.reserveAmmo > 0 && (target == null || target.occluded || dAim > 850)
+
+    txTruck = target != null && (state.tick % 9 == 0)
+      ? { channel: target.role == "tank" ? "armor" : "contact", payload: { id: target.id, role: target.role, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
+      : null
+
+    return {
+      move: vecAdd(vecAdd(moveVec, tankAvoid), safety),
+      fire: canFire ? { aim: aimDir, targetAltitude: tAlt + (target.role == "drone" ? 0 : 18) } : false,
+      reload: wantReload,
+      transmit: txTruck
+    }
+  }
+
+  // ── 9 SMART 3D FPV DRONES: Air-to-Air Interceptors + Armor/Cluster Kamikazes ──
   if me.role == "drone" {
     isInterceptor = (me.index % 3) == 0
+    enemyArmor = sortBy((e) => [e.role == "tank" ? 0 : 1, e.dist], filter((e) => e.role == "tank" || e.role == "truck", enemies))
     enemyInfantry = filter((e) => e.role == "combatant", enemies)
     enemyDrones = sortBy((e) => e.dist, filter((e) => e.role == "drone", enemies))
 
-    // Score enemy soldier clusters (number of enemies within 125u blast radius)
     scoredInfantry = map((e) => {
       neighbors = filter((o) => vecLen(vecSub(o.pos, e.pos)) <= 125 && mathAbs(o.altitude - e.altitude) <= 55, enemyInfantry)
       return { foe: e, cluster: neighbors.length }
     }, enemyInfantry)
     bestCluster = sortBy((x) => [-x.cluster, x.foe.dist], scoredInfantry)[0] ?? null
 
-    // Interceptors prioritize incoming enemy drones (within 900u); strike drones prioritize infantry clusters,
-    // OR air-burst any enemy drone that gets close (< 260u) so no drone ever ignores a free mid-air kill!
-    closeEnemyDrone = enemyDrones[0] != null && enemyDrones[0].dist < (isInterceptor ? 950 : 240)
+    closeEnemyDrone = enemyDrones[0] != null && enemyDrones[0].dist < (isInterceptor ? 1150 : 260)
       ? enemyDrones[0]
       : null
-    prey = closeEnemyDrone ?? (bestCluster != null ? bestCluster.foe : (enemyDrones[0] ?? null))
+    armorTarget = (!isInterceptor && enemyArmor[0] != null) ? enemyArmor[0] : null
+    prey = closeEnemyDrone ?? (armorTarget ?? (bestCluster != null ? bestCluster.foe : (enemyDrones[0] ?? null)))
 
-    radio = find((m) => (m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+    radio = find((m) => (m.channel == "armor" || m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
     targetPos = prey != null ? prey.pos : (radio?.payload?.pos ?? null)
 
     if targetPos == null {
-      // Active figure-8 / sweeping search across the central battlefield (NEVER flies off to map edge!)
-      phase = state.tick * 0.045 + me.index * 1.15
-      patrolX = mathCos(phase) * 950
-      patrolY = mathSin(phase * 1.3) * 900
+      phase = state.tick * 0.035 + me.index * 1.15
+      patrolX = mathCos(phase) * 1950
+      patrolY = mathSin(phase * 1.3) * 1850
       return {
         move: vecAdd(vecNorm(vecSub([patrolX, patrolY], me.pos)), safety),
-        targetAltitude: isInterceptor ? 160 : 205
+        targetAltitude: isInterceptor ? 165 : 210
       }
     }
 
     leadPos = prey != null
-      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 260, min: 0.03, max: 0.42 })))
+      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 260, min: 0.03, max: 0.45 })))
       : targetPos
     toPrey = vecSub(leadPos, me.pos)
     dPrey = vecLen(toPrey)
     diveDir = vecNorm(toPrey)
 
-    terminalCommit = dPrey < 230
+    terminalCommit = dPrey < 240
     juke = terminalCommit ? [0, 0] : vecScale([-diveDir[1], diveDir[0]], mathSin(state.tick * 0.55 + me.index * 1.7) * 0.35)
     droneSafety = terminalCommit ? wallPull : safety
 
-    preyAlt = prey != null ? (prey.role == "drone" ? prey.altitude : prey.altitude + 18) : 24
-    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 480 ? preyAlt : 205)
+    preyAlt = prey != null ? (prey.role == "drone" ? prey.altitude : prey.altitude + 22) : 24
+    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 520 ? preyAlt : 210)
 
-    // Detonate when 2+ enemies are in blast radius, OR direct 3D hit on infantry OR enemy drone!
     inBlastNow = filter((e) => {
       eAlt = e.role == "drone" ? e.altitude : e.altitude + 18
-      return vecLen(vecSub(e.pos, me.pos)) <= 108 && mathAbs(eAlt - me.altitude) <= 52
+      return vecLen(vecSub(e.pos, me.pos)) <= 112 && mathAbs(eAlt - me.altitude) <= 52
     }, enemies)
-    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < 52 && mathAbs(me.altitude - preyAlt) < 46)
+    hitTrigger = (prey != null && (prey.role == "tank" || prey.role == "truck")) ? 86 : 52
+    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < hitTrigger && mathAbs(me.altitude - preyAlt) < 48)
 
-    txDrone = prey != null && prey.role == "combatant" && (state.tick % 6 == 0)
-      ? { channel: "recon", payload: { id: prey.id, pos: prey.pos, vel: prey.vel, hp: prey.hp, alt: prey.altitude } }
+    txDrone = prey != null && prey.role != "drone" && (state.tick % 6 == 0)
+      ? { channel: prey.role == "tank" ? "armor" : "recon", payload: { id: prey.id, role: prey.role, pos: prey.pos, vel: prey.vel, hp: prey.hp, alt: prey.altitude } }
       : null
 
     return {
@@ -120,30 +218,44 @@ step = (state) => {
     }
   }
 
-  // ── 15 GROUND COMBATANTS: Disciplined Ammo + Crouch-Aim + Double Flanking + Buildings + Frags ──
+  // ── 15 GROUND COMBATANTS (3 AT Rocket Specialists + 12 Riflemen): Armor Hunt + Crouch-Aim + Flanks ──
   roleGroup = me.index % 3
   flankSide = roleGroup == 0 ? -1 : (roleGroup == 1 ? 1 : ((me.index % 2) == 0 ? -1 : 1))
 
-  incomingDrones = sortBy((e) => e.dist, filter((e) => e.role == "drone" && !e.occluded && e.dist < 640, enemies))
+  // Anti-Tank Rocket targeting (1 in 5 soldiers carries 3 AT rockets!)
+  clearArmor = sortBy((e) => [e.role == "tank" ? 0 : 1, e.dist], filter((e) => (e.role == "tank" || e.role == "truck") && !e.occluded && e.dist < 1750, enemies))
+  atTarget = me.rockets > 0 && me.rocketCooldown <= 0 ? (clearArmor[0] ?? null) : null
+  rocketCmd = null
+  if atTarget != null {
+    rDist = atTarget.dist
+    rLead = mathClamp({ value: rDist / 780, min: 0.02, max: 1.8 })
+    rAimPt = vecAdd(atTarget.pos, vecScale(atTarget.vel, rLead))
+    rocketCmd = {
+      aim: vecNorm(vecSub(rAimPt, me.pos)),
+      targetAltitude: atTarget.altitude + 24
+    }
+  }
+
+  incomingDrones = sortBy((e) => e.dist, filter((e) => e.role == "drone" && !e.occluded && e.dist < 680, enemies))
+  clearSoft = sortBy((e) => [e.hp < 45 ? 0 : 1, e.dist], filter((e) => !e.occluded && e.role != "tank", enemies))
   clearEnemies = sortBy((e) => [e.hp < 45 ? 0 : 1, e.dist], filter((e) => !e.occluded, enemies))
   allEnemies = sortBy((e) => e.dist, enemies)
-  target = incomingDrones[0] ?? (clearEnemies[0] ?? (allEnemies[0] ?? null))
+  target = incomingDrones[0] ?? (clearSoft[0] ?? (clearEnemies[0] ?? (allEnemies[0] ?? null)))
 
-  radioContact = find((m) => (m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
-  targetPos = target != null ? target.pos : (radioContact?.payload?.pos ?? null)
-  targetVel = target != null ? target.vel : (radioContact?.payload?.vel ?? [0, 0])
-  targetAlt = target != null ? target.altitude : (radioContact?.payload?.alt ?? 0)
+  radioContact = find((m) => (m.channel == "armor" || m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+  targetPos = atTarget != null ? atTarget.pos : (target != null ? target.pos : (radioContact?.payload?.pos ?? null))
+  targetVel = atTarget != null ? atTarget.vel : (target != null ? target.vel : (radioContact?.payload?.vel ?? [0, 0]))
+  targetAlt = atTarget != null ? atTarget.altitude : (target != null ? target.altitude : (radioContact?.payload?.alt ?? 0))
 
   nearAlly = sortBy((a) => a.dist, filter((a) => a.role == "combatant" && a.floor == me.floor, allies))[0] ?? null
   sep = nearAlly != null && nearAlly.dist < 115
     ? vecScale(vecNorm(vecSub(me.pos, nearAlly.pos)), 0.95)
     : [0, 0]
 
-  // Outnumbered / solo ambush detection: never charge alone into an enemy group or occupied building!
-  nearbyAllies = filter((a) => a.role == "combatant" && a.dist < 440, allies)
+  nearbyAllies = filter((a) => a.role == "combatant" && a.dist < 480, allies)
   enemyInfantry = filter((e) => e.role == "combatant", enemies)
   targetGroup = targetPos != null
-    ? filter((e) => vecLen(vecSub(e.pos, targetPos)) < 380, enemyInfantry)
+    ? filter((e) => vecLen(vecSub(e.pos, targetPos)) < 420, enemyInfantry)
     : []
   isSolo = nearbyAllies.length == 0
   isOutnumbered = (nearbyAllies.length + 1) < targetGroup.length
@@ -152,12 +264,11 @@ step = (state) => {
   buildings = sortBy((s) => s.dist, filter((s) => s.kind == "building" && s.floors >= 2, structures))
   myBuilding = me.buildingId != null ? find((s) => s.id == me.buildingId, structures) : null
 
-  // Check if the nearest building is occupied by an enemy group
   candBldg = buildings[0] ?? null
   candBldgEnemies = candBldg != null
     ? filter((e) => mathAbs(e.pos[0] - candBldg.pos[0]) <= candBldg.w * 0.65 && mathAbs(e.pos[1] - candBldg.pos[1]) <= candBldg.h * 0.65, enemyInfantry).length
     : 0
-  safeToEnterBldg = candBldg != null && candBldg.dist < 750 && !(isSolo && candBldgEnemies >= 2) && !hidingMode
+  safeToEnterBldg = candBldg != null && candBldg.dist < 900 && !(isSolo && candBldgEnemies >= 2) && !hidingMode
 
   wantFloor = null
   buildingMove = null
@@ -200,55 +311,52 @@ step = (state) => {
   if isDroneThreat {
     baseMove = vecScale(vecNorm(vecSub(me.pos, targetPos)), 1.4)
   } else if hidingMode && targetPos != null {
-    // Hiding & Ambush Mode: tuck behind nearest cover away from the enemy group, hold position & call backup!
     away = vecNorm(vecSub(me.pos, targetPos))
-    coverOpts = sortBy((s) => s.dist, filter((s) => s.kind != "building" && s.dist < 420, structures))
+    coverOpts = sortBy((s) => s.dist, filter((s) => s.kind != "building" && s.dist < 520, structures))
     hideCover = coverOpts[0] ?? null
     if hideCover != null {
       hideSpot = vecAdd(hideCover.pos, vecScale(away, hideCover.radius + 26))
       toHide = vecSub(hideSpot, me.pos)
       baseMove = vecLen(toHide) > 22 ? vecNorm(toHide) : [0, 0]
-    } else if dist < 520 {
-      // Fall back out of close range toward friendly side
+    } else if dist < 560 {
       baseMove = vecAdd(vecScale(away, 1.0), [-forwardX * 0.35, 0])
     } else {
-      // Hold still in ambush!
       baseMove = [0, 0]
     }
   } else if buildingMove != null {
     baseMove = vecScale(buildingMove, 1.15)
   } else if targetPos == null {
-    flankY = roleGroup == 0 ? -1150 : (roleGroup == 1 ? 1150 : 0)
-    flankX = (mathAbs(me.pos[1]) > 750 || roleGroup == 2) ? forwardX * 950 : forwardX * 150
+    flankY = roleGroup == 0 ? -2050 : (roleGroup == 1 ? 2050 : 0)
+    flankX = (mathAbs(me.pos[1]) > 1400 || roleGroup == 2) ? forwardX * 1850 : forwardX * 350
     baseMove = vecNorm(vecSub([flankX, flankY], me.pos))
   } else {
     dir = vecNorm(vecSub(targetPos, me.pos))
     flankPerp = [-dir[1] * flankSide, dir[0] * flankSide]
     isFlanker = roleGroup != 2
-    radial = dist > 460 ? 0.85 : (dist < 200 ? -0.55 : 0.15)
+    radial = dist > 560 ? 0.88 : (dist < 220 ? -0.55 : 0.15)
     flankWeight = (target != null && target.occluded) ? 1.45 : (isFlanker ? 1.15 : 0.6)
     baseMove = vecAdd(vecScale(dir, radial), vecScale(flankPerp, flankWeight))
   }
 
   hidingInPlace = hidingMode && vecLen(baseMove) < 0.2
-  wantCrouch = hidingInPlace || (target != null && !target.occluded && dist > 420 && dist < 1200 && !isDroneThreat && liveNade == null && me.ammo > 0 && !me.reloading && (roleGroup == 2 || dist < 950))
-  wantSprint = !wantCrouch && (liveNade != null || isDroneThreat || (hidingMode && vecLen(baseMove) > 0.5) || (roleGroup != 2 && dist > 450) || (buildingMove != null && myBuilding == null)) && me.stamina > 25
+  wantCrouch = hidingInPlace || (target != null && !target.occluded && dist > 420 && dist < 1300 && !isDroneThreat && liveNade == null && me.ammo > 0 && !me.reloading && (roleGroup == 2 || dist < 1000))
+  wantSprint = !wantCrouch && (liveNade != null || isDroneThreat || (hidingMode && vecLen(baseMove) > 0.5) || (roleGroup != 2 && dist > 480) || (buildingMove != null && myBuilding == null)) && me.stamina > 25
 
   mySpeed = vecLen(me.vel)
   totalAmmo = me.ammo + me.reserveAmmo
   isSteady = me.crouching || mySpeed < 50
-  canTakeShot = target != null && !target.occluded && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && !wantSprint
+  canTakeShot = rocketCmd == null && target != null && !target.occluded && target.role != "tank" && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && !wantSprint
   goodShot = target != null && (
-    (target.role == "drone" && dist < 640) ||
+    (target.role == "drone" && dist < 680) ||
     (hidingMode ? dist <= 340 : (
-      dist <= 480 ||
-      (dist <= 950 && isSteady && (totalAmmo > 24 || dist <= 650)) ||
-      (dist <= 1350 && me.crouching && mySpeed < 35 && me.reserveAmmo >= 40)
+      dist <= 520 ||
+      (dist <= 1050 && isSteady && (totalAmmo > 24 || dist <= 680)) ||
+      (dist <= 1450 && me.crouching && mySpeed < 35 && me.reserveAmmo >= 40)
     ))
   )
   shouldFire = canTakeShot && goodShot
 
-  leadTime = mathClamp({ value: dist / 1100, min: 0.02, max: 1.2 })
+  leadTime = mathClamp({ value: dist / 1100, min: 0.02, max: 1.3 })
   aimPoint = targetPos != null ? vecAdd(targetPos, vecScale(targetVel, leadTime)) : me.pos
   aimDir = vecNorm(vecSub(aimPoint, me.pos))
 
@@ -260,10 +368,10 @@ step = (state) => {
       }
     : null
 
-  wantReload = !me.reloading && me.ammo <= 5 && me.reserveAmmo > 0 && (target == null || target.occluded || dist > 650)
+  wantReload = !me.reloading && me.ammo <= 5 && me.reserveAmmo > 0 && (target == null || target.occluded || dist > 680)
 
-  tx = target != null && (state.tick % 8 == 0)
-    ? { channel: "contact", payload: { id: target.id, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
+  tx = (atTarget ?? target) != null && (state.tick % 8 == 0)
+    ? { channel: atTarget != null ? "armor" : "contact", payload: { id: (atTarget ?? target).id, role: (atTarget ?? target).role, pos: (atTarget ?? target).pos, vel: (atTarget ?? target).vel, hp: (atTarget ?? target).hp, alt: (atTarget ?? target).altitude } }
     : null
 
   return {
@@ -271,6 +379,7 @@ step = (state) => {
     sprint: wantSprint,
     crouch: wantCrouch,
     fire: shouldFire ? { aim: aimDir, targetAltitude: targetAlt + 18 } : false,
+    rocket: rocketCmd,
     grenade: throwGrenade,
     reload: wantReload,
     floor: wantFloor,

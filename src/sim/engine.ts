@@ -30,10 +30,12 @@ import type {
   Vec2,
 } from "./types.ts";
 
-export const ARENA_RADIUS = 2460; // 5x area of original R=1100
-export const SENSOR_RANGE = 1600;
+export const ARENA_RADIUS = 4920; // 2x linear scale (4x area) for combined-arms tank & truck combat
+export const SENSOR_RANGE = 2600;
 export const COMBATANTS_PER_TEAM = 15;
 export const DRONES_PER_TEAM = 9;
+export const TANKS_PER_TEAM = 1;
+export const TRUCKS_PER_TEAM = 2;
 export const ROUND_DURATION_SEC = 180;
 export const AI_TICK_INTERVAL = 0.1; // 10 Hz SafeScript evaluation
 const STALEMATE_MIN_ELAPSED_SEC = 25;
@@ -66,17 +68,48 @@ const STAMINA_DRAIN_RATE = 32; // ~3.1s continuous sprint
 const STAMINA_REGEN_RATE = 18;
 const STAMINA_RECOVER_THRESHOLD = 25;
 
-// Limited ammo & frag grenade constants (6x 20-round magazines = 120 total rounds)
+// Limited ammo, frag grenades & anti-tank rockets (1 in 5 combatants carries 3 AT rockets)
 export const MAG_SIZE = 20;
 export const RESERVE_AMMO = 100;
 export const RELOAD_DURATION = 1.6;
 export const GRENADES_PER_COMBATANT = 2;
+export const ROCKETS_PER_AT_SOLDIER = 3;
+const ROCKET_COOLDOWN = 2.8;
+const ROCKET_SPEED = 780;
+const ROCKET_DAMAGE = 240;
+const ROCKET_BLAST_RADIUS = 110;
+const ROCKET_MAX_AGE = 3.8;
 const GRENADE_COOLDOWN = 2.0;
 const GRENADE_MAX_RANGE = 440;
 const GRENADE_FUSE = 1.4;
 const GRENADE_GRAVITY = 380;
 const GRENADE_BLAST_RADIUS = 115;
 const GRENADE_BLAST_DAMAGE = 68;
+
+// Main Battle Tank constants (1 per side — heavy armor + 120mm cannon)
+const TANK_MAX_SPEED = 112;
+const TANK_MAX_ACCEL = 225;
+const TANK_DRAG = 2.6;
+const TANK_RADIUS = 58;
+const TANK_MAX_HP = 650;
+const TANK_AMMO = 24;
+const TANK_FIRE_COOLDOWN = 2.2;
+const TANK_SHELL_SPEED = 1350;
+const TANK_SHELL_DAMAGE = 145;
+const TANK_SHELL_BLAST_RADIUS = 120;
+const TANK_SHELL_MAX_AGE = 3.8;
+
+// Military Gun-Truck constants (2 per side — fast wheeled flanker + roof MG)
+const TRUCK_MAX_SPEED = 220;
+const TRUCK_MAX_ACCEL = 350;
+const TRUCK_DRAG = 2.2;
+const TRUCK_RADIUS = 44;
+const TRUCK_MAX_HP = 280;
+const TRUCK_AMMO = 60;
+const TRUCK_RESERVE_AMMO = 120;
+const TRUCK_FIRE_COOLDOWN = 0.22;
+const TRUCK_MG_DAMAGE = 18;
+const TRUCK_MG_SPEED = 1180;
 
 // Suicide Drone (FPV loitering munition) constants — full 3D flight!
 const DRONE_ALTITUDE = 54; // default cruise altitude (flies over walls & crates)
@@ -101,7 +134,7 @@ const FIRE_COOLDOWN = 0.28;
 const TX_ENERGY_COST = 1;
 const BULLET_SPEED = 1100;
 const BULLET_DAMAGE = 15;
-const BULLET_MAX_AGE = 3.2; // up to ~3520u max travel range
+const BULLET_MAX_AGE = 4.6; // carries across the 2x combined-arms battlefield
 const BASE_AIM_SPREAD_RAD = 0.024; // ~1.4 deg natural rifle dispersion (accuracy degrades naturally with distance)
 const MOVE_AIM_SPREAD_RAD = 0.036; // extra spread while moving
 const SPRINT_AIM_SPREAD_RAD = 0.075; // heavy spread while sprinting
@@ -510,7 +543,7 @@ export function createCompoundStructures(
 
         const angle = rng() * Math.PI * 2;
         const r =
-          spec.minRadius + Math.sqrt(rng()) * (spec.maxRadius - spec.minRadius);
+          (spec.minRadius + Math.sqrt(rng()) * (spec.maxRadius - spec.minRadius)) * 2;
         const cx = Math.cos(angle) * r;
         const cy = Math.sin(angle) * r;
         const bx = -cx;
@@ -917,18 +950,18 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
   const prefix = team === "blue" ? "B" : "R";
 
-  // 15 ground combatants arranged in 3 tactical fireteams (Center, North flank, South flank)
+  // 15 ground combatants arranged in 3 tactical fireteams (Center, North flank, South flank) on 2x map
   const fireteamCenters: Vec2[] = [
-    [sign * 1650, 0],
-    [sign * 1500, -520],
-    [sign * 1500, 520],
+    [sign * 3300, 0],
+    [sign * 3000, -1040],
+    [sign * 3000, 1040],
   ];
   const localSquad: Vec2[] = [
     [0, 0],
-    [-40 * sign, -110],
-    [-40 * sign, 110],
-    [40 * sign, -60],
-    [40 * sign, 60],
+    [-55 * sign, -135],
+    [-55 * sign, 135],
+    [55 * sign, -75],
+    [55 * sign, 75],
   ];
   const combatantPositions: Vec2[] = [];
   for (const [fx, fy] of fireteamCenters) {
@@ -940,15 +973,16 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
   // 9 aerial FPV suicide drones in 3 flights hovering behind/flanking the fireteams
   const dronePositions: Vec2[] = [];
   for (const [fx, fy] of fireteamCenters) {
-    for (const dy of [-145, 0, 145]) {
-      dronePositions.push([fx - 105 * sign, fy + dy]);
+    for (const dy of [-175, 0, 175]) {
+      dronePositions.push([fx - 135 * sign, fy + dy]);
     }
   }
 
   const combatants: ShipState[] = combatantPositions.map((pos, index) => {
+    const isAtSpecialist = index % 5 === 0; // 1 in 5 soldiers carries an anti-tank rocket launcher
     return {
       id: `${team}-c${index + 1}`,
-      name: `${prefix}-${index + 1}`,
+      name: isAtSpecialist ? `${prefix}-${index + 1} AT` : `${prefix}-${index + 1}`,
       index,
       team,
       role: "combatant",
@@ -978,6 +1012,8 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       crouching: false,
       grenades: GRENADES_PER_COMBATANT,
       grenadeCooldown: 0,
+      rockets: isAtSpecialist ? ROCKETS_PER_AT_SOLDIER : 0,
+      rocketCooldown: 0,
       cooldown: 0.2 + index * 0.05,
       alive: true,
       radius: INFANTRY_RADIUS,
@@ -1029,6 +1065,8 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       crouching: false,
       grenades: 0,
       grenadeCooldown: 0,
+      rockets: 0,
+      rocketCooldown: 0,
       cooldown: 0,
       alive: true,
       radius: DRONE_RADIUS,
@@ -1047,7 +1085,118 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     };
   });
 
-  return [...combatants, ...drones];
+  // 1 Main Battle Tank per side (center staging behind center fireteam)
+  const tankPos: Vec2 = [sign * 3560, 0];
+  const tanks: ShipState[] = [
+    {
+      id: `${team}-t1`,
+      name: `${prefix}-TANK`,
+      index: COMBATANTS_PER_TEAM + DRONES_PER_TEAM,
+      team,
+      role: "tank",
+      altitude: 0,
+      floor: 0,
+      buildingId: null,
+      stairCooldown: 0,
+      pos: tankPos,
+      vel: [0, 0],
+      vz: 0,
+      heading: [-sign, 0],
+      thrust: [0, 0],
+      climbThrust: 0,
+      targetAltitude: null,
+      hp: TANK_MAX_HP,
+      maxHp: TANK_MAX_HP,
+      energy: UNIT_MAX_ENERGY,
+      maxEnergy: UNIT_MAX_ENERGY,
+      ammo: TANK_AMMO,
+      maxAmmo: TANK_AMMO,
+      reserveAmmo: 0,
+      reloadTimer: 0,
+      stamina: 0,
+      maxStamina: 0,
+      sprinting: false,
+      sprintExhausted: false,
+      crouching: false,
+      grenades: 0,
+      grenadeCooldown: 0,
+      rockets: 0,
+      rocketCooldown: 0,
+      cooldown: 0.4,
+      alive: true,
+      radius: TANK_RADIUS,
+      memory: {},
+      trail: [tankPos],
+      lastError: null,
+      lastSensorEnemies: 0,
+      lastInboxCount: 0,
+      lastTxChannel: null,
+      kills: 0,
+      damageDealt: 0,
+      shotsFired: 0,
+      shotsHit: 0,
+      grenadesThrown: 0,
+      transmissionsSent: 0,
+    },
+  ];
+
+  // 2 Military Gun-Trucks per side (North & South flank support)
+  const truckPositions: Vec2[] = [
+    [sign * 3260, -760],
+    [sign * 3260, 760],
+  ];
+  const trucks: ShipState[] = truckPositions.map((pos, i) => ({
+    id: `${team}-v${i + 1}`,
+    name: `${prefix}-TRK${i + 1}`,
+    index: COMBATANTS_PER_TEAM + DRONES_PER_TEAM + TANKS_PER_TEAM + i,
+    team,
+    role: "truck",
+    altitude: 0,
+    floor: 0,
+    buildingId: null,
+    stairCooldown: 0,
+    pos,
+    vel: [0, 0],
+    vz: 0,
+    heading: [-sign, 0],
+    thrust: [0, 0],
+    climbThrust: 0,
+    targetAltitude: null,
+    hp: TRUCK_MAX_HP,
+    maxHp: TRUCK_MAX_HP,
+    energy: UNIT_MAX_ENERGY,
+    maxEnergy: UNIT_MAX_ENERGY,
+    ammo: TRUCK_AMMO,
+    maxAmmo: TRUCK_AMMO,
+    reserveAmmo: TRUCK_RESERVE_AMMO,
+    reloadTimer: 0,
+    stamina: 0,
+    maxStamina: 0,
+    sprinting: false,
+    sprintExhausted: false,
+    crouching: false,
+    grenades: 0,
+    grenadeCooldown: 0,
+    rockets: 0,
+    rocketCooldown: 0,
+    cooldown: 0.25 + i * 0.1,
+    alive: true,
+    radius: TRUCK_RADIUS,
+    memory: {},
+    trail: [pos],
+    lastError: null,
+    lastSensorEnemies: 0,
+    lastInboxCount: 0,
+    lastTxChannel: null,
+    kills: 0,
+    damageDealt: 0,
+    shotsFired: 0,
+    shotsHit: 0,
+    grenadesThrown: 0,
+    transmissionsSent: 0,
+  }));
+
+  return [...combatants, ...drones, ...tanks, ...trucks];
 }
 
 export class BattleSimulation {
@@ -1213,7 +1362,8 @@ export class BattleSimulation {
       if (d <= DRONE_BLAST_RADIUS) {
         if (this.isBlastBlocked(drone.pos, drone.altitude, target)) continue;
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
-        const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff);
+        const armorMult = target.role === "tank" ? 0.65 : 1.0;
+        const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         drone.damageDealt += dmg;
         drone.shotsHit += 1;
@@ -1251,7 +1401,61 @@ export class BattleSimulation {
       if (d3d <= GRENADE_BLAST_RADIUS) {
         if (this.isBlastBlocked(g.pos, g.altitude + 6, target)) continue;
         const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
-        const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff);
+        const armorMult =
+          target.role === "tank" ? 0.35 : target.role === "truck" ? 0.65 : 1.0;
+        const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff * armorMult);
+        target.hp = Math.max(0, target.hp - dmg);
+        this.lastActionSec = this.elapsed;
+        this.lastDamageSec = this.elapsed;
+        if (owner) {
+          owner.damageDealt += dmg;
+          owner.shotsHit += 1;
+        }
+        if (target.hp <= 0) {
+          target.alive = false;
+          if (owner) owner.kills += 1;
+        }
+      }
+    }
+  }
+
+  private detonateExplosiveProjectile(
+    p: ProjectileState,
+    hitPos: Vec2,
+    hitAlt: number,
+  ): void {
+    const blastR = p.blastRadius ?? 110;
+    const baseDmg = p.damage ?? 150;
+    this.explosions.push({
+      id: `${p.kind ?? "blast"}-${this.nextId++}`,
+      pos: [hitPos[0], hitPos[1]],
+      altitude: Math.max(8, hitAlt),
+      team: p.team,
+      age: 0,
+      maxAge: 0.78,
+      scale: blastR,
+      isBlast: true,
+    });
+
+    const owner = this.ships.find((s) => s.id === p.ownerId);
+    for (const target of this.ships) {
+      if (!target.alive || target.team === p.team) continue;
+      const d2d = Math.hypot(
+        target.pos[0] - hitPos[0],
+        target.pos[1] - hitPos[1],
+      );
+      const targetCenterAlt =
+        target.role === "drone"
+          ? target.altitude
+          : target.role === "tank" || target.role === "truck"
+            ? target.altitude + 24
+            : target.altitude + 16;
+      const dz = Math.abs(targetCenterAlt - hitAlt);
+      const d3d = Math.hypot(Math.max(0, d2d - target.radius * 0.6), dz * 1.1);
+      if (d3d <= blastR) {
+        if (this.isBlastBlocked(hitPos, hitAlt + 4, target)) continue;
+        const falloff = 1 - (d3d / blastR) * 0.55;
+        const dmg = Math.round(baseDmg * falloff);
         target.hp = Math.max(0, target.hp - dmg);
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
@@ -1306,17 +1510,21 @@ export class BattleSimulation {
       }
 
       const isDrone = unit.role === "drone";
+      const isTank = unit.role === "tank";
+      const isTruck = unit.role === "truck";
+      const isVehicle = isTank || isTruck;
+      const isCombatant = unit.role === "combatant";
       const isMovingIntent = vecLen(unit.thrust) > 0.1;
-      const isCrouching = !isDrone && unit.crouching;
+      const isCrouching = isCombatant && unit.crouching;
       const activelySprinting =
-        !isDrone &&
+        isCombatant &&
         !isCrouching &&
         unit.sprinting &&
         !unit.sprintExhausted &&
         isMovingIntent &&
         unit.stamina > 0;
 
-      if (!isDrone) {
+      if (isCombatant) {
         if (activelySprinting) {
           unit.stamina = Math.max(0, unit.stamina - STAMINA_DRAIN_RATE * dt);
           if (unit.stamina <= 0) {
@@ -1345,19 +1553,34 @@ export class BattleSimulation {
 
       const maxAccel = isDrone
         ? DRONE_MAX_ACCEL
-        : INFANTRY_MAX_ACCEL * accelMult;
+        : isTank
+          ? TANK_MAX_ACCEL
+          : isTruck
+            ? TRUCK_MAX_ACCEL
+            : INFANTRY_MAX_ACCEL * accelMult;
       const maxSpeed = isDrone
         ? DRONE_MAX_SPEED
-        : INFANTRY_MAX_SPEED * speedMult;
-      const drag = isDrone ? DRONE_DRAG : INFANTRY_DRAG;
+        : isTank
+          ? TANK_MAX_SPEED
+          : isTruck
+            ? TRUCK_MAX_SPEED
+            : INFANTRY_MAX_SPEED * speedMult;
+      const drag = isDrone
+        ? DRONE_DRAG
+        : isTank
+          ? TANK_DRAG
+          : isTruck
+            ? TRUCK_DRAG
+            : INFANTRY_DRAG;
 
       unit.cooldown = Math.max(0, unit.cooldown - dt);
       unit.stairCooldown = Math.max(0, unit.stairCooldown - dt);
       unit.grenadeCooldown = Math.max(0, unit.grenadeCooldown - dt);
+      unit.rocketCooldown = Math.max(0, unit.rocketCooldown - dt);
       unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
 
-      // Magazine reload timer for combatants
-      if (!isDrone) {
+      // Magazine reload timer for combatants & gun-trucks
+      if (isCombatant || isTruck) {
         if (unit.reloadTimer > 0) {
           unit.reloadTimer = Math.max(0, unit.reloadTimer - dt);
           if (unit.reloadTimer === 0 && unit.reserveAmmo > 0) {
@@ -1434,7 +1657,15 @@ export class BattleSimulation {
       for (const st of this.structures) {
         const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
-          if (isDrone) {
+          if (isVehicle) {
+            // Tanks & trucks cannot enter buildings; treat building footprint as solid
+            resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
+              cx: st.pos[0],
+              cy: st.pos[1],
+              w: st.w,
+              h: st.h,
+            });
+          } else if (isDrone) {
             const floors = st.floors ?? 1;
             const fh = st.floorHeight ?? FLOOR_HEIGHT;
             const enclosedTop =
@@ -1465,7 +1696,11 @@ export class BattleSimulation {
       }
 
       // Track current building & smoothly follow ground terrain or building floor elevation
-      if (!isDrone) {
+      if (isVehicle) {
+        unit.buildingId = null;
+        unit.floor = 0;
+        unit.altitude = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+      } else if (!isDrone) {
         let insideBuilding: ArenaStructure | null = null;
         for (const st of this.structures) {
           if (st.kind === "building" && pointInsideRect(unit.pos[0], unit.pos[1], st, 0)) {
@@ -1530,7 +1765,66 @@ export class BattleSimulation {
       }
     }
 
-    // 2. Update rifle tracer rounds & 3D hit detection
+    // 1b. Unit-to-unit solid separation collision so characters & vehicles never stack on top of each other
+    const aliveForSep = this.ships.filter((s) => s.alive);
+    const getUnitMass = (u: ShipState): number =>
+      u.role === "tank" ? 12 : u.role === "truck" ? 5 : 1;
+
+    for (let i = 0; i < aliveForSep.length; i++) {
+      const a = aliveForSep[i];
+      for (let j = i + 1; j < aliveForSep.length; j++) {
+        const b = aliveForSep[j];
+        // Drones only collide with drones (and ground units with ground units) within vertical overlap
+        const aAir = a.role === "drone";
+        const bAir = b.role === "drone";
+        if (aAir !== bAir) continue;
+        const vertTol = aAir ? 24 : 34;
+        if (Math.abs(a.altitude - b.altitude) >= vertTol) continue;
+
+        const minDist = a.radius + b.radius + 2;
+        let dx = b.pos[0] - a.pos[0];
+        let dy = b.pos[1] - a.pos[1];
+        let distSq = dx * dx + dy * dy;
+        if (distSq >= minDist * minDist) continue;
+
+        let nx = 1;
+        let ny = 0;
+        let dist = 0;
+        if (distSq > 1e-5) {
+          dist = Math.sqrt(distSq);
+          nx = dx / dist;
+          ny = dy / dist;
+        } else {
+          const fallbackAng = (a.index * 1.7 + b.index * 2.3) % (Math.PI * 2);
+          nx = Math.cos(fallbackAng);
+          ny = Math.sin(fallbackAng);
+        }
+
+        const overlap = minDist - dist;
+        const invMa = 1 / getUnitMass(a);
+        const invMb = 1 / getUnitMass(b);
+        const invSum = invMa + invMb;
+        const pushA = overlap * (invMa / invSum);
+        const pushB = overlap * (invMb / invSum);
+
+        a.pos[0] -= nx * pushA;
+        a.pos[1] -= ny * pushA;
+        b.pos[0] += nx * pushB;
+        b.pos[1] += ny * pushB;
+
+        // Re-clamp inside arena perimeter
+        for (const u of [a, b]) {
+          const r = vecLen(u.pos);
+          const maxR = ARENA_RADIUS - u.radius;
+          if (r > maxR) {
+            u.pos[0] = (u.pos[0] / r) * maxR;
+            u.pos[1] = (u.pos[1] / r) * maxR;
+          }
+        }
+      }
+    }
+
+    // 2. Update rifle tracer rounds, AT rockets & 120mm tank shells + 3D hit detection
     const survivingProjectiles: ProjectileState[] = [];
     for (const p of this.projectiles) {
       p.age += dt;
@@ -1547,15 +1841,19 @@ export class BattleSimulation {
         continue;
       }
       if (p.altitude < terrainZ) {
-        this.explosions.push({
-          id: `exp-${this.nextId++}`,
-          pos: [p.pos[0], p.pos[1]],
-          altitude: terrainZ + 4,
-          team: p.team,
-          age: 0,
-          maxAge: 0.14,
-          scale: 10,
-        });
+        if (p.kind === "rocket" || p.kind === "shell") {
+          this.detonateExplosiveProjectile(p, p.pos, terrainZ + 6);
+        } else {
+          this.explosions.push({
+            id: `exp-${this.nextId++}`,
+            pos: [p.pos[0], p.pos[1]],
+            altitude: terrainZ + 4,
+            team: p.team,
+            age: 0,
+            maxAge: 0.14,
+            scale: 10,
+          });
+        }
         continue;
       }
 
@@ -1563,15 +1861,19 @@ export class BattleSimulation {
       for (const st of this.structures) {
         if (segmentBlockedByStructure3D(prevPos, prevAlt, p.pos, p.altitude, st)) {
           blocked = true;
-          this.explosions.push({
-            id: `exp-${this.nextId++}`,
-            pos: [p.pos[0], p.pos[1]],
-            altitude: Math.max(8, p.altitude),
-            team: p.team,
-            age: 0,
-            maxAge: 0.16,
-            scale: 12,
-          });
+          if (p.kind === "rocket" || p.kind === "shell") {
+            this.detonateExplosiveProjectile(p, p.pos, Math.max(8, p.altitude));
+          } else {
+            this.explosions.push({
+              id: `exp-${this.nextId++}`,
+              pos: [p.pos[0], p.pos[1]],
+              altitude: Math.max(8, p.altitude),
+              team: p.team,
+              age: 0,
+              maxAge: 0.16,
+              scale: 12,
+            });
+          }
           break;
         }
       }
@@ -1584,32 +1886,48 @@ export class BattleSimulation {
         const unitCenterAlt =
           unit.role === "drone"
             ? unit.altitude
-            : unit.altitude + (unit.crouching ? 12 : 18);
+            : unit.role === "tank" || unit.role === "truck"
+              ? unit.altitude + 24
+              : unit.altitude + (unit.crouching ? 12 : 18);
         const verticalTol =
-          unit.role === "drone" ? 28 : unit.crouching ? 18 : 24;
+          unit.role === "drone"
+            ? 28
+            : unit.role === "tank" || unit.role === "truck"
+              ? 36
+              : unit.crouching
+                ? 18
+                : 24;
         if (d <= unit.radius + 7 && Math.abs(p.altitude - unitCenterAlt) <= verticalTol) {
           hit = true;
-          unit.hp = Math.max(0, unit.hp - BULLET_DAMAGE);
-          this.lastActionSec = this.elapsed;
-          this.lastDamageSec = this.elapsed;
-          const owner = this.ships.find((s) => s.id === p.ownerId);
-          if (owner) {
-            owner.shotsHit += 1;
-            owner.damageDealt += BULLET_DAMAGE;
-          }
-          this.explosions.push({
-            id: `exp-${this.nextId++}`,
-            pos: [p.pos[0], p.pos[1]],
-            altitude: unitCenterAlt,
-            team: p.team,
-            age: 0,
-            maxAge: unit.hp <= 0 ? 0.65 : 0.22,
-            scale: unit.hp <= 0 ? 44 : 15,
-          });
+          if (p.kind === "rocket" || p.kind === "shell") {
+            this.detonateExplosiveProjectile(p, p.pos, unitCenterAlt);
+          } else {
+            const rawDmg = p.damage ?? BULLET_DAMAGE;
+            const armorMult =
+              unit.role === "tank" ? 0.2 : unit.role === "truck" ? 0.45 : 1.0;
+            const dmg = Math.max(1, Math.round(rawDmg * armorMult));
+            unit.hp = Math.max(0, unit.hp - dmg);
+            this.lastActionSec = this.elapsed;
+            this.lastDamageSec = this.elapsed;
+            const owner = this.ships.find((s) => s.id === p.ownerId);
+            if (owner) {
+              owner.shotsHit += 1;
+              owner.damageDealt += dmg;
+            }
+            this.explosions.push({
+              id: `exp-${this.nextId++}`,
+              pos: [p.pos[0], p.pos[1]],
+              altitude: unitCenterAlt,
+              team: p.team,
+              age: 0,
+              maxAge: unit.hp <= 0 ? 0.65 : 0.22,
+              scale: unit.hp <= 0 ? 44 : 15,
+            });
 
-          if (unit.hp <= 0) {
-            unit.alive = false;
-            if (owner) owner.kills += 1;
+            if (unit.hp <= 0) {
+              unit.alive = false;
+              if (owner) owner.kills += 1;
+            }
           }
           break;
         }
@@ -1738,7 +2056,8 @@ export class BattleSimulation {
           u.role === "drone" ||
           u.ammo > 0 ||
           u.reserveAmmo > 0 ||
-          u.grenades > 0,
+          u.grenades > 0 ||
+          u.rockets > 0,
       );
 
     const noActionStalemate =
@@ -1792,10 +2111,15 @@ export class BattleSimulation {
           if (!script) return;
 
           const isDrone = unit.role === "drone";
+          const isTank = unit.role === "tank";
+          const isTruck = unit.role === "truck";
+          const isCombatant = unit.role === "combatant";
           const unitEyeAlt = isDrone
             ? unit.altitude
-            : unit.altitude +
-              (unit.crouching ? INFANTRY_CROUCH_EYE_HEIGHT : INFANTRY_EYE_HEIGHT);
+            : isTank || isTruck
+              ? unit.altitude + 34
+              : unit.altitude +
+                (unit.crouching ? INFANTRY_CROUCH_EYE_HEIGHT : INFANTRY_EYE_HEIGHT);
 
           const enemies: Array<Record<string, unknown>> = [];
           const allies: Array<Record<string, unknown>> = [];
@@ -1811,10 +2135,12 @@ export class BattleSimulation {
             const otherEyeAlt =
               other.role === "drone"
                 ? other.altitude
-                : other.altitude +
-                  (other.crouching
-                    ? INFANTRY_CROUCH_EYE_HEIGHT
-                    : INFANTRY_EYE_HEIGHT);
+                : other.role === "tank" || other.role === "truck"
+                  ? other.altitude + 30
+                  : other.altitude +
+                    (other.crouching
+                      ? INFANTRY_CROUCH_EYE_HEIGHT
+                      : INFANTRY_EYE_HEIGHT);
 
             const occluded =
               segmentBlockedByTerrain(
@@ -1980,6 +2306,9 @@ export class BattleSimulation {
               crouching: unit.crouching,
               grenades: unit.grenades,
               grenadeCooldown: Math.round(unit.grenadeCooldown * 100) / 100,
+              rockets: unit.rockets,
+              rocketCooldown: Math.round(unit.rocketCooldown * 100) / 100,
+              hasRocketLauncher: unit.role === "combatant" && unit.index % 5 === 0,
               cooldown: unit.cooldown,
               radius: unit.radius,
               arenaRadius: ARENA_RADIUS,
@@ -2049,7 +2378,7 @@ export class BattleSimulation {
             }
           }
 
-          if (!isDrone) {
+          if (isCombatant) {
             unit.crouching = cmd.crouch === true;
             unit.sprinting =
               !unit.crouching &&
@@ -2063,7 +2392,7 @@ export class BattleSimulation {
           }
 
           // Floor traversal on building stairwells (combatants only)
-          if (!isDrone && unit.buildingId && unit.stairCooldown <= 0) {
+          if (isCombatant && unit.buildingId && unit.stairCooldown <= 0) {
             const building = this.structures.find(
               (s) => s.id === unit.buildingId && s.kind === "building",
             );
@@ -2105,9 +2434,9 @@ export class BattleSimulation {
             return;
           }
 
-          // Tactical reload command for combatants
+          // Tactical reload command for combatants & gun-trucks
           if (
-            !isDrone &&
+            (isCombatant || isTruck) &&
             cmd.reload === true &&
             unit.reloadTimer <= 0 &&
             unit.ammo < unit.maxAmmo &&
@@ -2116,9 +2445,84 @@ export class BattleSimulation {
             unit.reloadTimer = RELOAD_DURATION;
           }
 
+          // Anti-Tank Rocket Launcher (1 in 5 combatants)
+          if (
+            isCombatant &&
+            cmd.rocket &&
+            unit.rockets > 0 &&
+            unit.rocketCooldown <= 0
+          ) {
+            let rDir: Vec2 = unit.heading;
+            let rTargetAlt: number | null = null;
+            if (typeof cmd.rocket === "object" && cmd.rocket !== null && !Array.isArray(cmd.rocket)) {
+              const rObj = cmd.rocket as Record<string, unknown>;
+              const rAim = sanitizeVec2(rObj.aim);
+              const rTarget = sanitizeVec2(rObj.target);
+              if (rAim && vecLen(rAim) > 0.001) {
+                rDir = vecNorm(rAim);
+              } else if (rTarget) {
+                const dx = rTarget[0] - unit.pos[0];
+                const dy = rTarget[1] - unit.pos[1];
+                if (Math.hypot(dx, dy) > 10) rDir = vecNorm([dx, dy]);
+              }
+              if (typeof rObj.targetAltitude === "number" && Number.isFinite(rObj.targetAltitude)) {
+                rTargetAlt = rObj.targetAltitude;
+              } else if (typeof rObj.altitude === "number" && Number.isFinite(rObj.altitude)) {
+                rTargetAlt = rObj.altitude;
+              }
+            }
+            const rMuzzleAlt = unit.altitude + (unit.crouching ? 18 : 26);
+            let rVz = 0;
+            let bestRDist = Infinity;
+            let bestRAlt: number | null = null;
+            for (const other of livingUnits) {
+              if (other.team === unit.team) continue;
+              const dx = other.pos[0] - unit.pos[0];
+              const dy = other.pos[1] - unit.pos[1];
+              const d = Math.hypot(dx, dy);
+              if (d < 1 || d > SENSOR_RANGE * 1.2) continue;
+              const dot = (dx * rDir[0] + dy * rDir[1]) / d;
+              if (dot > 0.88 && d < bestRDist) {
+                bestRDist = d;
+                bestRAlt =
+                  other.role === "tank" || other.role === "truck"
+                    ? other.altitude + 24
+                    : other.altitude + 18;
+              }
+            }
+            const useAlt = rTargetAlt ?? bestRAlt;
+            if (useAlt !== null) {
+              const useDist = bestRDist < Infinity ? bestRDist : 400;
+              rVz = ((useAlt - rMuzzleAlt) / useDist) * ROCKET_SPEED;
+            }
+            unit.rockets -= 1;
+            unit.rocketCooldown = ROCKET_COOLDOWN;
+            unit.shotsFired += 1;
+            unit.heading = rDir;
+            this.lastActionSec = this.elapsed;
+
+            this.projectiles.push({
+              id: `rkt-${this.nextId++}`,
+              ownerId: unit.id,
+              team: unit.team,
+              kind: "rocket",
+              damage: ROCKET_DAMAGE,
+              blastRadius: ROCKET_BLAST_RADIUS,
+              pos: [
+                unit.pos[0] + rDir[0] * (unit.radius + 10),
+                unit.pos[1] + rDir[1] * (unit.radius + 10),
+              ],
+              vel: [rDir[0] * ROCKET_SPEED, rDir[1] * ROCKET_SPEED],
+              altitude: rMuzzleAlt,
+              vz: Math.max(-ROCKET_SPEED * 0.5, Math.min(ROCKET_SPEED * 0.5, rVz)),
+              age: 0,
+              maxAge: ROCKET_MAX_AGE,
+            });
+          }
+
           // Frag grenade throw for combatants
           if (
-            !isDrone &&
+            isCombatant &&
             cmd.grenade &&
             typeof cmd.grenade === "object" &&
             !Array.isArray(cmd.grenade) &&
@@ -2186,9 +2590,9 @@ export class BattleSimulation {
             }
           }
 
-          // Combatants fire rifles (limited magazine + reload)
+          // Combatants fire rifles, Tanks fire 120mm HE/AP shells, Trucks fire roof-mounted heavy MG
           if (
-            !isDrone &&
+            (isCombatant || isTank || isTruck) &&
             cmd.fire &&
             unit.ammo > 0 &&
             unit.reloadTimer <= 0 &&
@@ -2211,8 +2615,18 @@ export class BattleSimulation {
               }
             }
 
+            const projSpeed = isTank
+              ? TANK_SHELL_SPEED
+              : isTruck
+                ? TRUCK_MG_SPEED
+                : BULLET_SPEED;
+
             // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
-            const muzzleAlt = unit.altitude + (unit.crouching ? 14 : 22);
+            const muzzleAlt = isTank
+              ? unit.altitude + 42
+              : isTruck
+                ? unit.altitude + 48
+                : unit.altitude + (unit.crouching ? 14 : 22);
             let vz = 0;
             let bestDot = 0.88;
             let bestDist = Infinity;
@@ -2230,26 +2644,35 @@ export class BattleSimulation {
                 bestTargetAlt =
                   other.role === "drone"
                     ? other.altitude
-                    : other.altitude + (other.crouching ? 12 : 18);
+                    : other.role === "tank" || other.role === "truck"
+                      ? other.altitude + 24
+                      : other.altitude + (other.crouching ? 12 : 18);
               }
             }
             if (aimTargetAlt !== null) {
               const useDist = bestDist < Infinity ? bestDist : 350;
-              vz = ((aimTargetAlt - muzzleAlt) / useDist) * BULLET_SPEED;
+              vz = ((aimTargetAlt - muzzleAlt) / useDist) * projSpeed;
             } else if (bestTargetAlt !== null && bestDist < Infinity) {
-              vz = ((bestTargetAlt - muzzleAlt) / bestDist) * BULLET_SPEED;
+              vz = ((bestTargetAlt - muzzleAlt) / bestDist) * projSpeed;
             }
 
-            // Realistic angular dispersion (accuracy degrades naturally with distance & movement/sprinting; crouching tightens aim!)
-            const speedRatio = Math.min(1, vecLen(unit.vel) / INFANTRY_MAX_SPEED);
-            const rawSpread =
-              BASE_AIM_SPREAD_RAD +
-              speedRatio * MOVE_AIM_SPREAD_RAD +
-              (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
+            // Realistic angular dispersion
+            const maxRefSpd = isTank
+              ? TANK_MAX_SPEED
+              : isTruck
+                ? TRUCK_MAX_SPEED
+                : INFANTRY_MAX_SPEED;
+            const speedRatio = Math.min(1, vecLen(unit.vel) / maxRefSpd);
+            const rawSpread = isTank
+              ? 0.012 + speedRatio * 0.018
+              : isTruck
+                ? 0.028 + speedRatio * 0.032
+                : BASE_AIM_SPREAD_RAD +
+                  speedRatio * MOVE_AIM_SPREAD_RAD +
+                  (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
             const spreadRad = unit.crouching
               ? rawSpread * CROUCH_AIM_SPREAD_MULT
               : rawSpread;
-            // Triangular distribution (sum of two uniforms) clusters shots realistically around aim center
             const angleOffset = (Math.random() + Math.random() - 1) * spreadRad;
             const cosA = Math.cos(angleOffset);
             const sinA = Math.sin(angleOffset);
@@ -2257,34 +2680,45 @@ export class BattleSimulation {
               aimDir[0] * cosA - aimDir[1] * sinA,
               aimDir[0] * sinA + aimDir[1] * cosA,
             ];
-            const pitchJitter = (Math.random() + Math.random() - 1) * spreadRad * 0.45 * BULLET_SPEED;
+            const pitchJitter = (Math.random() + Math.random() - 1) * spreadRad * 0.45 * projSpeed;
 
             unit.ammo -= 1;
             if (unit.ammo === 0 && unit.reserveAmmo > 0) {
               unit.reloadTimer = RELOAD_DURATION;
             }
             unit.energy -= FIRE_ENERGY_COST;
-            unit.cooldown = FIRE_COOLDOWN;
+            unit.cooldown = isTank
+              ? TANK_FIRE_COOLDOWN
+              : isTruck
+                ? TRUCK_FIRE_COOLDOWN
+                : FIRE_COOLDOWN;
             unit.shotsFired += 1;
             unit.heading = aimDir;
             this.lastActionSec = this.elapsed;
 
             this.projectiles.push({
-              id: `proj-${this.nextId++}`,
+              id: `${isTank ? "shl" : "proj"}-${this.nextId++}`,
               ownerId: unit.id,
               team: unit.team,
+              kind: isTank ? "shell" : "bullet",
+              damage: isTank
+                ? TANK_SHELL_DAMAGE
+                : isTruck
+                  ? TRUCK_MG_DAMAGE
+                  : BULLET_DAMAGE,
+              blastRadius: isTank ? TANK_SHELL_BLAST_RADIUS : undefined,
               pos: [
-                unit.pos[0] + shotDir[0] * (unit.radius + 5),
-                unit.pos[1] + shotDir[1] * (unit.radius + 5),
+                unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 24 : 8)),
+                unit.pos[1] + shotDir[1] * (unit.radius + (isTank ? 24 : 8)),
               ],
-              vel: [shotDir[0] * BULLET_SPEED, shotDir[1] * BULLET_SPEED],
+              vel: [shotDir[0] * projSpeed, shotDir[1] * projSpeed],
               altitude: muzzleAlt,
               vz: Math.max(
-                -BULLET_SPEED * 0.65,
-                Math.min(BULLET_SPEED * 0.65, vz + pitchJitter),
+                -projSpeed * 0.65,
+                Math.min(projSpeed * 0.65, vz + pitchJitter),
               ),
               age: 0,
-              maxAge: BULLET_MAX_AGE,
+              maxAge: isTank ? TANK_SHELL_MAX_AGE : BULLET_MAX_AGE,
             });
           }
 
@@ -2347,6 +2781,8 @@ export class BattleSimulation {
         (s) => s.alive && s.role === "combatant",
       ).length,
       dronesAlive: teamUnits.filter((s) => s.alive && s.role === "drone").length,
+      tanksAlive: teamUnits.filter((s) => s.alive && s.role === "tank").length,
+      trucksAlive: teamUnits.filter((s) => s.alive && s.role === "truck").length,
       total: teamUnits.length,
       totalHp: Math.round(teamUnits.reduce((acc, s) => acc + s.hp, 0)),
       damageDealt: Math.round(

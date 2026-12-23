@@ -37,6 +37,7 @@ function createCombatantMesh(
   teamHex: number,
   helmetHex: number,
   isDark: boolean,
+  hasRocketLauncher = false,
 ): CombatantRig {
   const group = new THREE.Group();
   const isBlue = teamHex === 0x38bdf8;
@@ -328,6 +329,41 @@ function createCombatantMesh(
   antenna.position.set(-4.2, 29.5, -3.8);
   antenna.rotation.z = 0.08;
   group.add(antenna);
+
+  // Slung Anti-Tank Rocket Launcher (AT4 / RPG) for 1-in-5 AT specialists
+  if (hasRocketLauncher) {
+    const atTubeMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5338,
+      roughness: 0.72,
+      metalness: 0.22,
+    });
+    const atGroup = new THREE.Group();
+    atGroup.position.set(1.2, 22.5, -7.2);
+    atGroup.rotation.z = -0.58;
+
+    const tube = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.55, 1.55, 22, 8),
+      atTubeMat,
+    );
+    tube.castShadow = true;
+    atGroup.add(tube);
+
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.3, 1.5, 3.6, 8),
+      vestMat,
+    );
+    cone.position.y = -11.5;
+    atGroup.add(cone);
+
+    const warheadCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.75, 1.75, 2.2, 8),
+      teamMat,
+    );
+    warheadCap.position.y = 10.6;
+    atGroup.add(warheadCap);
+
+    group.add(atGroup);
+  }
 
   // Neck + tactical neck gaiter / balaclava
   const neck = new THREE.Mesh(
@@ -1043,7 +1079,7 @@ function buildTerrainMesh(
   terrainTex: THREE.CanvasTexture,
 ): THREE.Mesh {
   const visual = getMapVisualTheme(mapId);
-  const segs = 84;
+  const segs = 112;
   const size = ARENA_RADIUS * 2.08;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
@@ -2491,46 +2527,10 @@ function buildStreetscape(
     obj.rotation.z = Math.atan2(hFront - hBack, halfLen * 2);
   };
 
-  // Place 4 Main Battle Tanks at cardinal/diagonal staging points along the perimeter ring road
-  const tankAngles = [0.42, Math.PI - 0.42, Math.PI + 0.42, -0.42];
-  for (let i = 0; i < tankAngles.length; i++) {
-    const a = tankAngles[i] + (rand() - 0.5) * 0.12;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    const tx = ca * (rOuter - 34);
-    const tz = sa * (rOuter - 34);
-    if (pointNearAnyStructure(tx, tz, structures, 85)) continue;
-    const hullYaw = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0.15 : -0.15);
-    const tank = createTankMesh(mats, i % 2 === 0 ? 0.45 : -0.45);
-    alignVehicleToSlope(tank, tx, tz, hullYaw, 68);
-    group.add(tank);
-    placedProps.push([tx, tz, 98]);
-  }
-
-  // Place 6 Military 6x6 Cargo Trucks along perimeter staging bays & outer approaches
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.28 + rand() * 0.1;
-    const ca = Math.cos(a);
-    const sa = Math.sin(a);
-    if (Math.abs(ca * ringMidR) < roadHalfW + 100 || Math.abs(sa * ringMidR) < roadHalfW + 100) {
-      continue;
-    }
-    const laneR = i % 2 === 0 ? rOuter - 32 : rInner + 34;
-    const vx = ca * laneR;
-    const vz = sa * laneR;
-    if (pointNearAnyStructure(vx, vz, structures, 80) || tooCloseToProp(vx, vz, 95)) {
-      continue;
-    }
-    const truck = createMilitaryTruckMesh(mats);
-    const rotY = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
-    alignVehicleToSlope(truck, vx, vz, rotY, 68);
-    group.add(truck);
-    placedProps.push([vx, vz, 92]);
-  }
-
-  // Place parked civilian Cars, SUVs, Vans & Cargo Trucks along the ring road
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2 + 0.08 + rand() * 0.14;
+  // Place parked civilian Cars, SUVs & Vans along the perimeter ring road (live tanks & military trucks are brain-controlled!)
+  const civilianKinds: VehicleKind[] = ["sedan", "suv", "sedan", "van"];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.08 + rand() * 0.14;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
     if (Math.abs(ca * ringMidR) < roadHalfW + 90 || Math.abs(sa * ringMidR) < roadHalfW + 90) {
@@ -2542,7 +2542,7 @@ function buildStreetscape(
     if (pointNearAnyStructure(vx, vz, structures, 65) || tooCloseToProp(vx, vz, 85)) {
       continue;
     }
-    const kind = vehicleKinds[Math.floor(rand() * vehicleKinds.length)];
+    const kind = civilianKinds[Math.floor(rand() * civilianKinds.length)];
     const paintMat = mats.carPaintMats[Math.floor(rand() * mats.carPaintMats.length)];
     const car = createVehicleMesh(kind, paintMat, mats, 108, 50, 35);
     const rotY = Math.atan2(ca, -sa) + (i % 2 === 0 ? 0 : Math.PI);
@@ -3029,7 +3029,7 @@ export function Arena3D({
       42,
       container.clientWidth / Math.max(1, container.clientHeight),
       15,
-      24000,
+      36000,
     );
     scene.add(camera);
 
@@ -3048,13 +3048,13 @@ export function Arena3D({
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(0xffe7c2, 2.25);
-    sun.position.set(-2200, 2150, -1350);
+    sun.position.set(-4200, 4100, -2600);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
     sun.shadow.camera.near = 200;
-    sun.shadow.camera.far = 8500;
-    const dShadow = 2850;
+    sun.shadow.camera.far = 14500;
+    const dShadow = 5400;
     sun.shadow.camera.left = -dShadow;
     sun.shadow.camera.right = dShadow;
     sun.shadow.camera.top = dShadow;
@@ -3073,7 +3073,7 @@ export function Arena3D({
       roughness: 0.97,
     });
     const outerGround = new THREE.Mesh(
-      new THREE.RingGeometry(ARENA_RADIUS - 30, 14000, 96),
+      new THREE.RingGeometry(ARENA_RADIUS - 40, 22000, 96),
       outerGroundMat,
     );
     outerGround.rotation.x = -Math.PI / 2;
@@ -3508,8 +3508,14 @@ export function Arena3D({
 
     const tracerGeo = new THREE.CylinderGeometry(1.4, 1.4, 28, 6);
     tracerGeo.rotateX(Math.PI / 2);
+    const rocketGeo = new THREE.CylinderGeometry(2.8, 3.4, 40, 8);
+    rocketGeo.rotateX(Math.PI / 2);
+    const shellGeo = new THREE.CylinderGeometry(3.2, 3.2, 46, 8);
+    shellGeo.rotateX(Math.PI / 2);
     const blueTracerMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
     const redTracerMat = new THREE.MeshBasicMaterial({ color: 0xfca5a5 });
+    const rocketMat = new THREE.MeshBasicMaterial({ color: 0xff8c2b });
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
     const grenadeBodyGeo = new THREE.SphereGeometry(4.2, 10, 8);
     const grenadeBodyMat = new THREE.MeshStandardMaterial({
       color: 0x3f4f3a,
@@ -3523,8 +3529,8 @@ export function Arena3D({
 
     // Tilted 3D RTS camera on Earth + FPV camera state
     let yaw = 0.0;
-    let pitch = 0.88;
-    let radius = 4400;
+    let pitch = 0.86;
+    let radius = 7600;
     const target = new THREE.Vector3(0, 0, 0);
 
     // FPV state (free-look offsets + smooth chase vectors)
@@ -3617,7 +3623,7 @@ export function Arena3D({
 
         // Pinch to zoom
         if (prevPinchDist > 10 && dist > 10) {
-          radius = Math.max(550, Math.min(8400, radius * (prevPinchDist / dist)));
+          radius = Math.max(550, Math.min(15000, radius * (prevPinchDist / dist)));
         }
 
         // Two-finger twist rotates yaw
@@ -3656,8 +3662,8 @@ export function Arena3D({
         const sinY = Math.sin(yaw);
         target.x -= (dx * cosY + dy * sinY) * panScale;
         target.z -= (-dx * sinY + dy * cosY) * panScale;
-        target.x = Math.max(-2100, Math.min(2100, target.x));
-        target.z = Math.max(-2100, Math.min(2100, target.z));
+        target.x = Math.max(-4400, Math.min(4400, target.x));
+        target.z = Math.max(-4400, Math.min(4400, target.z));
       } else {
         yaw -= dx * 0.0055;
         pitch = Math.max(0.28, Math.min(1.45, pitch + dy * 0.005));
@@ -3723,7 +3729,7 @@ export function Arena3D({
         fpvFovZoom = Math.max(-24, Math.min(22, fpvFovZoom + e.deltaY * 0.02));
         return;
       }
-      radius = Math.max(550, Math.min(8400, radius + e.deltaY * 2.2));
+      radius = Math.max(550, Math.min(15000, radius + e.deltaY * 3.2));
       updateCamera();
     };
 
@@ -3737,8 +3743,8 @@ export function Arena3D({
         return;
       }
       yaw = 0;
-      pitch = 0.88;
-      radius = 4400;
+      pitch = 0.86;
+      radius = 7600;
       target.set(0, 0, 0);
       updateCamera();
     };
@@ -3784,8 +3790,50 @@ export function Arena3D({
         group = built.group;
         rotors = built.rotors;
         droneBeacon = built.beacon;
+      } else if (unit.role === "tank") {
+        group = createTankMesh(streetMats, 0);
+        group.rotation.order = "YXZ";
+        // Crisp team-colored IFF turret stripe & commander beacon so Blue vs Red tanks pop from RTS height
+        const iffMat = new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.38,
+          metalness: 0.25,
+        });
+        const iffStripe = new THREE.Mesh(new THREE.BoxGeometry(28, 3.5, 58), iffMat);
+        iffStripe.position.set(-14, 52.5, 0);
+        group.add(iffStripe);
+        const iffBeacon = new THREE.Mesh(
+          new THREE.SphereGeometry(5.5, 10, 8),
+          new THREE.MeshBasicMaterial({ color }),
+        );
+        iffBeacon.position.set(-6, 58, -11);
+        group.add(iffBeacon);
+      } else if (unit.role === "truck") {
+        group = createMilitaryTruckMesh(streetMats);
+        group.rotation.order = "YXZ";
+        // Team-colored IFF stripe across canopy roof & roof-mounted heavy MG
+        const iffMat = new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.4,
+          metalness: 0.2,
+        });
+        const iffBand = new THREE.Mesh(new THREE.BoxGeometry(22, 3.5, 56), iffMat);
+        iffBand.position.set(16, 56, 0);
+        group.add(iffBand);
+        const roofMg = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.5, 1.8, 34, 6),
+          streetMats.tankDarkMat,
+        );
+        roofMg.rotation.z = -Math.PI / 2;
+        roofMg.position.set(34, 59, 0);
+        group.add(roofMg);
       } else {
-        const rig = createCombatantMesh(color, helmetColor, isDark);
+        const rig = createCombatantMesh(
+          color,
+          helmetColor,
+          isDark,
+          unit.index % 5 === 0,
+        );
         group = rig.group;
         group.rotation.order = "YXZ";
         leftLeg = rig.leftLeg;
@@ -4044,6 +4092,16 @@ export function Arena3D({
               } else {
                 entry.corpseDecal.visible = false;
               }
+            } else if (unit.role === "tank" || unit.role === "truck") {
+              // Destroyed armored vehicle rests tilted on terrain with dark scorch decal
+              entry.group.visible = true;
+              const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
+              entry.group.position.set(unit.pos[0], groundZ + 0.5, unit.pos[1]);
+              const vYaw = Math.atan2(-unit.heading[1], unit.heading[0]);
+              entry.group.rotation.set(0.12, vYaw, -0.09);
+              entry.corpseDecal.visible = true;
+              entry.corpseDecal.scale.setScalar(unit.role === "tank" ? 4.2 : 3.2);
+              entry.corpseDecal.position.set(unit.pos[0], groundZ + 1.4, unit.pos[1]);
             } else if (unit.detonated) {
               // Suicide drone detonated its warhead — vaporized, no corpse left behind
               entry.group.visible = false;
@@ -4104,7 +4162,21 @@ export function Arena3D({
           );
           entry.group.rotation.y = Math.atan2(unit.heading[0], unit.heading[1]);
 
-          if (unit.role === "drone") {
+          if (unit.role === "tank" || unit.role === "truck") {
+            const hx = unit.heading[0];
+            const hz = unit.heading[1];
+            const vYaw = Math.atan2(-hz, hx);
+            const halfLen = unit.role === "tank" ? 64 : 62;
+            const hFront = sim.getGroundHeight(unit.pos[0] + hx * halfLen, unit.pos[1] + hz * halfLen);
+            const hBack = sim.getGroundHeight(unit.pos[0] - hx * halfLen, unit.pos[1] - hz * halfLen);
+            const slopePitch = Math.max(-0.35, Math.min(0.35, Math.atan2(hFront - hBack, halfLen * 2)));
+            entry.group.position.set(
+              unit.pos[0],
+              Math.max(y, (hFront + hBack) * 0.5) + 0.6,
+              unit.pos[1],
+            );
+            entry.group.rotation.set(0, vYaw, slopePitch);
+          } else if (unit.role === "drone") {
             entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.2;
             // Nose-down dive / nose-up climb pitch from vertical velocity & forward speed
             const horizSpeed = Math.hypot(unit.vel[0], unit.vel[1]);
@@ -4163,6 +4235,8 @@ export function Arena3D({
               : y + 1.8;
 
           if (isSelected) {
+            const ringScale = unit.role === "tank" ? 2.6 : unit.role === "truck" ? 2.1 : 1;
+            entry.selectRing.scale.setScalar(ringScale);
             entry.selectRing.position.set(unit.pos[0], markerY + 0.7, unit.pos[1]);
             sensorRing.visible = true;
             sensorRing.position.set(unit.pos[0], markerY + 0.9, unit.pos[1]);
@@ -4173,12 +4247,22 @@ export function Arena3D({
 
           if (showHp) {
             const hpPct = Math.max(0.02, unit.hp / unit.maxHp);
-            const barY = y + (unit.role === "drone" ? 18 : 44);
+            const barY =
+              y +
+              (unit.role === "drone"
+                ? 18
+                : unit.role === "tank"
+                  ? 76
+                  : unit.role === "truck"
+                    ? 78
+                    : 44);
+            const barScale = unit.role === "tank" ? 2.2 : unit.role === "truck" ? 1.7 : 1;
+            entry.hpBarBg.scale.set(barScale, barScale, 1);
             entry.hpBarBg.position.set(unit.pos[0], barY, unit.pos[1]);
             entry.hpBarBg.lookAt(camera.position);
 
             entry.hpBarFill.position.set(unit.pos[0], barY, unit.pos[1]);
-            entry.hpBarFill.scale.x = hpPct;
+            entry.hpBarFill.scale.set(hpPct * barScale, barScale, 1);
             entry.hpBarFill.lookAt(camera.position);
             (entry.hpBarFill.material as THREE.MeshBasicMaterial).color.setHex(
               hpPct > 0.45 ? 0x34d399 : 0xf43f5e,
@@ -4193,14 +4277,22 @@ export function Arena3D({
           }
         }
 
-        // Update 3D tracer bolts
+        // Update 3D tracer bolts, AT rockets & 120mm tank shells
         while (projGroup.children.length > 0) {
           projGroup.remove(projGroup.children[0]);
         }
         for (const p of sim.projectiles) {
+          const isRocket = p.kind === "rocket";
+          const isShell = p.kind === "shell";
           const m = new THREE.Mesh(
-            tracerGeo,
-            p.team === "blue" ? blueTracerMat : redTracerMat,
+            isShell ? shellGeo : isRocket ? rocketGeo : tracerGeo,
+            isShell
+              ? shellMat
+              : isRocket
+                ? rocketMat
+                : p.team === "blue"
+                  ? blueTracerMat
+                  : redTracerMat,
           );
           m.position.set(p.pos[0], p.altitude, p.pos[1]);
           m.lookAt(p.pos[0] + p.vel[0], p.altitude + p.vz, p.pos[1] + p.vel[1]);
@@ -4393,7 +4485,24 @@ export function Arena3D({
           const dirZ = Math.cos(baseYaw);
           const horizSpd = Math.hypot(fpvUnit.vel[0], fpvUnit.vel[1]);
 
-          if (fpvUnit.role === "drone") {
+          if (fpvUnit.role === "tank" || fpvUnit.role === "truck") {
+            fpvWeapon.root.visible = false;
+            fpvWeapon.muzzleLight.intensity = 0;
+            const mountH = fpvUnit.role === "tank" ? 56 : 58;
+            const fwdOff = fpvUnit.role === "tank" ? 28 : 22;
+            fpvDesiredPos.set(
+              fpvUnit.pos[0] + dirX * fwdOff,
+              fpvUnit.altitude + mountH,
+              fpvUnit.pos[1] + dirZ * fwdOff,
+            );
+            const lookPitch = Math.max(-0.55, Math.min(0.45, -0.05 + fpvPitchOffset));
+            const lookDist = 360;
+            fpvDesiredLook.set(
+              fpvDesiredPos.x + dirX * Math.cos(lookPitch) * lookDist,
+              fpvDesiredPos.y + Math.sin(lookPitch) * lookDist,
+              fpvDesiredPos.z + dirZ * Math.cos(lookPitch) * lookDist,
+            );
+          } else if (fpvUnit.role === "drone") {
             fpvWeapon.root.visible = false;
             fpvWeapon.muzzleLight.intensity = 0;
             // Nose-mounted FPV drone camera with dynamic dive pitch

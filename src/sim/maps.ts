@@ -117,7 +117,7 @@ export function sampleTerrainHeight(
   x: number,
   y: number,
   features: readonly TerrainFeature[],
-  arenaRadius = 2460,
+  arenaRadius = 4920,
 ): number {
   if (features.length === 0) return 0;
 
@@ -153,9 +153,9 @@ export function sampleTerrainHeight(
 
   // Smoothly taper elevation back to 0 near the circular arena boundary
   const r = Math.hypot(x, y);
-  const edgeStart = arenaRadius - 260;
+  const edgeStart = arenaRadius - 480;
   if (r > edgeStart) {
-    const fade = smoothstep(1 - (r - edgeStart) / 260);
+    const fade = smoothstep(1 - (r - edgeStart) / 480);
     z *= fade;
   }
 
@@ -170,16 +170,16 @@ export function createRandomTerrainFeatures(
 ): TerrainFeature[] {
   const features: TerrainFeature[] = [];
 
-  // 2 symmetric high-ground plateau pairs
+  // 2 symmetric high-ground plateau pairs (scaled for 2x arena R=4920)
   for (let i = 0; i < 2; i++) {
     const angle = rng() * Math.PI * 2;
-    const dist = 520 + rng() * 880;
+    const dist = 1040 + rng() * 1760;
     const cx = Math.round(Math.cos(angle) * dist);
     const cy = Math.round(Math.sin(angle) * dist);
-    const w = Math.round(420 + rng() * 340);
-    const h = Math.round(360 + rng() * 300);
-    const elev = Math.round(42 + rng() * 30);
-    const blend = Math.round(210 + rng() * 90);
+    const w = Math.round(840 + rng() * 680);
+    const h = Math.round(720 + rng() * 600);
+    const elev = Math.round(48 + rng() * 34);
+    const blend = Math.round(420 + rng() * 180);
     features.push(
       { id: `rnd-hill-${i}a`, cx, cy, w, h, elevation: elev, blend },
       { id: `rnd-hill-${i}b`, cx: -cx, cy: -cy, w, h, elevation: elev, blend },
@@ -192,22 +192,22 @@ export function createRandomTerrainFeatures(
       id: "rnd-valley-mid",
       cx: 0,
       cy: 0,
-      w: Math.round(520 + rng() * 260),
-      h: Math.round(480 + rng() * 260),
-      elevation: -Math.round(30 + rng() * 18),
-      blend: 240,
+      w: Math.round(1040 + rng() * 520),
+      h: Math.round(960 + rng() * 520),
+      elevation: -Math.round(34 + rng() * 20),
+      blend: 480,
     });
   } else {
     const angle = rng() * Math.PI * 2;
-    const dist = 620 + rng() * 750;
+    const dist = 1240 + rng() * 1500;
     const cx = Math.round(Math.cos(angle) * dist);
     const cy = Math.round(Math.sin(angle) * dist);
-    const w = Math.round(420 + rng() * 260);
-    const h = Math.round(380 + rng() * 260);
-    const elev = -Math.round(32 + rng() * 18);
+    const w = Math.round(840 + rng() * 520);
+    const h = Math.round(760 + rng() * 520);
+    const elev = -Math.round(36 + rng() * 20);
     features.push(
-      { id: "rnd-pit-a", cx, cy, w, h, elevation: elev, blend: 220 },
-      { id: "rnd-pit-b", cx: -cx, cy: -cy, w, h, elevation: elev, blend: 220 },
+      { id: "rnd-pit-a", cx, cy, w, h, elevation: elev, blend: 440 },
+      { id: "rnd-pit-b", cx: -cx, cy: -cy, w, h, elevation: elev, blend: 440 },
     );
   }
 
@@ -293,16 +293,23 @@ function buildNukeTerrain(): TerrainFeature[] {
 export function createNamedMapTerrain(
   mapId: Exclude<MapId, "random">,
 ): TerrainFeature[] {
-  switch (mapId) {
-    case "dust2":
-      return buildDust2Terrain();
-    case "mirage":
-      return buildMirageTerrain();
-    case "inferno":
-      return buildInfernoTerrain();
-    case "nuke":
-      return buildNukeTerrain();
-  }
+  const raw =
+    mapId === "dust2"
+      ? buildDust2Terrain()
+      : mapId === "mirage"
+        ? buildMirageTerrain()
+        : mapId === "inferno"
+          ? buildInfernoTerrain()
+          : buildNukeTerrain();
+  // Scale all named CS maps 2x to fill the R=4920 combined-arms arena
+  return raw.map((f) => ({
+    ...f,
+    cx: Math.round(f.cx * 2),
+    cy: Math.round(f.cy * 2),
+    w: Math.round(f.w * 2),
+    h: Math.round(f.h * 2),
+    blend: Math.round(f.blend * 2),
+  }));
 }
 
 function sStruct(
@@ -316,18 +323,20 @@ function sStruct(
   height: number,
   terrain: readonly TerrainFeature[],
 ): ArenaStructure {
-  const rx = Math.round(cx);
-  const ry = Math.round(cy);
+  const rx = Math.round(cx * 2);
+  const ry = Math.round(cy * 2);
+  const sw = Math.round(w * 1.25);
+  const sh = Math.round(h * 1.25);
   return {
     id,
     name,
     kind,
     pos: [rx, ry],
-    w: Math.round(w),
-    h: Math.round(h),
+    w: sw,
+    h: sh,
     height: Math.round(height),
     baseAlt: Math.round(sampleTerrainHeight(rx, ry, terrain)),
-    radius: Math.round(Math.hypot(w / 2, h / 2)),
+    radius: Math.round(Math.hypot(sw / 2, sh / 2)),
   };
 }
 
@@ -341,8 +350,10 @@ function sBuilding(
   floors: number,
   terrain: readonly TerrainFeature[],
 ): ArenaStructure {
-  const rx = Math.round(cx);
-  const ry = Math.round(cy);
+  const rx = Math.round(cx * 2);
+  const ry = Math.round(cy * 2);
+  const sw = Math.round(w * 1.15);
+  const sh = Math.round(h * 1.15);
   const doors: BuildingOpening[] = [
     { side: "north", offset: 0, width: DOOR_WIDTH },
     { side: "south", offset: 0, width: DOOR_WIDTH },
@@ -350,8 +361,8 @@ function sBuilding(
     { side: "west", offset: 0, width: DOOR_WIDTH },
   ];
 
-  const insetX = Math.max(48, w / 2 - 58);
-  const insetY = Math.max(44, h / 2 - 52);
+  const insetX = Math.max(48, sw / 2 - 58);
+  const insetY = Math.max(44, sh / 2 - 52);
   const stairs: BuildingStair[] = [];
 
   if (floors >= 2) {
@@ -388,11 +399,11 @@ function sBuilding(
     name,
     kind: "building",
     pos: [rx, ry],
-    w: Math.round(w),
-    h: Math.round(h),
+    w: sw,
+    h: sh,
     height: floors * FLOOR_HEIGHT,
     baseAlt: Math.round(sampleTerrainHeight(rx, ry, terrain)),
-    radius: Math.round(Math.hypot(w / 2, h / 2)),
+    radius: Math.round(Math.hypot(sw / 2, sh / 2)),
     floors,
     floorHeight: FLOOR_HEIGHT,
     wallThickness: WALL_THICKNESS,

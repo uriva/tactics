@@ -1,7 +1,7 @@
 import type { MapId } from "./maps.ts";
 
 export type TeamId = "blue" | "red";
-export type UnitRole = "combatant" | "drone";
+export type UnitRole = "combatant" | "drone" | "tank" | "truck";
 
 export type Vec2 = [number, number];
 
@@ -90,6 +90,8 @@ export interface ShipState {
   crouching: boolean;
   grenades: number;
   grenadeCooldown: number;
+  rockets: number;
+  rocketCooldown: number;
   cooldown: number;
   alive: boolean;
   detonated?: boolean;
@@ -112,6 +114,9 @@ export interface ProjectileState {
   id: string;
   ownerId: string;
   team: TeamId;
+  kind?: "bullet" | "rocket" | "shell";
+  damage?: number;
+  blastRadius?: number;
   pos: Vec2;
   vel: Vec2;
   altitude: number;
@@ -157,6 +162,8 @@ export interface TeamTelemetry {
   alive: number;
   combatantsAlive: number;
   dronesAlive: number;
+  tanksAlive: number;
+  trucksAlive: number;
   total: number;
   totalHp: number;
   damageDealt: number;
