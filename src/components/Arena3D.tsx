@@ -745,6 +745,253 @@ function createTerrainTexture(isDark: boolean): THREE.CanvasTexture {
   return tex;
 }
 
+function createFpvWeaponRig(fireballTex: THREE.Texture): {
+  root: THREE.Group;
+  gunPivot: THREE.Group;
+  muzzleFlash: THREE.Sprite;
+  muzzleLight: THREE.PointLight;
+  ejectionPort: THREE.Object3D;
+  shellsGroup: THREE.Group;
+  shellGeo: THREE.CylinderGeometry;
+  shellMat: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const gunPivot = new THREE.Group();
+  // Positioned in lower-right FPS viewmodel framing (camera looks down -Z)
+  gunPivot.position.set(0.34, -0.34, -0.78);
+  gunPivot.rotation.set(0.02, 0.06, -0.02);
+  root.add(gunPivot);
+
+  const gunMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x22262d,
+    roughness: 0.36,
+    metalness: 0.72,
+  });
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0x3a414c,
+    roughness: 0.42,
+    metalness: 0.65,
+  });
+  const polymerMat = new THREE.MeshStandardMaterial({
+    color: 0x181b20,
+    roughness: 0.78,
+    metalness: 0.12,
+  });
+  const peqMat = new THREE.MeshStandardMaterial({
+    color: 0x4b4435,
+    roughness: 0.72,
+    metalness: 0.15,
+  });
+  const sleeveMat = new THREE.MeshStandardMaterial({
+    color: 0x2c3847,
+    roughness: 0.88,
+  });
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1d21,
+    roughness: 0.78,
+  });
+  const lensMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.18,
+  });
+  const reticleMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const flashMat = new THREE.SpriteMaterial({
+    map: fireballTex,
+    color: 0xfff4c2,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  // Upper & lower carbine receiver
+  const receiver = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.15, 0.62),
+    gunMetalMat,
+  );
+  receiver.position.set(0, 0, -0.04);
+  gunPivot.add(receiver);
+
+  // Top picatinny rail
+  const topRail = new THREE.Mesh(
+    new THREE.BoxGeometry(0.065, 0.022, 1.15),
+    railMat,
+  );
+  topRail.position.set(0, 0.085, -0.28);
+  gunPivot.add(topRail);
+
+  // Right-side brass ejection port marker
+  const ejectionPort = new THREE.Mesh(
+    new THREE.BoxGeometry(0.014, 0.045, 0.13),
+    polymerMat,
+  );
+  ejectionPort.position.set(0.056, 0.02, -0.1);
+  gunPivot.add(ejectionPort);
+
+  // Holographic EOTech optic housing + glowing red dot
+  const opticBase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.095, 0.04, 0.16),
+    polymerMat,
+  );
+  opticBase.position.set(0, 0.11, -0.05);
+  gunPivot.add(opticBase);
+
+  const opticHood = new THREE.Mesh(
+    new THREE.BoxGeometry(0.105, 0.095, 0.12),
+    gunMetalMat,
+  );
+  opticHood.position.set(0, 0.165, -0.05);
+  gunPivot.add(opticHood);
+
+  const opticGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.075, 0.065),
+    lensMat,
+  );
+  opticGlass.position.set(0, 0.165, 0.012);
+  gunPivot.add(opticGlass);
+
+  const reticleDot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.006, 8),
+    reticleMat,
+  );
+  reticleDot.position.set(0, 0.165, 0.013);
+  gunPivot.add(reticleDot);
+
+  // M-LOK tactical handguard
+  const handguard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.098, 0.115, 0.58),
+    railMat,
+  );
+  handguard.position.set(0, 0.015, -0.62);
+  gunPivot.add(handguard);
+
+  // Top-mounted PEQ-15 tactical laser module
+  const peq = new THREE.Mesh(
+    new THREE.BoxGeometry(0.082, 0.048, 0.15),
+    peqMat,
+  );
+  peq.position.set(0.01, 0.115, -0.74);
+  gunPivot.add(peq);
+
+  // Barrel + tactical suppressor
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.025, 0.24, 8),
+    gunMetalMat,
+  );
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(0, 0.02, -0.98);
+  gunPivot.add(barrel);
+
+  const suppressor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.038, 0.038, 0.34, 10),
+    polymerMat,
+  );
+  suppressor.rotation.x = Math.PI / 2;
+  suppressor.position.set(0, 0.02, -1.24);
+  gunPivot.add(suppressor);
+
+  // Curved STANAG magazine & vertical foregrip
+  const mag = new THREE.Mesh(
+    new THREE.BoxGeometry(0.068, 0.24, 0.13),
+    railMat,
+  );
+  mag.position.set(0, -0.18, -0.2);
+  mag.rotation.x = -0.18;
+  gunPivot.add(mag);
+
+  const foregrip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.026, 0.03, 0.15, 8),
+    polymerMat,
+  );
+  foregrip.position.set(0, -0.11, -0.58);
+  gunPivot.add(foregrip);
+
+  // Left gloved support hand + BDU forearm gripping handguard
+  const leftHand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.115, 0.095, 0.15),
+    gloveMat,
+  );
+  leftHand.position.set(-0.04, -0.06, -0.58);
+  leftHand.rotation.z = 0.22;
+  gunPivot.add(leftHand);
+
+  const leftArm = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.068, 0.082, 0.56, 8),
+    sleeveMat,
+  );
+  leftArm.position.set(-0.24, -0.22, -0.34);
+  leftArm.rotation.set(1.05, 0.1, -0.68);
+  gunPivot.add(leftArm);
+
+  // Right gloved trigger hand + BDU forearm on pistol grip
+  const rightHand = new THREE.Mesh(
+    new THREE.BoxGeometry(0.105, 0.11, 0.13),
+    gloveMat,
+  );
+  rightHand.position.set(0.02, -0.11, 0.08);
+  gunPivot.add(rightHand);
+
+  const rightArm = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.072, 0.088, 0.45, 8),
+    sleeveMat,
+  );
+  rightArm.position.set(0.14, -0.24, 0.28);
+  rightArm.rotation.set(1.18, 0, 0.35);
+  gunPivot.add(rightArm);
+
+  // Bright volumetric muzzle flash sprite + warm muzzle point light
+  const muzzleFlash = new THREE.Sprite(flashMat);
+  muzzleFlash.position.set(0, 0.02, -1.46);
+  muzzleFlash.scale.set(0.45, 0.45, 1);
+  muzzleFlash.visible = false;
+  gunPivot.add(muzzleFlash);
+
+  const muzzleLight = new THREE.PointLight(0xffae42, 0, 18, 1.5);
+  muzzleLight.position.set(0, 0.05, -1.42);
+  gunPivot.add(muzzleLight);
+
+  // Ejecting brass shell casings container
+  const shellsGroup = new THREE.Group();
+  root.add(shellsGroup);
+  const shellGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.048, 6);
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    roughness: 0.25,
+    metalness: 0.88,
+  });
+
+  const dispose = () => {
+    disposeGroupGeometries(root);
+    gunMetalMat.dispose();
+    railMat.dispose();
+    polymerMat.dispose();
+    peqMat.dispose();
+    sleeveMat.dispose();
+    gloveMat.dispose();
+    lensMat.dispose();
+    reticleMat.dispose();
+    flashMat.dispose();
+    shellGeo.dispose();
+    shellMat.dispose();
+  };
+
+  return {
+    root,
+    gunPivot,
+    muzzleFlash,
+    muzzleLight,
+    ejectionPort,
+    shellsGroup,
+    shellGeo,
+    shellMat,
+    dispose,
+  };
+}
+
 function createFireballSpriteTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -2784,6 +3031,7 @@ export function Arena3D({
       15,
       24000,
     );
+    scene.add(camera);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -2999,6 +3247,22 @@ export function Arena3D({
     // Shared geometries, volumetric sprite textures & materials for debris, billowing smoke, fireballs & scorch decals
     const fireballSpriteTex = createFireballSpriteTexture();
     const smokeSpriteTex = createSmokeSpriteTexture();
+    const fpvWeapon = createFpvWeaponRig(fireballSpriteTex);
+    camera.add(fpvWeapon.root);
+    interface FpvShell {
+      mesh: THREE.Mesh;
+      vx: number;
+      vy: number;
+      vz: number;
+      age: number;
+    }
+    const fpvShells: FpvShell[] = [];
+    let fpvPrevAmmo = -1;
+    let fpvRecoilZ = 0;
+    let fpvRecoilPitch = 0;
+    let fpvRecoilYaw = 0;
+    let fpvFlashTimer = 0;
+    let fpvReloadTilt = 0;
     const debrisGeo = new THREE.DodecahedronGeometry(2.6, 0);
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0x5c5346,
@@ -4035,6 +4299,11 @@ export function Arena3D({
             fpvYawOffset = 0;
             fpvPitchOffset = 0;
             fpvUnitId = fpvUnit.id;
+            fpvPrevAmmo = fpvUnit.ammo;
+            fpvRecoilZ = 0;
+            fpvRecoilPitch = 0;
+            fpvRecoilYaw = 0;
+            fpvFlashTimer = 0;
           }
           wasFpv = true;
 
@@ -4051,9 +4320,10 @@ export function Arena3D({
 
           const baseFov = fpvUnit.role === "drone" ? 76 : 64;
           const nextFov = Math.max(42, Math.min(98, baseFov + fpvFovZoom));
-          if (Math.abs(camera.fov - nextFov) > 0.1 || camera.near !== 2) {
+          const targetNear = fpvUnit.role === "combatant" ? 0.18 : 2;
+          if (Math.abs(camera.fov - nextFov) > 0.1 || camera.near !== targetNear) {
             camera.fov = nextFov;
-            camera.near = 2;
+            camera.near = targetNear;
             camera.updateProjectionMatrix();
           }
 
@@ -4063,6 +4333,8 @@ export function Arena3D({
           const horizSpd = Math.hypot(fpvUnit.vel[0], fpvUnit.vel[1]);
 
           if (fpvUnit.role === "drone") {
+            fpvWeapon.root.visible = false;
+            fpvWeapon.muzzleLight.intensity = 0;
             // Nose-mounted FPV drone camera with dynamic dive pitch
             const divePitch = Math.max(
               -0.75,
@@ -4080,11 +4352,12 @@ export function Arena3D({
               fpvDesiredPos.z + dirZ * Math.cos(divePitch) * lookDist,
             );
           } else {
-            // Soldier helmet-cam at eye height with subtle stride bob
+            // Soldier helmet-cam + first-person carbine viewmodel with recoil, muzzle flash & ejecting brass
             const eyeBase = fpvUnit.crouching ? 21.5 : 30.2;
+            const stridePhase = watchedEntry?.stridePhase ?? 0;
             const strideBob =
-              fpvUnit.alive && horizSpd > 10 && watchedEntry
-                ? Math.sin(watchedEntry.stridePhase * 2) * (fpvUnit.sprinting ? 1.15 : 0.6)
+              fpvUnit.alive && horizSpd > 10
+                ? Math.sin(stridePhase * 2) * (fpvUnit.sprinting ? 1.15 : 0.6)
                 : 0;
             const eyeY = fpvUnit.alive ? fpvUnit.altitude + eyeBase + strideBob : fpvUnit.altitude + 9;
             fpvDesiredPos.set(
@@ -4099,6 +4372,86 @@ export function Arena3D({
               fpvDesiredPos.y + Math.sin(lookPitch) * lookDist,
               fpvDesiredPos.z + dirZ * Math.cos(lookPitch) * lookDist,
             );
+
+            // Detect soldier firing a shot from ammo decrement
+            if (fpvUnit.alive && fpvPrevAmmo >= 0 && fpvUnit.ammo < fpvPrevAmmo) {
+              fpvRecoilZ = Math.min(0.18, fpvRecoilZ + 0.11);
+              fpvRecoilPitch = Math.min(0.16, fpvRecoilPitch + 0.085);
+              fpvRecoilYaw = (Math.random() - 0.5) * 0.04;
+              fpvFlashTimer = 0.075;
+              const fScale = 0.36 + Math.random() * 0.24;
+              fpvWeapon.muzzleFlash.scale.set(fScale, fScale, 1);
+              fpvWeapon.muzzleFlash.material.rotation = Math.random() * Math.PI * 2;
+
+              // Eject spinning brass shell casing from right ejection port
+              if (fpvShells.length < 16) {
+                const shell = new THREE.Mesh(fpvWeapon.shellGeo, fpvWeapon.shellMat);
+                shell.position.set(0.42, -0.31, -0.84);
+                shell.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+                fpvWeapon.shellsGroup.add(shell);
+                fpvShells.push({
+                  mesh: shell,
+                  vx: 0.9 + Math.random() * 0.55,
+                  vy: 0.65 + Math.random() * 0.45,
+                  vz: 0.15 + Math.random() * 0.25,
+                  age: 0,
+                });
+              }
+            }
+            fpvPrevAmmo = fpvUnit.ammo;
+
+            // Spring-recover recoil & muzzle flash
+            const recDecay = Math.exp(-18 * dt);
+            fpvRecoilZ *= recDecay;
+            fpvRecoilPitch *= recDecay;
+            fpvRecoilYaw *= recDecay;
+            if (fpvFlashTimer > 0) {
+              fpvFlashTimer = Math.max(0, fpvFlashTimer - dt);
+              const fAlpha = fpvFlashTimer / 0.075;
+              fpvWeapon.muzzleFlash.visible = true;
+              fpvWeapon.muzzleFlash.material.opacity = fAlpha;
+              fpvWeapon.muzzleLight.intensity = fAlpha * 5.5;
+            } else {
+              fpvWeapon.muzzleFlash.visible = false;
+              fpvWeapon.muzzleLight.intensity = 0;
+            }
+
+            // Reload & sprint weapon poses + subtle movement sway
+            const wantReload = fpvUnit.reloadTimer > 0 ? 1 : 0;
+            fpvReloadTilt += (wantReload - fpvReloadTilt) * Math.min(1, dt * 10);
+            const sprintFactor = fpvUnit.sprinting && horizSpd > 20 ? 1 : 0;
+            const moveAmp = fpvUnit.alive && horizSpd > 10 ? (fpvUnit.sprinting ? 0.022 : 0.011) : 0.002;
+            const swayX = Math.cos(stridePhase) * moveAmp;
+            const swayY = Math.abs(Math.sin(stridePhase)) * moveAmp * 1.1;
+
+            fpvWeapon.root.visible = fpvUnit.alive;
+            fpvWeapon.gunPivot.position.set(
+              0.32 + swayX - fpvReloadTilt * 0.08,
+              -0.33 - swayY - (fpvUnit.crouching ? 0.02 : 0) - fpvReloadTilt * 0.09 - sprintFactor * 0.04,
+              -0.78 + fpvRecoilZ,
+            );
+            fpvWeapon.gunPivot.rotation.set(
+              0.02 + fpvRecoilPitch + fpvReloadTilt * 0.45 - sprintFactor * 0.14,
+              0.06 + fpvRecoilYaw + fpvReloadTilt * 0.32 + sprintFactor * 0.28,
+              -0.02 + fpvReloadTilt * 0.55 + sprintFactor * 0.18,
+            );
+
+            // Animate ejected brass shells in camera space
+            for (let i = fpvShells.length - 1; i >= 0; i--) {
+              const sh = fpvShells[i];
+              sh.age += dt;
+              if (sh.age > 0.55) {
+                fpvWeapon.shellsGroup.remove(sh.mesh);
+                fpvShells.splice(i, 1);
+                continue;
+              }
+              sh.vy -= 4.8 * dt;
+              sh.mesh.position.x += sh.vx * dt;
+              sh.mesh.position.y += sh.vy * dt;
+              sh.mesh.position.z += sh.vz * dt;
+              sh.mesh.rotation.x += dt * 18;
+              sh.mesh.rotation.z += dt * 14;
+            }
           }
 
           if (!fpvInitialized) {
@@ -4120,6 +4473,11 @@ export function Arena3D({
           fpvYawOffset = 0;
           fpvPitchOffset = 0;
           fpvFovZoom = 0;
+          fpvPrevAmmo = -1;
+          fpvFlashTimer = 0;
+          fpvWeapon.root.visible = false;
+          fpvWeapon.muzzleFlash.visible = false;
+          fpvWeapon.muzzleLight.intensity = 0;
           camera.fov = 42;
           camera.near = 15;
           camera.updateProjectionMatrix();
@@ -4152,6 +4510,7 @@ export function Arena3D({
       debrisGeo.dispose();
       debrisMat.dispose();
       sparkMat.dispose();
+      fpvWeapon.dispose();
       fireballSpriteTex.dispose();
       smokeSpriteTex.dispose();
       birdWingGeo.dispose();
