@@ -40,6 +40,16 @@ export interface TerrainFeature {
   readonly rampDir?: "north" | "south" | "east" | "west";
 }
 
+export interface ArenaTree {
+  readonly id: string;
+  readonly pos: Vec2;
+  readonly radius: number;
+  readonly height: number;
+  readonly baseAlt: number;
+  readonly style: "oak" | "cypress" | "pine" | "olive" | "palm";
+  readonly scale: number;
+}
+
 export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
@@ -205,6 +215,7 @@ export interface BattleSnapshot {
   sensorRange: number;
   terrainFeatures: TerrainFeature[];
   structures: ArenaStructure[];
+  trees: ArenaTree[];
   ships: ShipState[];
   projectiles: ProjectileState[];
   grenades: GrenadeState[];

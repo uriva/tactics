@@ -12,7 +12,7 @@ import {
 } from "../sim/engine.ts";
 import { getMapVisualTheme, type MapId } from "../sim/maps.ts";
 import { combatSfx } from "../lib/sfx.ts";
-import type { ArenaStructure, ShipState, TerrainFeature } from "../sim/types.ts";
+import type { ArenaStructure, ArenaTree, ShipState, TerrainFeature } from "../sim/types.ts";
 
 interface Arena3DProps {
   simRef: React.RefObject<BattleSimulation>;
@@ -2327,6 +2327,7 @@ function buildStreetscape(
   mapId: MapId,
   terrainFeatures: readonly TerrainFeature[],
   structures: readonly ArenaStructure[],
+  trees: readonly ArenaTree[],
   mats: StreetscapeMaterials,
 ): THREE.Group {
   const group = new THREE.Group();
@@ -2613,7 +2614,7 @@ function buildStreetscape(
     placedProps.push([vx, vz, 68]);
   }
 
-  // 8. Trees (map-themed species including palm oases) inside plazas/sidewalks AND groves outside the ring road
+  // 8. Inner arena trees (1-to-1 synced with sim.trees physics trunks!) + outer perimeter groves
   const mapTreeStyles: TreeStyle[] =
     mapId === "dust2" || mapId === "mirage"
       ? ["palm", "palm", "olive", "cypress"]
@@ -2623,28 +2624,11 @@ function buildStreetscape(
           ? ["pine", "pine", "oak"]
           : ["palm", "oak", "cypress", "pine"];
 
-  // Inner arena sidewalk/courtyard trees
-  for (let attempt = 0; attempt < 90; attempt++) {
-    const a = rand() * Math.PI * 2;
-    const r = 340 + rand() * (rInner - 420);
-    const tx = Math.cos(a) * r;
-    const tz = Math.sin(a) * r;
-    if (
-      onRoad(tx, tz, 44) ||
-      nearSpawn(tx, tz) ||
-      pointNearAnyStructure(tx, tz, structures, 75) ||
-      tooCloseToProp(tx, tz, 110)
-    ) {
-      continue;
-    }
-    const style = mapTreeStyles[Math.floor(rand() * mapTreeStyles.length)];
-    const tree = createTreeMesh(style, 0.85 + rand() * 0.45, mats);
-    const ty = sampleTerrainHeight(tx, tz, terrainFeatures, ARENA_RADIUS);
-    tree.position.set(tx, ty - 1, tz);
+  for (const t of trees) {
+    const tree = createTreeMesh(t.style, t.scale, mats);
+    tree.position.set(t.pos[0], t.baseAlt - 1, t.pos[1]);
     tree.rotation.y = rand() * Math.PI * 2;
     group.add(tree);
-    placedProps.push([tx, tz, 55]);
-    if (placedProps.length >= 34) break;
   }
 
   // Outer perimeter tree groves beyond the ring road
@@ -3188,6 +3172,7 @@ export function Arena3D({
       mapId: MapId,
       terrainFeatures: TerrainFeature[],
       structures: ArenaStructure[],
+      trees: ArenaTree[],
     ) => {
       const mapChanged = renderedMapId !== mapId;
       if (mapChanged) {
@@ -3223,6 +3208,7 @@ export function Arena3D({
           mapId,
           terrainFeatures,
           structures,
+          trees,
           streetMats,
         );
         scene.add(streetscapeGroup);
@@ -3247,6 +3233,7 @@ export function Arena3D({
         simRef.current.mapId,
         simRef.current.terrainFeatures,
         simRef.current.structures,
+        simRef.current.trees,
       );
     }
 
@@ -4070,7 +4057,12 @@ export function Arena3D({
           clearEnvEffects();
           lastResetRoundKey = roundKey;
         }
-        syncTerrainAndCompounds(sim.mapId, sim.terrainFeatures, sim.structures);
+        syncTerrainAndCompounds(
+          sim.mapId,
+          sim.terrainFeatures,
+          sim.structures,
+          sim.trees,
+        );
 
         sensorRing.visible = false;
 

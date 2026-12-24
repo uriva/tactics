@@ -14,6 +14,7 @@ import {
 export { MAP_PRESETS, sampleTerrainHeight, type MapId };
 import type {
   ArenaStructure,
+  ArenaTree,
   BattleSnapshot,
   BattleSummary,
   BuildingOpening,
@@ -1222,6 +1223,88 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
   return [...combatants, ...drones, ...tanks, ...trucks];
 }
 
+function createArenaTrees(
+  mapId: MapId,
+  terrainFeatures: readonly TerrainFeature[],
+  structures: readonly ArenaStructure[],
+  spawns: readonly ShipState[],
+): ArenaTree[] {
+  const trees: ArenaTree[] = [];
+  const buildings = structures.filter((s) => s.kind === "building");
+  const roadHalfW = 92;
+  const ringMidR = ARENA_RADIUS - 135;
+  const rInner = ringMidR - 92;
+  const drawEW = !buildings.some((b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10);
+  const drawNS = !buildings.some((b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10);
+
+  let seed = 918273;
+  for (let i = 0; i < mapId.length; i++) {
+    seed = (seed * 31 + mapId.charCodeAt(i)) >>> 0;
+  }
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const styles: ArenaTree["style"][] =
+    mapId === "dust2" || mapId === "mirage"
+      ? ["palm", "palm", "olive", "cypress"]
+      : mapId === "inferno"
+        ? ["cypress", "oak", "olive"]
+        : mapId === "nuke"
+          ? ["pine", "pine", "oak"]
+          : ["palm", "oak", "cypress", "pine"];
+
+  for (let attempt = 0; attempt < 160 && trees.length < 28; attempt++) {
+    const a = rand() * Math.PI * 2;
+    const r = 380 + rand() * (rInner - 460);
+    const tx = Math.round(Math.cos(a) * r);
+    const tz = Math.round(Math.sin(a) * r);
+
+    if ((drawNS && Math.abs(tx) <= roadHalfW + 52) || (drawEW && Math.abs(tz) <= roadHalfW + 52)) {
+      continue;
+    }
+    let nearStruct = false;
+    for (const st of structures) {
+      if (
+        Math.abs(tx - st.pos[0]) <= st.w * 0.5 + 95 &&
+        Math.abs(tz - st.pos[1]) <= st.h * 0.5 + 95
+      ) {
+        nearStruct = true;
+        break;
+      }
+    }
+    if (nearStruct) continue;
+
+    let nearSpawn = false;
+    for (const u of spawns) {
+      if (Math.hypot(tx - u.pos[0], tz - u.pos[1]) < 150) {
+        nearSpawn = true;
+        break;
+      }
+    }
+    if (nearSpawn) continue;
+
+    if (trees.some((t) => Math.hypot(tx - t.pos[0], tz - t.pos[1]) < 240)) {
+      continue;
+    }
+
+    const scale = Math.round((0.88 + rand() * 0.42) * 100) / 100;
+    const style = styles[Math.floor(rand() * styles.length)];
+    trees.push({
+      id: `tree-${trees.length + 1}`,
+      pos: [tx, tz],
+      radius: Math.round(14 * scale),
+      height: Math.round(92 * scale),
+      baseAlt: Math.round(sampleTerrainHeight(tx, tz, terrainFeatures, ARENA_RADIUS)),
+      style,
+      scale,
+    });
+  }
+
+  return trees;
+}
+
 export class BattleSimulation {
   status: "idle" | "running" | "paused" | "finished" = "idle";
   mapId: MapId = "random";
@@ -1237,6 +1320,7 @@ export class BattleSimulation {
 
   terrainFeatures: TerrainFeature[] = [];
   structures: ArenaStructure[] = [];
+  trees: ArenaTree[] = [];
   ships: ShipState[] = [];
   projectiles: ProjectileState[] = [];
   grenades: GrenadeState[] = [];
@@ -1304,6 +1388,12 @@ export class BattleSimulation {
       this.mapId === "random"
         ? createCompoundStructures(this.ships, Math.random, this.terrainFeatures)
         : createNamedMapStructures(this.mapId, this.terrainFeatures);
+    this.trees = createArenaTrees(
+      this.mapId,
+      this.terrainFeatures,
+      this.structures,
+      this.ships,
+    );
     this.projectiles = [];
     this.grenades = [];
     this.explosions = [];
@@ -1804,6 +1894,38 @@ export class BattleSimulation {
             w: st.w,
             h: st.h,
           });
+        }
+      }
+
+      // Solid collision with tree trunks so trucks, tanks & soldiers never drive through trees!
+      if (!isDrone) {
+        for (const tree of this.trees) {
+          const minDist = unit.radius + tree.radius;
+          const dx = unit.pos[0] - tree.pos[0];
+          const dy = unit.pos[1] - tree.pos[1];
+          const distSq = dx * dx + dy * dy;
+          if (distSq >= minDist * minDist) continue;
+          const dist = distSq > 1e-5 ? Math.sqrt(distSq) : 1;
+          const nx = distSq > 1e-5 ? dx / dist : 1;
+          const ny = distSq > 1e-5 ? dy / dist : 0;
+          const overlap = minDist - dist;
+          unit.pos[0] += nx * overlap;
+          unit.pos[1] += ny * overlap;
+          const vn = unit.vel[0] * nx + unit.vel[1] * ny;
+          if (vn < 0) {
+            unit.vel[0] -= vn * nx;
+            unit.vel[1] -= vn * ny;
+          }
+          // Gentle tangential slide for vehicles so they glide around tree trunks
+          if (isVehicle && !unit.mountMode && vecLen(unit.thrust) > 0.2 && vecLen(unit.vel) < 45) {
+            const tangA: Vec2 = [-ny, nx];
+            const tangB: Vec2 = [ny, -nx];
+            const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
+            const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
+            const slide = dotA >= dotB ? tangA : tangB;
+            unit.vel[0] += slide[0] * maxAccel * 0.45 * dt;
+            unit.vel[1] += slide[1] * maxAccel * 0.45 * dt;
+          }
         }
       }
 
@@ -2447,6 +2569,29 @@ export class BattleSimulation {
               dist: pointToRectDistance(unit.pos[0], unit.pos[1], st),
             }))
             .filter((st) => st.dist <= SENSOR_RANGE);
+
+          // Expose nearby trees as obstacles so vehicle & infantry brains steer cleanly around them
+          for (const tree of this.trees) {
+            if (isDrone && tree.baseAlt + tree.height < unit.altitude - 6) continue;
+            const d = Math.max(0, Math.hypot(unit.pos[0] - tree.pos[0], unit.pos[1] - tree.pos[1]) - tree.radius);
+            if (d > SENSOR_RANGE) continue;
+            sensedStructures.push({
+              id: tree.id,
+              name: "Tree",
+              kind: "crate" as ArenaStructure["kind"],
+              pos: [tree.pos[0], tree.pos[1]],
+              w: tree.radius * 2,
+              h: tree.radius * 2,
+              height: tree.height,
+              baseAlt: tree.baseAlt,
+              radius: tree.radius,
+              floors: 1,
+              floorHeight: tree.height,
+              doors: [],
+              stairs: [],
+              dist: d,
+            });
+          }
 
           const inbox = currentInbox[unit.team]
             .filter((m) => m.from !== unit.name)
@@ -3101,6 +3246,7 @@ export class BattleSimulation {
       sensorRange: SENSOR_RANGE,
       terrainFeatures: this.terrainFeatures,
       structures: this.structures,
+      trees: this.trees,
       ships: this.ships,
       projectiles: this.projectiles,
       grenades: this.grenades,
