@@ -292,7 +292,9 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       await sim.runAiTick();
       for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
     }
-    expect(drone.altitude).toBeGreaterThan(175);
+    expect(
+      drone.altitude - sim.getGroundHeight(drone.pos[0], drone.pos[1]),
+    ).toBeGreaterThan(175);
 
     // Dive down toward ground targets (< 50u above local terrain)
     for (let t = 0; t < 20; t++) {

@@ -2300,37 +2300,50 @@ function buildStreetscape(
     return sampleTerrainHeight(x, z, terrainFeatures, ARENA_RADIUS) + 1.4;
   };
 
-  // 1. East-West Main Avenue (terrain-conforming)
-  const ewLen = (ringMidR - ringHalfW + 10) * 2;
-  const ewGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
-  ewGeo.rotateX(-Math.PI / 2);
-  ewGeo.rotateY(Math.PI / 2);
-  const ewPos = ewGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < ewPos.count; i++) {
-    const x = ewPos.getX(i);
-    const z = ewPos.getZ(i);
-    ewPos.setY(i, sampleRoadY(x, z));
-  }
-  ewGeo.computeVertexNormals();
-  const ewRoad = new THREE.Mesh(ewGeo, mats.asphaltMat);
-  ewRoad.receiveShadow = true;
-  group.add(ewRoad);
+  // Check whether the E-W (z=0) and N-S (x=0) corridors are clear of buildings so roads never run through buildings
+  const ewBlockedByBuilding = buildings.some(
+    (b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10,
+  );
+  const nsBlockedByBuilding = buildings.some(
+    (b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10,
+  );
+  const drawEW = !ewBlockedByBuilding;
+  const drawNS = !nsBlockedByBuilding;
 
-  // 2. North-South Cross Avenue (terrain-conforming)
-  const nsGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
-  nsGeo.rotateX(-Math.PI / 2);
-  const nsPos = nsGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < nsPos.count; i++) {
-    const x = nsPos.getX(i);
-    const z = nsPos.getZ(i);
-    // Slightly below E-W inside the central intersection to avoid overlap flicker
-    const inCross = Math.abs(x) < roadHalfW && Math.abs(z) < roadHalfW;
-    nsPos.setY(i, sampleRoadY(x, z) - (inCross ? 0.15 : 0));
+  // 1. East-West Main Avenue (terrain-conforming, only when clear of buildings)
+  const ewLen = (ringMidR - ringHalfW + 10) * 2;
+  if (drawEW) {
+    const ewGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
+    ewGeo.rotateX(-Math.PI / 2);
+    ewGeo.rotateY(Math.PI / 2);
+    const ewPos = ewGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < ewPos.count; i++) {
+      const x = ewPos.getX(i);
+      const z = ewPos.getZ(i);
+      ewPos.setY(i, sampleRoadY(x, z));
+    }
+    ewGeo.computeVertexNormals();
+    const ewRoad = new THREE.Mesh(ewGeo, mats.asphaltMat);
+    ewRoad.receiveShadow = true;
+    group.add(ewRoad);
   }
-  nsGeo.computeVertexNormals();
-  const nsRoad = new THREE.Mesh(nsGeo, mats.asphaltMat);
-  nsRoad.receiveShadow = true;
-  group.add(nsRoad);
+
+  // 2. North-South Cross Avenue (terrain-conforming, only when clear of buildings)
+  if (drawNS) {
+    const nsGeo = new THREE.PlaneGeometry(roadHalfW * 2, ewLen, 6, 72);
+    nsGeo.rotateX(-Math.PI / 2);
+    const nsPos = nsGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < nsPos.count; i++) {
+      const x = nsPos.getX(i);
+      const z = nsPos.getZ(i);
+      const inCross = drawEW && Math.abs(x) < roadHalfW && Math.abs(z) < roadHalfW;
+      nsPos.setY(i, sampleRoadY(x, z) - (inCross ? 0.15 : 0));
+    }
+    nsGeo.computeVertexNormals();
+    const nsRoad = new THREE.Mesh(nsGeo, mats.asphaltMat);
+    nsRoad.receiveShadow = true;
+    group.add(nsRoad);
+  }
 
   // 3. Perimeter Ring Road around the operational zone
   const ringSegs = 96;
@@ -2369,25 +2382,27 @@ function buildStreetscape(
   ringRoad.receiveShadow = true;
   group.add(ringRoad);
 
-  // 4. Zebra Crosswalks around central intersection (skip if blocked by structure)
-  const cwOffsets: Array<[number, number, boolean]> = [
-    [-roadHalfW - 22, 0, false],
-    [roadHalfW + 22, 0, false],
-    [0, -roadHalfW - 22, true],
-    [0, roadHalfW + 22, true],
-  ];
-  for (const [cx, cz, isHoriz] of cwOffsets) {
-    if (pointNearAnyStructure(cx, cz, structures, 26)) continue;
-    for (let s = -64; s <= 64; s += 26) {
-      const sx = isHoriz ? cx + s : cx;
-      const sz = isHoriz ? cz : cz + s;
-      const sy = sampleTerrainHeight(sx, sz, terrainFeatures, ARENA_RADIUS) + 1.85;
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(isHoriz ? 12 : 34, 0.5, isHoriz ? 34 : 12),
-        mats.crosswalkMat,
-      );
-      stripe.position.set(sx, sy, sz);
-      group.add(stripe);
+  // 4. Zebra Crosswalks around central intersection (only when both avenues intersect cleanly)
+  if (drawEW && drawNS) {
+    const cwOffsets: Array<[number, number, boolean]> = [
+      [-roadHalfW - 22, 0, false],
+      [roadHalfW + 22, 0, false],
+      [0, -roadHalfW - 22, true],
+      [0, roadHalfW + 22, true],
+    ];
+    for (const [cx, cz, isHoriz] of cwOffsets) {
+      if (pointNearAnyStructure(cx, cz, structures, 26)) continue;
+      for (let s = -64; s <= 64; s += 26) {
+        const sx = isHoriz ? cx + s : cx;
+        const sz = isHoriz ? cz : cz + s;
+        const sy = sampleTerrainHeight(sx, sz, terrainFeatures, ARENA_RADIUS) + 1.85;
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(isHoriz ? 12 : 34, 0.5, isHoriz ? 34 : 12),
+          mats.crosswalkMat,
+        );
+        stripe.position.set(sx, sy, sz);
+        group.add(stripe);
+      }
     }
   }
 
@@ -2417,14 +2432,14 @@ function buildStreetscape(
     group.add(seg);
   };
 
-  // E-W & N-S avenue curbs (skip intersection & ring road overlap)
+  // E-W & N-S avenue curbs (only for avenues that are drawn)
   const maxAve = rInner - 28;
   for (let p = -maxAve; p <= maxAve; p += curbSegLen + 2) {
-    if (Math.abs(p) < roadHalfW + 42) continue;
+    if (drawEW && drawNS && Math.abs(p) < roadHalfW + 42) continue;
     for (const side of [-1, 1]) {
       const offset = side * (roadHalfW + curbW * 0.5);
-      placeCurbSegment(p, offset, 0, curbSegLen * 0.45, 0);
-      placeCurbSegment(offset, p, Math.PI / 2, 0, -curbSegLen * 0.45);
+      if (drawEW) placeCurbSegment(p, offset, 0, curbSegLen * 0.45, 0);
+      if (drawNS) placeCurbSegment(offset, p, Math.PI / 2, 0, -curbSegLen * 0.45);
     }
   }
 
@@ -2464,7 +2479,11 @@ function buildStreetscape(
   const onRoad = (x: number, z: number, pad = 18): boolean => {
     const r = Math.hypot(x, z);
     if (r >= rInner - pad && r <= rOuter + pad) return true;
-    if (r < rInner && (Math.abs(x) <= roadHalfW + pad || Math.abs(z) <= roadHalfW + pad)) {
+    if (
+      r < rInner &&
+      ((drawNS && Math.abs(x) <= roadHalfW + pad) ||
+        (drawEW && Math.abs(z) <= roadHalfW + pad))
+    ) {
       return true;
     }
     return false;
@@ -2474,15 +2493,17 @@ function buildStreetscape(
   const nearSpawn = (x: number, z: number): boolean =>
     Math.abs(Math.abs(x) - 1450) < 280 && Math.abs(z) < 420;
 
-  // 6. Streetlights along avenues & ring road curbs
-  for (let p = -1800; p <= 1800; p += 460) {
+  // 6. Streetlights along drawn avenues & ring road curbs
+  for (let p = -3600; p <= 3600; p += 640) {
     if (Math.abs(p) < roadHalfW + 90) continue;
-    for (const [lx, lz, rot] of [
-      [p, -(roadHalfW + 24), -Math.PI / 2],
-      [p, roadHalfW + 24, Math.PI / 2],
-      [-(roadHalfW + 24), p, 0],
-      [roadHalfW + 24, p, Math.PI],
-    ] as Array<[number, number, number]>) {
+    const spots: Array<[number, number, number]> = [];
+    if (drawEW) {
+      spots.push([p, -(roadHalfW + 24), -Math.PI / 2], [p, roadHalfW + 24, Math.PI / 2]);
+    }
+    if (drawNS) {
+      spots.push([-(roadHalfW + 24), p, 0], [roadHalfW + 24, p, Math.PI]);
+    }
+    for (const [lx, lz, rot] of spots) {
       if (Math.hypot(lx, lz) > rInner - 35) continue;
       if (pointNearAnyStructure(lx, lz, structures, 28)) continue;
       const lamp = createStreetlightMesh(mats);

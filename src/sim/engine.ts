@@ -314,6 +314,25 @@ function rectInsideArena(cx: number, cy: number, w: number, h: number, margin: n
   return Math.hypot(maxX, maxY) <= ARENA_RADIUS - margin;
 }
 
+function rectClearOfRoads(
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  kind: ArenaStructure["kind"],
+): boolean {
+  // Keep random buildings & cover cleanly off the E-W (y=0) & N-S (x=0) avenues and inside the perimeter ring road
+  const roadHalfW = 104;
+  const pad = kind === "building" ? 36 : 18;
+  const overlapsEW = Math.abs(cy) < roadHalfW + h / 2 + pad;
+  const overlapsNS = Math.abs(cx) < roadHalfW + w / 2 + pad;
+  if (overlapsEW || overlapsNS) return false;
+  // Also stay inside the inner edge of the perimeter ring road
+  const maxCornerR = Math.hypot(Math.abs(cx) + w / 2, Math.abs(cy) + h / 2);
+  if (maxCornerR > ARENA_RADIUS - 270) return false;
+  return true;
+}
+
 function rectClearOfSpawns(
   cx: number,
   cy: number,
@@ -553,10 +572,12 @@ export function createCompoundStructures(
         const bx = -cx;
         const by = -cy;
 
-        // 1. Both A and B must fit comfortably inside the arena perimeter
+        // 1. Both A and B must fit inside the arena perimeter and sit cleanly off the road corridors
         if (
           !rectInsideArena(cx, cy, w, h, 72) ||
-          !rectInsideArena(bx, by, w, h, 72)
+          !rectInsideArena(bx, by, w, h, 72) ||
+          !rectClearOfRoads(cx, cy, w, h, spec.kind) ||
+          !rectClearOfRoads(bx, by, w, h, spec.kind)
         ) {
           continue;
         }
@@ -1743,13 +1764,23 @@ export class BattleSimulation {
         const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
           if (isVehicle) {
-            // Tanks & trucks cannot enter buildings; treat building footprint as solid
-            resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
+            // Tanks & trucks cannot enter buildings; treat building footprint as solid + glide around corners if pushing head-on
+            const hit = resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
               cx: st.pos[0],
               cy: st.pos[1],
               w: st.w,
               h: st.h,
             });
+            if (hit && !unit.mountMode && vecLen(unit.thrust) > 0.25 && vecLen(unit.vel) < 40) {
+              const away = vecNorm([unit.pos[0] - st.pos[0], unit.pos[1] - st.pos[1]]);
+              const tangA: Vec2 = [-away[1], away[0]];
+              const tangB: Vec2 = [away[1], -away[0]];
+              const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
+              const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
+              const slide = dotA > dotB + 0.05 ? tangA : dotB > dotA + 0.05 ? tangB : unit.index % 2 === 0 ? tangA : tangB;
+              unit.vel[0] += slide[0] * maxAccel * 0.55 * dt;
+              unit.vel[1] += slide[1] * maxAccel * 0.55 * dt;
+            }
           } else if (isDrone) {
             const floors = st.floors ?? 1;
             const fh = st.floorHeight ?? FLOOR_HEIGHT;
