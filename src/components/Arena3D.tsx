@@ -1096,7 +1096,7 @@ function buildTerrainMesh(
   terrainTex: THREE.CanvasTexture,
 ): THREE.Mesh {
   const visual = getMapVisualTheme(mapId);
-  const segs = 112;
+  const segs = 200;
   const size = ARENA_RADIUS * 2.08;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
@@ -1176,7 +1176,8 @@ function buildTerrainMesh(
 }
 
 /**
- * Deform the 3D terrain mesh with a real blast crater bowl + raised rim + charred soot vertex coloring.
+ * Deform a 3D terrain or asphalt road mesh with a real concave blast crater dent,
+ * subtle displaced earth lip, charred soot vertex coloring (when present), and updated lighting normals.
  */
 function carveTerrainCrater(
   mesh: THREE.Mesh,
@@ -1188,10 +1189,10 @@ function carveTerrainCrater(
 ): void {
   const geo = mesh.geometry;
   const pos = geo.attributes.position as THREE.BufferAttribute;
-  const col = geo.attributes.color as THREE.BufferAttribute;
-  if (!pos || !col) return;
+  const col = geo.attributes.color as THREE.BufferAttribute | undefined;
+  if (!pos) return;
 
-  const rimR = radius * 1.28;
+  const rimR = radius * 1.35;
   const rimRSq = rimR * rimR;
   let dirty = false;
 
@@ -1207,37 +1208,40 @@ function carveTerrainCrater(
     const d = Math.sqrt(dSq);
     if (d < radius) {
       const u = 1 - d / radius;
-      // Smooth bowl depression
-      const bowl = u * u * depth;
+      // Smooth concave bowl depression that catches directional sunlight & shadows
+      const bowl = Math.pow(u, 1.55) * depth;
       pos.setY(i, pos.getY(i) - bowl);
-      // Char/darken terrain into soot crater
-      const char = Math.min(0.76, u * scorchStrength);
-      const keep = 1 - char;
-      col.setXYZ(
-        i,
-        col.getX(i) * keep + 0.07 * char,
-        col.getY(i) * keep + 0.06 * char,
-        col.getZ(i) * keep + 0.055 * char,
-      );
+      if (col) {
+        const char = Math.min(0.84, Math.pow(u, 0.85) * scorchStrength);
+        const keep = 1 - char;
+        col.setXYZ(
+          i,
+          col.getX(i) * keep + 0.055 * char,
+          col.getY(i) * keep + 0.048 * char,
+          col.getZ(i) * keep + 0.042 * char,
+        );
+      }
     } else {
-      // Subtle displaced earth rim around the crater
+      // Subtle displaced earth rim around the crater lip
       const t = (d - radius) / Math.max(1, rimR - radius);
-      const rim = Math.sin(t * Math.PI) * depth * 0.22;
+      const rim = Math.sin(t * Math.PI) * depth * 0.24;
       pos.setY(i, pos.getY(i) + rim);
-      const dust = Math.sin(t * Math.PI) * scorchStrength * 0.25;
-      const keep = 1 - dust;
-      col.setXYZ(
-        i,
-        col.getX(i) * keep + 0.14 * dust,
-        col.getY(i) * keep + 0.12 * dust,
-        col.getZ(i) * keep + 0.10 * dust,
-      );
+      if (col) {
+        const dust = Math.sin(t * Math.PI) * scorchStrength * 0.28;
+        const keep = 1 - dust;
+        col.setXYZ(
+          i,
+          col.getX(i) * keep + 0.14 * dust,
+          col.getY(i) * keep + 0.12 * dust,
+          col.getZ(i) * keep + 0.10 * dust,
+        );
+      }
     }
   }
 
   if (dirty) {
     pos.needsUpdate = true;
-    col.needsUpdate = true;
+    if (col) col.needsUpdate = true;
     geo.computeVertexNormals();
   }
 }
@@ -3825,21 +3829,38 @@ export function Arena3D({
       if (scorchGroup.children.length >= 84) {
         scorchGroup.remove(scorchGroup.children[0]);
       }
-      const decal = new THREE.Mesh(
-        scorchDecalGeo,
-        isBullet ? bulletMarkMat : scorchDecalMat,
-      );
-      decal.position.set(x, y, z);
-      decal.scale.set(r, 1, r);
-      decal.renderOrder = 3;
-      scorchGroup.add(decal);
+      if (isBullet) {
+        const decal = new THREE.Mesh(scorchDecalGeo, bulletMarkMat);
+        decal.position.set(x, y, z);
+        decal.scale.set(r, 1, r);
+        decal.renderOrder = 3;
+        scorchGroup.add(decal);
+        return;
+      }
 
-      if (!isBullet && r >= 24) {
-        const rim = new THREE.Mesh(craterRimGeo, craterRimMat);
-        rim.position.set(x, y + 0.9, z);
-        rim.scale.set(r * 0.88, Math.max(5.5, r * 0.15), r * 0.88);
-        rim.receiveShadow = true;
-        scorchGroup.add(rim);
+      // Only add a soft charred soot decal on asphalt roads (where vertex colors aren't active);
+      // on sand/dirt the real dented 200x200 terrain mesh + vertex soot + scattered clods carry the crater!
+      if (isOnAsphaltRoad(x, z)) {
+        const decal = new THREE.Mesh(scorchDecalGeo, scorchDecalMat);
+        decal.position.set(x, y, z);
+        decal.scale.set(r * 0.9, 1, r * 0.9);
+        decal.renderOrder = 3;
+        scorchGroup.add(decal);
+      }
+
+      // Scatter 4 small irregular dirt/asphalt rubble clods around the crater lip
+      if (r >= 24) {
+        for (let k = 0; k < 4; k++) {
+          const ang = (k / 4) * Math.PI * 2 + Math.random() * 0.9;
+          const dist = r * (0.78 + Math.random() * 0.35);
+          const clod = new THREE.Mesh(debrisGeo, craterRimMat);
+          const sc = 1.2 + Math.random() * 1.4;
+          clod.scale.set(sc * 1.25, sc * 0.65, sc);
+          clod.position.set(x + Math.cos(ang) * dist, y + 0.8, z + Math.sin(ang) * dist);
+          clod.rotation.set(Math.random() * 2, Math.random() * 3, Math.random() * 2);
+          clod.receiveShadow = true;
+          scorchGroup.add(clod);
+        }
       }
     };
 
@@ -3854,18 +3875,29 @@ export function Arena3D({
       const nearGround = exp.altitude <= groundZ + (isShellBlast || isCollapse ? 56 : 28);
 
       if (exp.isBlast) {
-        // Real 3D crater deformation + raised rim + soot when blast is near the ground
+        // Real 3D concave dent carved directly into BOTH terrain sand AND asphalt roads!
         if (nearGround) {
+          const craterR = isShellBlast
+            ? 112
+            : Math.min(115, Math.max(82, exp.scale * 0.82));
+          const craterDepth = isShellBlast ? 26 : 18;
           if (terrainMesh) {
-            const craterR = isShellBlast
-              ? 105
-              : Math.min(110, Math.max(76, exp.scale * 0.78));
-            const craterDepth = isShellBlast ? 20 : 14;
-            carveTerrainCrater(terrainMesh, ex, ez, craterR, craterDepth, isShellBlast ? 0.92 : 0.84);
+            carveTerrainCrater(terrainMesh, ex, ez, craterR, craterDepth, isShellBlast ? 0.94 : 0.86);
+          }
+          if (streetscapeGroup) {
+            streetscapeGroup.traverse((obj) => {
+              if (
+                obj instanceof THREE.Mesh &&
+                (obj.material === streetMats.asphaltMat ||
+                  obj.material === streetMats.ringAsphaltMat)
+              ) {
+                carveTerrainCrater(obj, ex, ez, craterR * 0.92, craterDepth * 0.78, 0.85);
+              }
+            });
           }
           spawnScorchDecal(
             ex,
-            groundZ + 1.85,
+            groundZ + 1.2,
             ez,
             isShellBlast ? 62 : Math.min(58, exp.scale * 0.45),
             false,

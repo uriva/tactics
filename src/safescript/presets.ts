@@ -20,53 +20,67 @@ vecNorm = (v) => {
 steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   dDir = vecNorm(desiredDir)
   spd = vecLen(me.vel)
+  isTankVeh = me.role == "tank"
   prevStuck = mem?.stuckTicks ?? 0
   prevEvade = mem?.evadeTicks ?? 0
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  isStalled = vecLen(desiredDir) > 0.25 && spd < 36
+  stallThresh = isTankVeh ? 24 : 36
+  isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 4 ? 22 : (prevEvade > 0 ? prevEvade - 1 : 0)
-  evadeSign = (stuckTicks == 4 && prevEvade == 0) ? -prevSign : prevSign
+  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check for any building/wall directly ahead along our desired heading
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 310, structures))
+  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
+  extraPad = isTankVeh ? 88 : 58
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
   aheadBlocker = find((s) => {
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
     fwd = vecDot(toS, dDir)
-    if fwd < -20 || fwd > s.radius + 260 { return false }
+    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
     lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + 55)
+    return lat < (s.radius + me.radius + extraPad)
   }, nearBlockers)
+
+  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
+  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  allRepulse = reduce((acc, s) => {
+    away = vecNorm(vecSub(me.pos, s.pos))
+    pad = isTankVeh ? 185 : 135
+    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    return vecAdd(acc, vecScale(away, w))
+  }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
-  if evadeTicks > 0 && nearest != null {
-    // Hard unstuck detour: back slightly off the wall and swing cleanly around the corner
-    away = vecNorm(vecSub(me.pos, nearest.pos))
-    slide = [-away[1] * evadeSign, away[0] * evadeSign]
-    steer = vecAdd(vecScale(away, 0.85), vecScale(slide, 1.85))
+  if evadeTicks > 0 {
+    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
+    if evadeTicks > 13 {
+      backDir = vecScale(me.heading, -1.6)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+      steer = vecAdd(backDir, sideDir)
+    } else if nearest != null {
+      away = vecNorm(vecSub(me.pos, nearest.pos))
+      slide = [-away[1] * evadeSign, away[0] * evadeSign]
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+    } else {
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+    }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint around the blocking building!
+    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
-    // Pick the side of the building we're already slightly closer to (or locked evadeSign)
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 25 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + 95)))
+    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
-  // Repulse from very close structures (< 120u) without cancelling forward cornering
-  repulse = nearest != null && nearest.dist < 120
-    ? vecScale(vecNorm(vecSub(me.pos, nearest.pos)), mathClamp({ value: (120 - nearest.dist) / 55, min: 0.3, max: 1.5 }))
-    : [0, 0]
-
   return {
-    move: vecAdd(vecAdd(steer, repulse), wallPull),
+    move: vecAdd(vecAdd(steer, allRepulse), wallPull),
     memory: { stuckTicks: stuckTicks, evadeTicks: evadeTicks, evadeSign: evadeSign }
   }
 }
@@ -160,17 +174,22 @@ step = (state) => {
       : null
 
     nav = steerVehicle(me, moveVec, structures, wallPull, state.memory)
+    // Tank friendly-safety: brake/yield if an unmounted friendly soldier is directly in front of the tracks
+    tankAllies = filter((a) => a.role == "combatant" && !a.mounted && a.dist < 170, allies)
+    allyInFrontTank = find((a) => vecDot(vecNorm(vecSub(a.pos, me.pos)), me.heading) > 0.55, tankAllies)
+    tankMove = allyInFrontTank != null ? [0, 0] : nav.move
     return {
-      move: nav.move,
+      move: tankMove,
       memory: nav.memory,
       fire: trackAndFire ? { aim: aimDir, targetAltitude: tAlt + 18, targetDist: dFinal } : false,
       transmit: txTank
     }
   }
 
-  // ── 2 FAST TROOP TRANSPORT TRUCKS: Pickup Squads -> High-Speed Flank Drop-Off -> Roadkill / Recon ──
+  // ── 2 FAST TROOP TRANSPORT TRUCKS: Radio-Coordinated Safe Pickup -> Flank Drop-Off -> Anti-Friendly-Crush ──
   if me.role == "truck" {
     flankDir = (me.index % 2 == 0) ? -1 : 1
+    mySpd = vecLen(me.vel)
     enemyTanks = sortBy((e) => e.dist, filter((e) => e.role == "tank", enemies))
     nearTank = enemyTanks[0] ?? null
     tankAvoid = nearTank != null && nearTank.dist < 1050
@@ -180,27 +199,42 @@ step = (state) => {
     enemyInf = sortBy((e) => e.dist, filter((e) => e.role == "combatant", enemies))
     nearestFoe = sortBy((e) => e.dist, enemies)[0] ?? null
     radio = find((m) => (m.channel == "armor" || m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+    pickupCall = find((m) => m.channel == "pickup_req" && m.payload?.pos, inbox)
     contactPos = nearestFoe != null ? nearestFoe.pos : (radio?.payload?.pos ?? null)
     distToContact = contactPos != null ? vecLen(vecSub(contactPos, me.pos)) : 9999
 
     unmountedAllies = sortBy((a) => a.dist, filter((a) => a.role == "combatant" && !a.mounted, allies))
     nearbyBoarders = filter((a) => a.dist < 320, unmountedAllies)
-    closeBoarders = filter((a) => a.dist < 115, unmountedAllies)
+    closeBoarders = filter((a) => a.dist < 130, unmountedAllies)
+
+    // Friendly collision avoidance: compute lateral dodge + emergency brake if a teammate is right in front!
+    closeFriendlies = filter((a) => a.dist < 220, unmountedAllies)
+    allyAvoid = reduce((acc, a) => {
+      away = vecNorm(vecSub(me.pos, a.pos))
+      w = mathClamp({ value: (220 - a.dist) / 140, min: 0.2, max: 1.8 })
+      return vecAdd(acc, vecScale(away, w))
+    }, [0, 0], closeFriendlies)
+    allyDirectlyAhead = find((a) => a.dist < (mySpd > 110 ? 195 : 135) && vecDot(vecNorm(vecSub(a.pos, me.pos)), me.heading) > 0.45, closeFriendlies)
 
     wantMountMode = false
     wantUnload = false
     driveMove = [forwardX, 0]
 
     if me.passengerCount > 0 {
-      // MISSION 2: Loaded with troops -> race to a flanking drop-off point near enemies and deploy!
-      if me.passengerCount < 3 && state.tick < 30 && closeBoarders.length > 0 && distToContact > 1200 {
-        // Hold briefly while final nearby squadmates hop aboard
+      // MISSION 2: Loaded with troops -> race to a flanking drop-off point, brake safely, and deploy!
+      if me.passengerCount < 4 && state.tick < 36 && closeBoarders.length > 0 && distToContact > 1200 {
+        // Hold stationary in mountMode while final nearby squadmates hop aboard
         wantMountMode = true
         driveMove = [0, 0]
-      } else if (nearestFoe != null && nearestFoe.dist < 760) || distToContact < 720 || me.hp < 125 {
-        // Arrived at flank combat zone (or taking heavy fire) -> deploy squad!
-        wantUnload = true
-        driveMove = vecNorm(vecSub(me.pos, contactPos ?? [0, 0]))
+      } else if (nearestFoe != null && nearestFoe.dist < 780) || distToContact < 740 || me.hp < 125 {
+        // Brake to a safe speed BEFORE unloading so troops don't get run over!
+        if mySpd > 50 {
+          wantMountMode = true
+          driveMove = [0, 0]
+        } else {
+          wantUnload = true
+          driveMove = vecNorm(vecSub(me.pos, contactPos ?? [0, 0]))
+        }
       } else {
         // High-speed flanking insertion toward enemy flank
         dropTarget = contactPos != null
@@ -208,17 +242,23 @@ step = (state) => {
           : [forwardX * 1450, flankDir * 1400]
         driveMove = vecNorm(vecSub(dropTarget, me.pos))
       }
-    } else if distToContact > 950 && unmountedAllies.length > 0 && (state.tick < 60 || unmountedAllies[0].dist < 650) {
-      // MISSION 1: Empty & far from combat -> shuttle friendly infantry forward!
-      pickupAlly = unmountedAllies[0]
-      if pickupAlly.dist <= 110 || nearbyBoarders.length >= 2 && pickupAlly.dist <= 140 {
+    } else if distToContact > 900 && (unmountedAllies.length > 0 || pickupCall != null) && (state.tick < 70 || (unmountedAllies[0] != null && unmountedAllies[0].dist < 750) || pickupCall != null) {
+      // MISSION 1: Empty & far from combat -> answer #pickup_req or shuttle friendly infantry forward safely!
+      pickupTarget = unmountedAllies[0] != null ? unmountedAllies[0].pos : pickupCall.payload.pos
+      dPick = vecLen(vecSub(pickupTarget, me.pos))
+      // Start braking early (220u when moving fast) so we stop BESIDE the squad, never plowing through them!
+      brakeDist = mySpd > 120 ? 230 : 135
+      if dPick <= brakeDist || (nearbyBoarders.length >= 2 && dPick <= 165) {
         wantMountMode = true
         driveMove = [0, 0]
       } else {
-        driveMove = vecNorm(vecSub(pickupAlly.pos, me.pos))
+        // Aim slightly offset beside the squad so the truck pulls up alongside them
+        toPick = vecNorm(vecSub(pickupTarget, me.pos))
+        pullUpSpot = vecAdd(pickupTarget, vecScale([-toPick[1], toPick[0]], flankDir * 65))
+        driveMove = vecNorm(vecSub(pullUpSpot, me.pos))
       }
-    } else if enemyInf[0] != null && enemyInf[0].dist < 1100 && (nearTank == null || nearTank.dist > 700) {
-      // MISSION 3: Empty in combat -> charge exposed enemy infantry to crush them at 320 u/s!
+    } else if enemyInf[0] != null && enemyInf[0].dist < 1100 && (nearTank == null || nearTank.dist > 700) && allyDirectlyAhead == null {
+      // MISSION 3: Empty in combat -> charge exposed enemy infantry (only if no friendly is in the way!)
       prey = enemyInf[0]
       leadPt = vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 320, min: 0.05, max: 0.7 })))
       driveMove = vecNorm(vecSub(leadPt, me.pos))
@@ -231,13 +271,24 @@ step = (state) => {
       driveMove = vecNorm(vecSub([forwardX * 1350, flankDir * 1250], me.pos))
     }
 
-    txTruck = nearestFoe != null && (state.tick % 8 == 0)
-      ? { channel: nearestFoe.role == "tank" ? "armor" : "contact", payload: { id: nearestFoe.id, role: nearestFoe.role, pos: nearestFoe.pos, vel: nearestFoe.vel, hp: nearestFoe.hp, alt: nearestFoe.altitude } }
-      : null
+    // Emergency brake if a friendly soldier is directly ahead of our bumper!
+    if !wantMountMode && allyDirectlyAhead != null && mySpd > 35 {
+      wantMountMode = true
+      driveMove = [0, 0]
+    }
+
+    // Broadcast #truck_ready when parked for boarding, #truck_drop when unloading, or #contact/#armor
+    txTruck = wantMountMode && me.passengerCount < 5 && (state.tick % 4 == 0)
+      ? { channel: "truck_ready", payload: { id: me.id, pos: me.pos, seats: 5 - me.passengerCount } }
+      : wantUnload
+        ? { channel: "truck_drop", payload: { pos: me.pos } }
+        : nearestFoe != null && (state.tick % 8 == 0)
+          ? { channel: nearestFoe.role == "tank" ? "armor" : "contact", payload: { id: nearestFoe.id, role: nearestFoe.role, pos: nearestFoe.pos, vel: nearestFoe.vel, hp: nearestFoe.hp, alt: nearestFoe.altitude } }
+          : null
 
     nav = wantMountMode
       ? { move: [0, 0], memory: { stuckTicks: 0, evadeTicks: 0, evadeSign: state.memory?.evadeSign ?? flankDir } }
-      : steerVehicle(me, vecAdd(driveMove, tankAvoid), structures, wallPull, state.memory)
+      : steerVehicle(me, vecAdd(vecAdd(driveMove, tankAvoid), allyAvoid), structures, wallPull, state.memory)
 
     return {
       move: nav.move,
@@ -491,16 +542,44 @@ step = (state) => {
       }
     : null
 
+  // Radio-coordinated truck boarding + dodging moving friendly vehicles!
+  movingFriendlyVeh = sortBy((a) => a.dist, filter((a) => (a.role == "truck" || a.role == "tank") && a.dist < 240 && vecLen(a.vel) > 38, allies))[0] ?? null
+  vehDodge = [0, 0]
+  if movingFriendlyVeh != null {
+    vDir = vecNorm(movingFriendlyVeh.vel)
+    toMe = vecSub(me.pos, movingFriendlyVeh.pos)
+    // Sidestep perpendicular to the oncoming vehicle's path
+    sideSign = (toMe[0] * -vDir[1] + toMe[1] * vDir[0]) >= 0 ? 1 : -1
+    vehDodge = vecAdd(vecScale([-vDir[1] * sideSign, vDir[0] * sideSign], 2.2), vecScale(vecNorm(toMe), 1.0))
+  }
+
+  readyTruck = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.mountMode && a.passengerCount < 5 && a.dist < 380 && vecLen(a.vel) < 28, allies))[0] ?? null
+  truckReadyMsg = find((m) => m.channel == "truck_ready" && m.payload?.pos, inbox)
+  wantRide = !me.mounted && myBuilding == null && dist > 900 && !isDroneThreat && liveNade == null
+  mountTargetId = (wantRide && readyTruck != null && readyTruck.dist < 120) ? readyTruck.id : null
+  rideMove = (wantRide && readyTruck != null)
+    ? vecNorm(vecSub(readyTruck.pos, me.pos))
+    : (wantRide && truckReadyMsg != null && vecLen(vecSub(truckReadyMsg.payload.pos, me.pos)) < 480)
+      ? vecNorm(vecSub(truckReadyMsg.payload.pos, me.pos))
+      : null
+
   wantReload = !me.reloading && me.ammo <= 5 && me.reserveAmmo > 0 && (target == null || target.occluded || dist > 680)
 
   tx = (atTarget ?? target) != null && (state.tick % 8 == 0)
     ? { channel: atTarget != null ? "armor" : "contact", payload: { id: (atTarget ?? target).id, role: (atTarget ?? target).role, pos: (atTarget ?? target).pos, vel: (atTarget ?? target).vel, hp: (atTarget ?? target).hp, alt: (atTarget ?? target).altitude } }
-    : null
+    : (wantRide && readyTruck == null && (state.tick % 10 == (me.index % 10)))
+      ? { channel: "pickup_req", payload: { pos: me.pos } }
+      : null
+
+  finalInfMove = rideMove != null
+    ? vecAdd(vecAdd(rideMove, vehDodge), safety)
+    : vecAdd(vecAdd(vecAdd(baseMove, sep), vehDodge), safety)
 
   return {
-    move: vecAdd(vecAdd(baseMove, sep), safety),
-    sprint: wantSprint,
-    crouch: wantCrouch,
+    move: finalInfMove,
+    sprint: wantSprint || (rideMove != null && me.stamina > 25),
+    crouch: rideMove != null ? false : wantCrouch,
+    mount: mountTargetId,
     fire: shouldFire ? { aim: aimDir, targetAltitude: targetAlt + 18 } : false,
     rocket: rocketCmd,
     grenade: throwGrenade,
@@ -538,53 +617,67 @@ vecNorm = (v) => {
 steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   dDir = vecNorm(desiredDir)
   spd = vecLen(me.vel)
+  isTankVeh = me.role == "tank"
   prevStuck = mem?.stuckTicks ?? 0
   prevEvade = mem?.evadeTicks ?? 0
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  isStalled = vecLen(desiredDir) > 0.25 && spd < 36
+  stallThresh = isTankVeh ? 24 : 36
+  isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 4 ? 22 : (prevEvade > 0 ? prevEvade - 1 : 0)
-  evadeSign = (stuckTicks == 4 && prevEvade == 0) ? -prevSign : prevSign
+  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check for any building/wall directly ahead along our desired heading
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 310, structures))
+  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
+  extraPad = isTankVeh ? 88 : 58
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
   aheadBlocker = find((s) => {
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
     fwd = vecDot(toS, dDir)
-    if fwd < -20 || fwd > s.radius + 260 { return false }
+    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
     lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + 55)
+    return lat < (s.radius + me.radius + extraPad)
   }, nearBlockers)
+
+  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
+  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  allRepulse = reduce((acc, s) => {
+    away = vecNorm(vecSub(me.pos, s.pos))
+    pad = isTankVeh ? 185 : 135
+    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    return vecAdd(acc, vecScale(away, w))
+  }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
-  if evadeTicks > 0 && nearest != null {
-    // Hard unstuck detour: back slightly off the wall and swing cleanly around the corner
-    away = vecNorm(vecSub(me.pos, nearest.pos))
-    slide = [-away[1] * evadeSign, away[0] * evadeSign]
-    steer = vecAdd(vecScale(away, 0.85), vecScale(slide, 1.85))
+  if evadeTicks > 0 {
+    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
+    if evadeTicks > 13 {
+      backDir = vecScale(me.heading, -1.6)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+      steer = vecAdd(backDir, sideDir)
+    } else if nearest != null {
+      away = vecNorm(vecSub(me.pos, nearest.pos))
+      slide = [-away[1] * evadeSign, away[0] * evadeSign]
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+    } else {
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+    }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint around the blocking building!
+    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
-    // Pick the side of the building we're already slightly closer to (or locked evadeSign)
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 25 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + 95)))
+    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
-  // Repulse from very close structures (< 120u) without cancelling forward cornering
-  repulse = nearest != null && nearest.dist < 120
-    ? vecScale(vecNorm(vecSub(me.pos, nearest.pos)), mathClamp({ value: (120 - nearest.dist) / 55, min: 0.3, max: 1.5 }))
-    : [0, 0]
-
   return {
-    move: vecAdd(vecAdd(steer, repulse), wallPull),
+    move: vecAdd(vecAdd(steer, allRepulse), wallPull),
     memory: { stuckTicks: stuckTicks, evadeTicks: evadeTicks, evadeSign: evadeSign }
   }
 }
@@ -674,53 +767,67 @@ vecNorm = (v) => {
 steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   dDir = vecNorm(desiredDir)
   spd = vecLen(me.vel)
+  isTankVeh = me.role == "tank"
   prevStuck = mem?.stuckTicks ?? 0
   prevEvade = mem?.evadeTicks ?? 0
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  isStalled = vecLen(desiredDir) > 0.25 && spd < 36
+  stallThresh = isTankVeh ? 24 : 36
+  isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 4 ? 22 : (prevEvade > 0 ? prevEvade - 1 : 0)
-  evadeSign = (stuckTicks == 4 && prevEvade == 0) ? -prevSign : prevSign
+  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check for any building/wall directly ahead along our desired heading
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 310, structures))
+  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
+  extraPad = isTankVeh ? 88 : 58
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
   aheadBlocker = find((s) => {
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
     fwd = vecDot(toS, dDir)
-    if fwd < -20 || fwd > s.radius + 260 { return false }
+    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
     lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + 55)
+    return lat < (s.radius + me.radius + extraPad)
   }, nearBlockers)
+
+  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
+  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  allRepulse = reduce((acc, s) => {
+    away = vecNorm(vecSub(me.pos, s.pos))
+    pad = isTankVeh ? 185 : 135
+    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    return vecAdd(acc, vecScale(away, w))
+  }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
-  if evadeTicks > 0 && nearest != null {
-    // Hard unstuck detour: back slightly off the wall and swing cleanly around the corner
-    away = vecNorm(vecSub(me.pos, nearest.pos))
-    slide = [-away[1] * evadeSign, away[0] * evadeSign]
-    steer = vecAdd(vecScale(away, 0.85), vecScale(slide, 1.85))
+  if evadeTicks > 0 {
+    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
+    if evadeTicks > 13 {
+      backDir = vecScale(me.heading, -1.6)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+      steer = vecAdd(backDir, sideDir)
+    } else if nearest != null {
+      away = vecNorm(vecSub(me.pos, nearest.pos))
+      slide = [-away[1] * evadeSign, away[0] * evadeSign]
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+    } else {
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+    }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint around the blocking building!
+    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
-    // Pick the side of the building we're already slightly closer to (or locked evadeSign)
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 25 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + 95)))
+    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
-  // Repulse from very close structures (< 120u) without cancelling forward cornering
-  repulse = nearest != null && nearest.dist < 120
-    ? vecScale(vecNorm(vecSub(me.pos, nearest.pos)), mathClamp({ value: (120 - nearest.dist) / 55, min: 0.3, max: 1.5 }))
-    : [0, 0]
-
   return {
-    move: vecAdd(vecAdd(steer, repulse), wallPull),
+    move: vecAdd(vecAdd(steer, allRepulse), wallPull),
     memory: { stuckTicks: stuckTicks, evadeTicks: evadeTicks, evadeSign: evadeSign }
   }
 }
@@ -820,53 +927,67 @@ vecNorm = (v) => {
 steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   dDir = vecNorm(desiredDir)
   spd = vecLen(me.vel)
+  isTankVeh = me.role == "tank"
   prevStuck = mem?.stuckTicks ?? 0
   prevEvade = mem?.evadeTicks ?? 0
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  isStalled = vecLen(desiredDir) > 0.25 && spd < 36
+  stallThresh = isTankVeh ? 24 : 36
+  isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 4 ? 22 : (prevEvade > 0 ? prevEvade - 1 : 0)
-  evadeSign = (stuckTicks == 4 && prevEvade == 0) ? -prevSign : prevSign
+  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check for any building/wall directly ahead along our desired heading
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 310, structures))
+  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
+  extraPad = isTankVeh ? 88 : 58
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
   aheadBlocker = find((s) => {
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
     fwd = vecDot(toS, dDir)
-    if fwd < -20 || fwd > s.radius + 260 { return false }
+    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
     lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + 55)
+    return lat < (s.radius + me.radius + extraPad)
   }, nearBlockers)
+
+  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
+  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  allRepulse = reduce((acc, s) => {
+    away = vecNorm(vecSub(me.pos, s.pos))
+    pad = isTankVeh ? 185 : 135
+    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    return vecAdd(acc, vecScale(away, w))
+  }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
-  if evadeTicks > 0 && nearest != null {
-    // Hard unstuck detour: back slightly off the wall and swing cleanly around the corner
-    away = vecNorm(vecSub(me.pos, nearest.pos))
-    slide = [-away[1] * evadeSign, away[0] * evadeSign]
-    steer = vecAdd(vecScale(away, 0.85), vecScale(slide, 1.85))
+  if evadeTicks > 0 {
+    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
+    if evadeTicks > 13 {
+      backDir = vecScale(me.heading, -1.6)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+      steer = vecAdd(backDir, sideDir)
+    } else if nearest != null {
+      away = vecNorm(vecSub(me.pos, nearest.pos))
+      slide = [-away[1] * evadeSign, away[0] * evadeSign]
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+    } else {
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+    }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint around the blocking building!
+    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
-    // Pick the side of the building we're already slightly closer to (or locked evadeSign)
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 25 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + 95)))
+    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
-  // Repulse from very close structures (< 120u) without cancelling forward cornering
-  repulse = nearest != null && nearest.dist < 120
-    ? vecScale(vecNorm(vecSub(me.pos, nearest.pos)), mathClamp({ value: (120 - nearest.dist) / 55, min: 0.3, max: 1.5 }))
-    : [0, 0]
-
   return {
-    move: vecAdd(vecAdd(steer, repulse), wallPull),
+    move: vecAdd(vecAdd(steer, allRepulse), wallPull),
     memory: { stuckTicks: stuckTicks, evadeTicks: evadeTicks, evadeSign: evadeSign }
   }
 }

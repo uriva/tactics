@@ -1,5 +1,62 @@
 import type { TransmissionMessage } from "../sim/types.ts";
 
+export function formatRadioCallout(msg: TransmissionMessage): string {
+  const speaker = msg.from
+    .replace("-TRK", " truck ")
+    .replace("-TNK", " tank ")
+    .replace("-D", " drone ")
+    .replace("-", " ");
+  const ch = msg.channel.toLowerCase();
+
+  let sector = "";
+  let seats: number | null = null;
+  if (msg.payload && typeof msg.payload === "object") {
+    const p = msg.payload as Record<string, unknown>;
+    if (typeof p.seats === "number") seats = p.seats;
+    const pos = Array.isArray(p.pos)
+      ? p.pos
+      : Array.isArray(p.enemyPos)
+        ? p.enemyPos
+        : null;
+    if (pos && pos.length >= 2) {
+      const y = Number(pos[1]);
+      const x = Number(pos[0]);
+      if (Number.isFinite(y) && Number.isFinite(x)) {
+        if (y < -420) sector = "north lane";
+        else if (y > 420) sector = "south lane";
+        else if (Math.abs(x) < 420) sector = "mid";
+        else sector = x > 0 ? "east" : "west";
+      }
+    }
+  }
+
+  if (ch === "pickup_req") {
+    return `${speaker}, requesting truck pickup${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "truck_ready") {
+    return `${speaker}, halted for boarding${seats !== null ? `, ${seats} seats` : ""}.`;
+  }
+  if (ch === "truck_drop") {
+    return `${speaker}, deploying squad${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "armor") {
+    return `${speaker}, enemy armor spotted${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "recon") {
+    return `${speaker}, recon contact${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "sos") {
+    return `${speaker}, taking fire${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "kill" || ch === "target") {
+    return `${speaker}, target locked${sector ? `, ${sector}` : ""}.`;
+  }
+  if (ch === "contact") {
+    return `${speaker}, contact${sector ? `, ${sector}` : ""}.`;
+  }
+  return `${speaker}, ${ch}${sector ? `, ${sector}` : ""}.`;
+}
+
 class TacticalRadioTts {
   private enabled = true;
   private lastSpokenAt = 0;
@@ -61,39 +118,7 @@ class TacticalRadioTts {
   }
 
   private formatCallout(msg: TransmissionMessage): string {
-    const speaker = msg.from.replace("-D", " drone ").replace("-", " ");
-    const ch = msg.channel.toLowerCase();
-
-    let sector = "";
-    if (msg.payload && typeof msg.payload === "object") {
-      const p = msg.payload as Record<string, unknown>;
-      const pos = Array.isArray(p.pos)
-        ? p.pos
-        : Array.isArray(p.enemyPos)
-          ? p.enemyPos
-          : null;
-      if (pos && pos.length >= 2) {
-        const y = Number(pos[1]);
-        const x = Number(pos[0]);
-        if (Number.isFinite(y) && Number.isFinite(x)) {
-          if (y < -220) sector = "north lane";
-          else if (y > 220) sector = "south lane";
-          else if (Math.abs(x) < 220) sector = "mid";
-          else sector = x > 0 ? "east" : "west";
-        }
-      }
-    }
-
-    if (ch === "sos") {
-      return `${speaker}, taking fire${sector ? `, ${sector}` : ""}.`;
-    }
-    if (ch === "kill" || ch === "target") {
-      return `${speaker}, target locked${sector ? `, ${sector}` : ""}.`;
-    }
-    if (ch === "contact") {
-      return `${speaker}, contact${sector ? `, ${sector}` : ""}.`;
-    }
-    return `${speaker}, ${ch}${sector ? `, ${sector}` : ""}.`;
+    return formatRadioCallout(msg);
   }
 
   /**
