@@ -2379,6 +2379,40 @@ export class BattleSimulation {
     if (this.status === "paused") this.status = "running";
   }
 
+  private segmentBlockedByVehicle(
+    a: Vec2,
+    az: number,
+    b: Vec2,
+    bz: number,
+    veh: ShipState,
+  ): boolean {
+    if (veh.role !== "tank" && veh.role !== "truck") return false;
+    if (this.era === "medieval" && veh.unitClass === "cavalry") return false;
+    const hLen = veh.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN;
+    const hWid = veh.role === "tank" ? TANK_HALF_W : TRUCK_HALF_W;
+    const vehH = veh.role === "tank" ? 56 : 58;
+    const baseAlt = veh.altitude;
+    const hx = veh.heading[0];
+    const hy = veh.heading[1];
+    const rx = -hy;
+    const ry = hx;
+    // Transform segment endpoints into the vehicle's local OBB space
+    const dax = a[0] - veh.pos[0];
+    const day = a[1] - veh.pos[1];
+    const dbx = b[0] - veh.pos[0];
+    const dby = b[1] - veh.pos[1];
+    const la: Vec2 = [dax * hx + day * hy, dax * rx + day * ry];
+    const lb: Vec2 = [dbx * hx + dby * hy, dbx * rx + dby * ry];
+    const hit = segmentRectInterval(la, lb, { cx: 0, cy: 0, w: hLen * 2, h: hWid * 2 });
+    if (!hit) return false;
+    const [t0, t1] = hit;
+    const z0 = az + (bz - az) * t0;
+    const z1 = az + (bz - az) * t1;
+    const minZ = Math.min(z0, z1);
+    const maxZ = Math.max(z0, z1);
+    return maxZ >= baseAlt - 4 && minZ <= baseAlt + vehH;
+  }
+
   private isBlastBlocked(
     origin: Vec2,
     originAlt: number,
@@ -2399,8 +2433,19 @@ export class BattleSimulation {
     ) {
       return true;
     }
-    return this.structures.some((st) =>
-      segmentBlockedByStructure3D(origin, originAlt, target.pos, targetAlt, st),
+    if (
+      this.structures.some((st) =>
+        segmentBlockedByStructure3D(origin, originAlt, target.pos, targetAlt, st),
+      )
+    ) {
+      return true;
+    }
+    // Tanks & trucks (both active and burned-out wrecks) shield units behind them from blast waves!
+    return this.ships.some(
+      (veh) =>
+        veh.id !== target.id &&
+        (veh.role === "tank" || veh.role === "truck") &&
+        this.segmentBlockedByVehicle(origin, originAlt, target.pos, targetAlt, veh),
     );
   }
 
@@ -2766,7 +2811,7 @@ export class BattleSimulation {
         if (this.isBlastBlocked(g.pos, g.altitude + 6, target)) continue;
         const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
         const armorMult =
-          target.role === "tank" ? 0.15 : target.role === "truck" ? 0.6 : 1.0;
+          target.role === "tank" ? 0.05 : target.role === "truck" ? 0.3 : 1.0;
         const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         this.lastActionSec = this.elapsed;
@@ -3881,31 +3926,70 @@ export class BattleSimulation {
 
       let hit = false;
       for (const unit of this.ships) {
-        if (!unit.alive || unit.id === p.ownerId || unit.mountedInId) continue;
-        const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
+        if (unit.id === p.ownerId || unit.mountedInId) continue;
+        const isVehHull =
+          (unit.role === "tank" || unit.role === "truck") &&
+          !(this.era === "medieval" && unit.unitClass === "cavalry");
+        if (!unit.alive && !isVehHull) continue;
+
         const unitCenterAlt =
           this.era === "space" || unit.role === "drone"
             ? unit.altitude
-            : unit.role === "tank" || unit.role === "truck"
-              ? unit.altitude + 24
+            : isVehHull
+              ? unit.altitude + 26
               : unit.altitude + (unit.crouching ? 12 : 18);
         const verticalTol =
           this.era === "space"
             ? unit.radius + 16
             : unit.role === "drone"
               ? 28
-              : unit.role === "tank" || unit.role === "truck"
-                ? 36
+              : isVehHull
+                ? 34
                 : unit.crouching
                   ? 18
                   : 24;
-        if (d <= unit.radius + 7 && Math.abs(p.altitude - unitCenterAlt) <= verticalTol) {
+
+        let projHitUnit = false;
+        if (isVehHull && this.era !== "space") {
+          projHitUnit = this.segmentBlockedByVehicle(
+            prevPos,
+            prevAlt,
+            p.pos,
+            p.altitude,
+            unit,
+          );
+        } else {
+          const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
+          projHitUnit =
+            d <= unit.radius + 7 &&
+            Math.abs(p.altitude - unitCenterAlt) <= verticalTol;
+        }
+
+        if (projHitUnit) {
           hit = true;
+          if (!unit.alive) {
+            // Destroyed tank/truck wrecks physically stop bullets & detonate rockets/shells as hard steel cover!
+            if (isExplosiveProj) {
+              this.detonateExplosiveProjectile(p, p.pos, unitCenterAlt);
+            } else {
+              this.explosions.push({
+                id: `exp-${this.nextId++}`,
+                pos: [p.pos[0], p.pos[1]],
+                altitude: p.altitude,
+                team: p.team,
+                age: 0,
+                maxAge: 0.16,
+                scale: 12,
+              });
+            }
+            break;
+          }
           if (isExplosiveProj) {
             this.detonateExplosiveProjectile(p, p.pos, unitCenterAlt);
           } else {
             const rawDmg = p.damage ?? BULLET_DAMAGE;
-            // Heavy tank armor deflects small-arms (5%), shields halve arrows (50%), cruisers resist lasers (35%)
+            // Modern tank composite armor completely ricochets small-arms bullets (0 dmg);
+            // Armored trucks heavily resist bullets (15%); Knight shields halve arrows (50%); Cruisers resist lasers (35%)
             const armorMult =
               p.kind === "arrow" && unit.unitClass === "knight"
                 ? 0.5
@@ -3916,27 +4000,29 @@ export class BattleSimulation {
                       ? 0.72
                       : 1.0
                   : unit.role === "tank"
-                    ? 0.05
+                    ? 0.0
                     : unit.role === "truck"
-                      ? 0.45
+                      ? 0.15
                       : 1.0;
-            const dmg = Math.max(1, Math.round(rawDmg * armorMult));
-            unit.hp = Math.max(0, unit.hp - dmg);
-            this.lastActionSec = this.elapsed;
-            this.lastDamageSec = this.elapsed;
+            const dmg = armorMult <= 0 ? 0 : Math.max(1, Math.round(rawDmg * armorMult));
+            if (dmg > 0) {
+              unit.hp = Math.max(0, unit.hp - dmg);
+              this.lastActionSec = this.elapsed;
+              this.lastDamageSec = this.elapsed;
+            }
             const owner = this.ships.find((s) => s.id === p.ownerId);
-            if (owner && unit.team !== p.team) {
+            if (owner && unit.team !== p.team && dmg > 0) {
               owner.shotsHit += 1;
               owner.damageDealt += dmg;
             }
             this.explosions.push({
               id: `exp-${this.nextId++}`,
               pos: [p.pos[0], p.pos[1]],
-              altitude: unitCenterAlt,
+              altitude: p.altitude,
               team: p.team,
               age: 0,
-              maxAge: unit.hp <= 0 ? 0.65 : 0.22,
-              scale: unit.hp <= 0 ? 44 : 15,
+              maxAge: unit.hp <= 0 ? 0.65 : 0.2,
+              scale: unit.hp <= 0 ? 44 : dmg === 0 ? 10 : 15,
             });
 
             if (unit.hp <= 0) {
@@ -4172,6 +4258,19 @@ export class BattleSimulation {
                   otherEyeAlt,
                   st,
                 ),
+              ) ||
+              this.ships.some(
+                (veh) =>
+                  veh.id !== unit.id &&
+                  veh.id !== other.id &&
+                  (veh.role === "tank" || veh.role === "truck") &&
+                  this.segmentBlockedByVehicle(
+                    unit.pos,
+                    unitEyeAlt,
+                    other.pos,
+                    otherEyeAlt,
+                    veh,
+                  ),
               );
 
             const entry = {

@@ -687,4 +687,46 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(sim.getTeamTelemetry("blue").scriptErrors).toBe(0);
     expect(sim.getTeamTelemetry("red").scriptErrors).toBe(0);
   });
+
+  it("lets tanks and trucks deflect bullets and shield infantry taking cover behind them", () => {
+    const sim = new BattleSimulation(DEFAULT_PLAYER_SCRIPT, DEFAULT_PLAYER_SCRIPT);
+    sim.terrainFeatures = [];
+    sim.structures = [];
+    sim.start();
+
+    const tank = sim.ships.find((s) => s.id === "blue-t1")!;
+    const shieldedInf = sim.ships.find((s) => s.id === "blue-c2")!;
+    const redShooter = sim.ships.find((s) => s.id === "red-c1")!;
+
+    tank.pos = [0, 0];
+    tank.altitude = 0;
+    tank.heading = [0, 1];
+    const tankHpBefore = tank.hp;
+
+    shieldedInf.pos = [-120, 0];
+    shieldedInf.altitude = 0;
+    const infHpBefore = shieldedInf.hp;
+
+    // Fire a rifle bullet from +160 toward the soldier at -120, directly through the tank at [0, 0]
+    sim.projectiles.push({
+      id: "cover-test-bullet",
+      ownerId: redShooter.id,
+      team: "red",
+      kind: "bullet",
+      damage: 25,
+      pos: [120, 0],
+      vel: [-1200, 0],
+      altitude: 22,
+      vz: 0,
+      age: 0,
+      maxAge: 1,
+    });
+
+    for (let i = 0; i < 8; i++) sim.stepFrame(0.025, false);
+
+    // Bullet was stopped by the tank hull: soldier behind it is untouched AND tank armor shrugged off the bullet!
+    expect(sim.projectiles.length).toBe(0);
+    expect(shieldedInf.hp).toBe(infHpBefore);
+    expect(tank.hp).toBe(tankHpBefore);
+  });
 });
