@@ -1741,8 +1741,14 @@ function createVehicleMesh(
 function createTankMesh(
   mats: StreetscapeMaterials,
   turretYaw = 0.25,
-): THREE.Group {
+): {
+  group: THREE.Group;
+  wheels: THREE.Object3D[];
+  treadPlates: Array<{ mesh: THREE.Mesh; u: number; side: number }>;
+} {
   const g = new THREE.Group();
+  const wheels: THREE.Object3D[] = [];
+  const treadPlates: Array<{ mesh: THREE.Mesh; u: number; side: number }> = [];
   const hullLen = 148;
   const hullW = 76;
   const hullH = 24;
@@ -1767,6 +1773,33 @@ function createTankMesh(
   glacis.castShadow = true;
   g.add(glacis);
 
+  // Heavy angled front steel dozer / mine-plow blade + twin hydraulic actuator arms
+  const dozerBlade = new THREE.Mesh(
+    new THREE.BoxGeometry(8, 18, hullW * 0.96),
+    mats.tankDarkMat,
+  );
+  dozerBlade.position.set(hullLen * 0.57, 11, 0);
+  dozerBlade.rotation.z = 0.28;
+  dozerBlade.castShadow = true;
+  g.add(dozerBlade);
+
+  const bladeEdge = new THREE.Mesh(
+    new THREE.BoxGeometry(5, 3.5, hullW * 0.98),
+    mats.rimMat,
+  );
+  bladeEdge.position.set(hullLen * 0.59, 3.5, 0);
+  g.add(bladeEdge);
+
+  for (const side of [-1, 1]) {
+    const ram = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.0, 2.4, 24, 6),
+      mats.rimMat,
+    );
+    ram.rotation.z = Math.PI / 2;
+    ram.position.set(hullLen * 0.48, 11, side * 22);
+    g.add(ram);
+  }
+
   // Rear engine deck louvered grille
   const engineDeck = new THREE.Mesh(
     new THREE.BoxGeometry(44, 3, hullW * 0.62),
@@ -1775,36 +1808,51 @@ function createTankMesh(
   engineDeck.position.set(-hullLen * 0.28, 31, 0);
   g.add(engineDeck);
 
-  // Left & right armored track housings, ERA side skirts, and 6 road wheels per side
-  const wheelGeo = new THREE.CylinderGeometry(8.5, 8.5, 11, 10);
+  // Left & right armored track frames, spinning road wheels, sprockets & animated metallic caterpillar tread plates!
+  const wheelGeo = new THREE.CylinderGeometry(8.2, 8.2, 11, 10);
   wheelGeo.rotateX(Math.PI / 2);
+  const spokeGeo = new THREE.BoxGeometry(13, 2.2, 11.6);
+  const treadPlateGeo = new THREE.BoxGeometry(10.5, 2.6, 16.5);
+
   for (const side of [-1, 1]) {
     const tz = side * (hullW * 0.44);
-    const trackBox = new THREE.Mesh(
-      new THREE.BoxGeometry(hullLen * 1.02, 16, 15),
+    const trackCore = new THREE.Mesh(
+      new THREE.BoxGeometry(hullLen * 0.96, 13, 12.5),
       mats.tireMat,
     );
-    trackBox.position.set(0, 10, tz);
-    trackBox.castShadow = true;
-    g.add(trackBox);
+    trackCore.position.set(0, 10, tz);
+    trackCore.castShadow = true;
+    g.add(trackCore);
 
     // Side armored skirt + ERA reactive armor blocks
     const skirt = new THREE.Mesh(
-      new THREE.BoxGeometry(hullLen * 0.96, 13, 3.2),
+      new THREE.BoxGeometry(hullLen * 0.96, 12, 3.2),
       mats.tankArmorMat,
     );
-    skirt.position.set(0, 19, side * (hullW * 0.54));
+    skirt.position.set(0, 20, side * (hullW * 0.55));
     skirt.castShadow = true;
     g.add(skirt);
 
+    // 6 spinning metallic road wheels + front idler & rear drive sprocket
     for (let w = 0; w < 6; w++) {
       const wx = -54 + w * 21.6;
-      const rw = new THREE.Mesh(wheelGeo, mats.tankDarkMat);
-      rw.position.set(wx, 9, tz);
-      g.add(rw);
+      const wPivot = new THREE.Group();
+      wPivot.position.set(wx, 9, tz);
+      wPivot.add(new THREE.Mesh(wheelGeo, mats.tankDarkMat));
+      wPivot.add(new THREE.Mesh(spokeGeo, mats.rimMat));
+      g.add(wPivot);
+      wheels.push(wPivot);
     }
 
-    // Headlight & taillight
+    // 18 articulated steel caterpillar track grouser plates wrapping the full loop!
+    const linkCount = 18;
+    for (let k = 0; k < linkCount; k++) {
+      const plate = new THREE.Mesh(treadPlateGeo, k % 2 === 0 ? mats.rimMat : mats.tankDarkMat);
+      g.add(plate);
+      treadPlates.push({ mesh: plate, u: k / linkCount, side });
+    }
+
+    // Headlight
     const hl = new THREE.Mesh(
       new THREE.BoxGeometry(3, 4.5, 5.5),
       mats.headlightMat,
@@ -1897,11 +1945,17 @@ function createTankMesh(
   }
 
   g.add(turret);
-  return g;
+  return { group: g, wheels, treadPlates };
 }
 
-function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
+function createMilitaryTruckMesh(mats: StreetscapeMaterials): {
+  group: THREE.Group;
+  frontSteerPivots: THREE.Group[];
+  wheels: THREE.Object3D[];
+} {
   const g = new THREE.Group();
+  const frontSteerPivots: THREE.Group[] = [];
+  const wheels: THREE.Object3D[] = [];
   const len = 152;
   const wid = 58;
   const wheelR = 13.5;
@@ -2024,26 +2078,38 @@ function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
   canopyRoof.castShadow = true;
   g.add(canopyRoof);
 
-  // 6x6 heavy off-road tires + steel rims (1 front axle, 2 rear tandem axles)
+  // 6x6 heavy off-road tires + steel rims + visible lug spokes (front axle pivots to steer; all 6 spin!)
   const wheelGeo = new THREE.CylinderGeometry(wheelR, wheelR, 9, 12);
   wheelGeo.rotateX(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.5, wheelR * 0.5, 9.6, 10);
+  const rimGeo = new THREE.CylinderGeometry(wheelR * 0.52, wheelR * 0.52, 9.6, 10);
   rimGeo.rotateX(Math.PI / 2);
+  const lugGeo = new THREE.BoxGeometry(wheelR * 1.7, 2.2, 9.9);
 
-  for (const ax of [len * 0.34, -len * 0.12, -len * 0.36]) {
+  const axles = [
+    { x: len * 0.34, steerable: true },
+    { x: -len * 0.12, steerable: false },
+    { x: -len * 0.36, steerable: false },
+  ];
+  for (const axle of axles) {
     for (const side of [-1, 1]) {
-      const wheel = new THREE.Mesh(wheelGeo, mats.tireMat);
-      wheel.position.set(ax, wheelR, side * (wid * 0.47));
-      wheel.castShadow = true;
-      g.add(wheel);
+      const steerPivot = new THREE.Group();
+      steerPivot.position.set(axle.x, wheelR, side * (wid * 0.47));
+      if (axle.steerable) frontSteerPivots.push(steerPivot);
 
-      const rim = new THREE.Mesh(rimGeo, mats.tankDarkMat);
-      rim.position.set(ax, wheelR, side * (wid * 0.47));
-      g.add(rim);
+      const spinHub = new THREE.Group();
+      const wheel = new THREE.Mesh(wheelGeo, mats.tireMat);
+      wheel.castShadow = true;
+      spinHub.add(wheel);
+      spinHub.add(new THREE.Mesh(rimGeo, mats.tankDarkMat));
+      spinHub.add(new THREE.Mesh(lugGeo, mats.rimMat));
+
+      steerPivot.add(spinHub);
+      g.add(steerPivot);
+      wheels.push(spinHub);
     }
   }
 
-  return g;
+  return { group: g, frontSteerPivots, wheels };
 }
 
 type TreeStyle = "oak" | "cypress" | "pine" | "olive" | "palm";
@@ -3286,6 +3352,10 @@ export function Arena3D({
         mountTo: [number, number, number];
         mountEntering: boolean;
         renderYaw: number;
+        vehicleWheels: THREE.Object3D[];
+        frontSteerPivots: THREE.Group[];
+        tankTreads: Array<{ mesh: THREE.Mesh; u: number; side: number }>;
+        treadPhase: number;
       }
     >();
 
@@ -3853,13 +3923,19 @@ export function Arena3D({
       let xrayGroup: THREE.Group | null = null;
       let rotors: THREE.Mesh[] = [];
       let droneBeacon: THREE.Mesh | null = null;
+      let vehicleWheels: THREE.Object3D[] = [];
+      let frontSteerPivots: THREE.Group[] = [];
+      let tankTreads: Array<{ mesh: THREE.Mesh; u: number; side: number }> = [];
       if (unit.role === "drone") {
         const built = createDroneMesh(color);
         group = built.group;
         rotors = built.rotors;
         droneBeacon = built.beacon;
       } else if (unit.role === "tank") {
-        group = createTankMesh(streetMats, 0);
+        const built = createTankMesh(streetMats, 0);
+        group = built.group;
+        vehicleWheels = built.wheels;
+        tankTreads = built.treadPlates;
         group.rotation.order = "YXZ";
         // Crisp team-colored IFF turret stripe & commander beacon so Blue vs Red tanks pop from RTS height
         const iffMat = new THREE.MeshStandardMaterial({
@@ -3877,7 +3953,10 @@ export function Arena3D({
         iffBeacon.position.set(-6, 58, -11);
         group.add(iffBeacon);
       } else if (unit.role === "truck") {
-        group = createMilitaryTruckMesh(streetMats);
+        const built = createMilitaryTruckMesh(streetMats);
+        group = built.group;
+        vehicleWheels = built.wheels;
+        frontSteerPivots = built.frontSteerPivots;
         group.rotation.order = "YXZ";
         // Team-colored IFF stripe across canopy roof (unarmed troop transport truck)
         const iffMat = new THREE.MeshStandardMaterial({
@@ -4019,6 +4098,10 @@ export function Arena3D({
           unit.role === "tank" || unit.role === "truck"
             ? Math.atan2(-unit.heading[1], unit.heading[0])
             : Math.atan2(unit.heading[0], unit.heading[1]),
+        vehicleWheels,
+        frontSteerPivots,
+        tankTreads,
+        treadPhase: 0,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -4455,6 +4538,47 @@ export function Arena3D({
               unit.pos[1],
             );
             entry.group.rotation.set(0, entry.renderYaw, slopePitch);
+
+            // Animate physical wheel steering, wheel rolling, and tank metal caterpillar treads!
+            const fwdSpeed = unit.vel[0] * hx + unit.vel[1] * hz;
+            const wheelR = unit.role === "tank" ? 8.2 : 13.5;
+            const spinDelta = (fwdSpeed / wheelR) * dt;
+            for (const w of entry.vehicleWheels) {
+              w.rotation.z -= spinDelta;
+            }
+            if (unit.role === "truck") {
+              const steerVis = -(unit.steerAngle ?? 0);
+              for (const pivot of entry.frontSteerPivots) {
+                pivot.rotation.y = steerVis;
+              }
+            } else if (entry.tankTreads.length > 0) {
+              // Roll metallic caterpillar track plates continuously around the track loop
+              entry.treadPhase = (entry.treadPhase + (fwdSpeed * dt) / 316) % 1;
+              if (entry.treadPhase < 0) entry.treadPhase += 1;
+              const topLen = 136;
+              const loopHalf = topLen + 22;
+              for (const tp of entry.tankTreads) {
+                const u = (tp.u + entry.treadPhase) % 1;
+                const s = u * loopHalf * 2;
+                const tz = tp.side * 33.5;
+                if (s < topLen) {
+                  tp.mesh.position.set(-topLen / 2 + s, 17.5, tz);
+                  tp.mesh.rotation.z = 0;
+                } else if (s < loopHalf) {
+                  const a = ((s - topLen) / 22) * Math.PI;
+                  tp.mesh.position.set(topLen / 2 + Math.sin(a) * 8.5, 9.5 + Math.cos(a) * 8, tz);
+                  tp.mesh.rotation.z = -a;
+                } else if (s < loopHalf + topLen) {
+                  const sb = s - loopHalf;
+                  tp.mesh.position.set(topLen / 2 - sb, 1.5, tz);
+                  tp.mesh.rotation.z = 0;
+                } else {
+                  const a = ((s - loopHalf - topLen) / 22) * Math.PI;
+                  tp.mesh.position.set(-topLen / 2 - Math.sin(a) * 8.5, 9.5 - Math.cos(a) * 8, tz);
+                  tp.mesh.rotation.z = -a;
+                }
+              }
+            }
           } else if (unit.role === "drone") {
             entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.2;
             // Nose-down dive / nose-up climb pitch from vertical velocity & forward speed

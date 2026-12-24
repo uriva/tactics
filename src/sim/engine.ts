@@ -1785,18 +1785,59 @@ export class BattleSimulation {
         }
       }
 
-      const accel = isTruck && unit.mountMode ? ([0, 0] as Vec2) : clampVec(unit.thrust, 1);
-      unit.vel[0] += accel[0] * maxAccel * dt;
-      unit.vel[1] += accel[1] * maxAccel * dt;
+      if (isTruck) {
+        // Real Ackermann / bicycle-model wheeled kinematics: trucks CANNOT rotate in place!
+        const hAng = Math.atan2(unit.heading[1], unit.heading[0]);
+        let fwdSpeed = unit.vel[0] * unit.heading[0] + unit.vel[1] * unit.heading[1];
+        const thrustMag = vecLen(unit.thrust);
+        let desiredSteer = 0;
+        let throttle = 0;
 
-      const effectiveDrag = isTruck && unit.mountMode ? drag * 4.5 : drag;
-      const damping = Math.exp(-effectiveDrag * dt);
-      unit.vel[0] *= damping;
-      unit.vel[1] *= damping;
+        if (!unit.mountMode && thrustMag > 0.05) {
+          const desAng = Math.atan2(unit.thrust[1], unit.thrust[0]);
+          let diff = desAng - hAng;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
 
-      unit.vel = clampVec(unit.vel, maxSpeed);
-      unit.pos[0] += unit.vel[0] * dt;
-      unit.pos[1] += unit.vel[1] * dt;
+          if (Math.abs(diff) > Math.PI * 0.72 && fwdSpeed < 65) {
+            // Reverse + counter-steer to back out of tight spots
+            throttle = -0.65;
+            desiredSteer = Math.max(-0.62, Math.min(0.62, -Math.sign(diff) * 0.58));
+          } else {
+            throttle = Math.min(1, thrustMag);
+            desiredSteer = Math.max(-0.62, Math.min(0.62, diff));
+          }
+        }
+
+        const prevSteer = unit.steerAngle ?? 0;
+        unit.steerAngle = prevSteer + (desiredSteer - prevSteer) * Math.min(1, dt * 8.5);
+
+        const effectiveDrag = unit.mountMode ? drag * 4.5 : drag;
+        fwdSpeed += throttle * maxAccel * dt;
+        fwdSpeed *= Math.exp(-effectiveDrag * dt);
+        fwdSpeed = Math.max(-135, Math.min(maxSpeed, fwdSpeed));
+
+        // Heading only rotates proportionally to forward/reverse wheel travel (zero spin when stationary!)
+        const wheelbase = 104;
+        const turnRate = (fwdSpeed / wheelbase) * Math.tan(unit.steerAngle);
+        const nextAng = hAng + turnRate * dt;
+        unit.heading = [Math.cos(nextAng), Math.sin(nextAng)];
+        unit.vel = [unit.heading[0] * fwdSpeed, unit.heading[1] * fwdSpeed];
+        unit.pos[0] += unit.vel[0] * dt;
+        unit.pos[1] += unit.vel[1] * dt;
+      } else {
+        const accel = clampVec(unit.thrust, 1);
+        unit.vel[0] += accel[0] * maxAccel * dt;
+        unit.vel[1] += accel[1] * maxAccel * dt;
+
+        const damping = Math.exp(-drag * dt);
+        unit.vel[0] *= damping;
+        unit.vel[1] *= damping;
+
+        unit.vel = clampVec(unit.vel, maxSpeed);
+        unit.pos[0] += unit.vel[0] * dt;
+        unit.pos[1] += unit.vel[1] * dt;
+      }
 
       // Full 3D vertical flight physics for FPV drones (ground-relative floor & high ceiling)
       if (isDrone) {
@@ -1967,7 +2008,7 @@ export class BattleSimulation {
       }
 
       const speed = vecLen(unit.vel);
-      if (speed > 8) {
+      if (!isTruck && speed > 8) {
         unit.heading = [unit.vel[0] / speed, unit.vel[1] / speed];
       }
 

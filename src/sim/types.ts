@@ -108,6 +108,7 @@ export interface ShipState {
   mountedInId?: string | null;
   passengers?: string[];
   mountMode?: boolean;
+  steerAngle?: number;
   radius: number;
   memory: Record<string, unknown>;
   trail: Vec2[];
