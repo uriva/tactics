@@ -3298,6 +3298,7 @@ export function Arena3D({
         mountFrom: [number, number, number];
         mountTo: [number, number, number];
         mountEntering: boolean;
+        renderYaw: number;
       }
     >();
 
@@ -4027,6 +4028,10 @@ export function Arena3D({
         mountFrom: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
         mountTo: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
         mountEntering: false,
+        renderYaw:
+          unit.role === "tank" || unit.role === "truck"
+            ? Math.atan2(-unit.heading[1], unit.heading[0])
+            : Math.atan2(unit.heading[0], unit.heading[1]),
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -4424,12 +4429,30 @@ export function Arena3D({
             unit.role === "drone" ? y : y + 0.6,
             unit.pos[1],
           );
-          entry.group.rotation.y = Math.atan2(unit.heading[0], unit.heading[1]);
+
+          // Smooth rate-limited angular turning (no instant teleportation spins!)
+          const targetYaw =
+            unit.role === "tank" || unit.role === "truck"
+              ? Math.atan2(-unit.heading[1], unit.heading[0])
+              : Math.atan2(unit.heading[0], unit.heading[1]);
+          let dYaw = targetYaw - entry.renderYaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          const turnRate =
+            unit.role === "tank"
+              ? 1.75
+              : unit.role === "truck"
+                ? 2.85
+                : unit.role === "drone"
+                  ? 8.5
+                  : 7.5;
+          const maxTurnStep = turnRate * dt;
+          entry.renderYaw += Math.max(-maxTurnStep, Math.min(maxTurnStep, dYaw));
+          entry.group.rotation.y = entry.renderYaw;
 
           if (unit.role === "tank" || unit.role === "truck") {
-            const hx = unit.heading[0];
-            const hz = unit.heading[1];
-            const vYaw = Math.atan2(-hz, hx);
+            const hx = Math.cos(entry.renderYaw);
+            const hz = -Math.sin(entry.renderYaw);
             const halfLen = unit.role === "tank" ? 64 : 62;
             const hFront = sim.getGroundHeight(unit.pos[0] + hx * halfLen, unit.pos[1] + hz * halfLen);
             const hBack = sim.getGroundHeight(unit.pos[0] - hx * halfLen, unit.pos[1] - hz * halfLen);
@@ -4439,7 +4462,7 @@ export function Arena3D({
               Math.max(y, (hFront + hBack) * 0.5) + 0.6,
               unit.pos[1],
             );
-            entry.group.rotation.set(0, vYaw, slopePitch);
+            entry.group.rotation.set(0, entry.renderYaw, slopePitch);
           } else if (unit.role === "drone") {
             entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.2;
             // Nose-down dive / nose-up climb pitch from vertical velocity & forward speed
