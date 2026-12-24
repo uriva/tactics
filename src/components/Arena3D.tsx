@@ -2957,6 +2957,46 @@ function buildCompoundMeshes(
   structures.forEach((st, idx) => {
     const baseY0 = st.baseAlt ?? 0;
 
+    // Collapsed building or demolished wall -> jagged 3D rubble ruin pile!
+    if (st.collapsed) {
+      const pileW = st.w * 0.96;
+      const pileH = st.h * 0.96;
+      const mound = new THREE.Mesh(
+        new THREE.BoxGeometry(pileW, 12, pileH),
+        mats.wallMat,
+      );
+      mound.position.set(st.pos[0], baseY0 + 3, st.pos[1]);
+      mound.receiveShadow = true;
+      group.add(mound);
+
+      const slabCount = st.kind === "building" ? 7 : 3;
+      for (let s = 0; s < slabCount; s++) {
+        const ang = (s / slabCount) * Math.PI * 2 + idx * 0.7;
+        const rad = Math.min(pileW, pileH) * (0.14 + (s % 3) * 0.11);
+        const sw = 18 + (s % 3) * 14;
+        const sh = 6 + (s % 2) * 5;
+        const sd = 14 + ((s + 1) % 3) * 12;
+        const slab = new THREE.Mesh(
+          new THREE.BoxGeometry(sw, sh, sd),
+          s % 2 === 0 ? mats.wallMat : mats.interiorFloorMat,
+        );
+        slab.position.set(
+          st.pos[0] + Math.cos(ang) * rad,
+          baseY0 + 9 + (s % 3) * 3.5,
+          st.pos[1] + Math.sin(ang) * rad,
+        );
+        slab.rotation.set(
+          ((s % 3) - 1) * 0.28,
+          ang,
+          (((s + 1) % 3) - 1) * 0.24,
+        );
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+      return;
+    }
+
     if (st.kind !== "building") {
       // Render named tactical cover vehicles (Long A Car, B Van, A Site Truck, Banana Car, etc.) as actual 3D vehicles!
       const lowerName = st.name.toLowerCase();
@@ -3404,6 +3444,7 @@ export function Arena3D({
     let compoundGroup: THREE.Group | null = null;
     let streetscapeGroup: THREE.Group | null = null;
     let renderedStructures: ArenaStructure[] | null = null;
+    let renderedStructureVersion = -1;
 
     const syncTerrainAndCompounds = (
       mapId: MapId,
@@ -3411,6 +3452,7 @@ export function Arena3D({
       structures: ArenaStructure[],
       trees: ArenaTree[],
       streetlights: ArenaStreetlight[],
+      structureVersion = 0,
     ) => {
       const mapChanged = renderedMapId !== mapId;
       if (mapChanged) {
@@ -3456,7 +3498,7 @@ export function Arena3D({
         renderedMapId = mapId;
       }
 
-      if (renderedStructures !== structures) {
+      if (renderedStructures !== structures || renderedStructureVersion !== structureVersion) {
         if (compoundGroup) {
           scene.remove(compoundGroup);
           disposeGroupGeometries(compoundGroup);
@@ -3464,6 +3506,7 @@ export function Arena3D({
         compoundGroup = buildCompoundMeshes(structures, compoundMats, streetMats);
         scene.add(compoundGroup);
         renderedStructures = structures;
+        renderedStructureVersion = structureVersion;
       }
     };
 
@@ -3474,6 +3517,7 @@ export function Arena3D({
         simRef.current.structures,
         simRef.current.trees,
         simRef.current.streetlights,
+        simRef.current.structureVersion,
       );
     }
 
@@ -3516,6 +3560,10 @@ export function Arena3D({
         stridePhase: number;
         crouchBlend: number;
         deathProgress: number;
+        blastBlownUp: boolean;
+        ragdollPos: [number, number, number];
+        ragdollVel: [number, number, number];
+        ragdollLanded: boolean;
         wasAlive: boolean;
         wreckSmokeAccum: number;
         wreckFire: THREE.Sprite | null;
@@ -3532,6 +3580,7 @@ export function Arena3D({
         frontSteerPivots: THREE.Group[];
         tankTreads: Array<{ mesh: THREE.Mesh; u: number; side: number }>;
         treadPhase: number;
+        lastTrackPos: [number, number];
       }
     >();
 
@@ -3545,6 +3594,57 @@ export function Arena3D({
     scene.add(fxGroup);
     scene.add(scorchGroup);
     scene.add(debrisGroup);
+
+    // 1-draw-call instanced sand/dirt track marks left behind moving tanks & trucks!
+    const MAX_TRACK_MARKS = 720;
+    const trackMarkGeo = new THREE.PlaneGeometry(1, 1);
+    trackMarkGeo.rotateX(-Math.PI / 2);
+    const trackMarkMat = new THREE.MeshBasicMaterial({
+      color: 0x3b2f22,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const trackMarksMesh = new THREE.InstancedMesh(trackMarkGeo, trackMarkMat, MAX_TRACK_MARKS);
+    trackMarksMesh.count = 0;
+    trackMarksMesh.frustumCulled = false;
+    trackMarksMesh.renderOrder = 2;
+    scene.add(trackMarksMesh);
+    let trackMarkCursor = 0;
+    let trackMarkCount = 0;
+    const trackDummy = new THREE.Object3D();
+
+    const stampSandTrack = (
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      len: number,
+      wid: number,
+    ) => {
+      trackDummy.position.set(x, y, z);
+      trackDummy.rotation.set(0, yaw, 0);
+      trackDummy.scale.set(len, 1, wid);
+      trackDummy.updateMatrix();
+      trackMarksMesh.setMatrixAt(trackMarkCursor, trackDummy.matrix);
+      trackMarkCursor = (trackMarkCursor + 1) % MAX_TRACK_MARKS;
+      if (trackMarkCount < MAX_TRACK_MARKS) {
+        trackMarkCount += 1;
+        trackMarksMesh.count = trackMarkCount;
+      }
+      trackMarksMesh.instanceMatrix.needsUpdate = true;
+    };
+
+    const isOnAsphaltRoad = (x: number, z: number): boolean => {
+      const r = Math.hypot(x, z);
+      const ringMidR = ARENA_RADIUS - 135;
+      if (r >= ringMidR - 92 && r <= ringMidR + 92) return true;
+      if (r < ringMidR - 92 && (Math.abs(x) <= 92 || Math.abs(z) <= 92)) return true;
+      return false;
+    };
 
     // Reusable object pools for projectiles, grenades & volumetric explosion sprites (zero per-frame allocations!)
     const projPool: THREE.Mesh[] = [];
@@ -3580,6 +3680,16 @@ export function Arena3D({
     const debrisMat = new THREE.MeshStandardMaterial({
       color: 0x5c5346,
       roughness: 0.95,
+      flatShading: true,
+    });
+    const blastChunkMat = new THREE.MeshStandardMaterial({
+      color: 0x5c1414,
+      roughness: 0.78,
+      flatShading: true,
+    });
+    const blastGearMat = new THREE.MeshStandardMaterial({
+      color: 0x26292e,
+      roughness: 0.85,
       flatShading: true,
     });
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
@@ -3704,6 +3814,9 @@ export function Arena3D({
       }
       envParticles.length = 0;
       seenExplosionIds.clear();
+      trackMarkCursor = 0;
+      trackMarkCount = 0;
+      trackMarksMesh.count = 0;
       blastFlashIntensity = 0;
       blastFlashLight.intensity = 0;
     };
@@ -3737,7 +3850,8 @@ export function Arena3D({
       const [ex, ez] = exp.pos;
       const isCrash = exp.id.startsWith("crash-");
       const isShellBlast = exp.id.startsWith("shell-");
-      const nearGround = exp.altitude <= groundZ + (isShellBlast ? 48 : 28);
+      const isCollapse = exp.id.startsWith("collapse-");
+      const nearGround = exp.altitude <= groundZ + (isShellBlast || isCollapse ? 56 : 28);
 
       if (exp.isBlast) {
         // Real 3D crater deformation + raised rim + soot when blast is near the ground
@@ -3763,7 +3877,7 @@ export function Arena3D({
         blastFlashIntensity = 4.5;
 
         // Launch rich fountain of tumbling 3D earth/concrete debris chunks & glowing embers!
-        const debrisCount = Math.min(isShellBlast ? 16 : 12, Math.max(0, 125 - envParticles.length));
+        const debrisCount = Math.min(isCollapse ? 22 : isShellBlast ? 16 : 12, Math.max(0, 145 - envParticles.length));
         for (let i = 0; i < debrisCount; i++) {
           const ang = Math.random() * Math.PI * 2;
           const spd = 75 + Math.random() * 230;
@@ -4321,6 +4435,10 @@ export function Arena3D({
         stridePhase: unit.index * 1.1,
         crouchBlend: 0,
         deathProgress: 0,
+        blastBlownUp: false,
+        ragdollPos: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
+        ragdollVel: [0, 0, 0] as [number, number, number],
+        ragdollLanded: false,
         wasAlive: unit.alive,
         wreckSmokeAccum: 0,
         wreckFire,
@@ -4343,6 +4461,7 @@ export function Arena3D({
         frontSteerPivots,
         tankTreads,
         treadPhase: 0,
+        lastTrackPos: [unit.pos[0], unit.pos[1]] as [number, number],
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -4391,6 +4510,7 @@ export function Arena3D({
           sim.structures,
           sim.trees,
           sim.streetlights,
+          sim.structureVersion,
         );
 
         sensorRing.visible = false;
@@ -4415,10 +4535,108 @@ export function Arena3D({
           if (!unit.alive) {
             if (entry.xrayGroup) entry.xrayGroup.visible = false;
             if (unit.role === "combatant") {
-              // Animated multi-phase dying collapse: hit stagger -> knee buckle -> gravity fall -> sloped ground settle
+              // Animated multi-phase dying collapse OR explosive obliteration / ragdoll blast launch!
               if (entry.wasAlive) {
                 entry.wasAlive = false;
                 entry.deathProgress = 0;
+                entry.blastBlownUp = false;
+                entry.ragdollLanded = false;
+                entry.ragdollPos = [unit.pos[0], unit.altitude + 6, unit.pos[1]];
+                entry.ragdollVel = [0, 0, 0];
+
+                if (unit.killedByBlast && unit.blastImpulse) {
+                  const [bvx, bvz, bvy] = unit.blastImpulse;
+                  const impMag = Math.hypot(bvx, bvz, bvy);
+                  const blowApart = impMag > 290 || (unit.index + Math.abs(Math.round(unit.pos[0]))) % 3 !== 0;
+                  if (blowApart) {
+                    entry.blastBlownUp = true;
+                    entry.deathProgress = 1;
+                    entry.group.visible = false;
+                    const gH = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
+                    entry.corpseDecal.visible = true;
+                    entry.corpseDecal.scale.setScalar(1.65);
+                    entry.corpseDecal.position.set(unit.pos[0], gH + 1.9, unit.pos[1]);
+                    entry.corpseDecal.rotation.set(0, 0, 0);
+
+                    const chunkCount = Math.min(10, Math.max(0, 140 - envParticles.length));
+                    for (let c = 0; c < chunkCount; c++) {
+                      const ang = Math.random() * Math.PI * 2;
+                      const spreadSpd = 65 + Math.random() * 145;
+                      const isGear = c % 3 === 0;
+                      const m = new THREE.Mesh(debrisGeo, isGear ? blastGearMat : blastChunkMat);
+                      const sc = isGear ? 0.95 + Math.random() * 0.7 : 0.65 + Math.random() * 0.85;
+                      m.scale.setScalar(sc);
+                      m.position.set(unit.pos[0], unit.altitude + 14, unit.pos[1]);
+                      debrisGroup.add(m);
+                      envParticles.push({
+                        mesh: m,
+                        vx: bvx * 0.55 + Math.cos(ang) * spreadSpd,
+                        vy: bvy * 0.65 + 75 + Math.random() * 130,
+                        vz: bvz * 0.55 + Math.sin(ang) * spreadSpd,
+                        age: 0,
+                        maxAge: 1.1 + Math.random() * 0.7,
+                        kind: "debris",
+                        baseScale: sc,
+                        spinX: (Math.random() - 0.5) * 20,
+                        spinZ: (Math.random() - 0.5) * 20,
+                      });
+                    }
+                    if (envParticles.length < 140) {
+                      const mistMat = new THREE.SpriteMaterial({
+                        map: smokeSpriteTex,
+                        color: 0x5c1111,
+                        transparent: true,
+                        opacity: 0.65,
+                        depthWrite: false,
+                      });
+                      const mist = new THREE.Sprite(mistMat);
+                      mist.scale.set(28, 28, 1);
+                      mist.position.set(unit.pos[0], unit.altitude + 16, unit.pos[1]);
+                      debrisGroup.add(mist);
+                      envParticles.push({
+                        mesh: mist,
+                        vx: bvx * 0.18,
+                        vy: 26,
+                        vz: bvz * 0.18,
+                        age: 0,
+                        maxAge: 0.75,
+                        kind: "smoke",
+                        baseScale: 28,
+                        spinX: 0,
+                        spinZ: 0,
+                      });
+                    }
+                    continue;
+                  } else {
+                    entry.ragdollVel = [bvx * 0.75, bvy * 0.85, bvz * 0.75];
+                  }
+                }
+              } else if (entry.blastBlownUp) {
+                entry.group.visible = false;
+                continue;
+              } else if (unit.killedByBlast && !entry.ragdollLanded) {
+                entry.ragdollVel[1] -= 420 * dt;
+                entry.ragdollPos[0] += entry.ragdollVel[0] * dt;
+                entry.ragdollPos[1] += entry.ragdollVel[1] * dt;
+                entry.ragdollPos[2] += entry.ragdollVel[2] * dt;
+                const gH = sim.getGroundHeight(entry.ragdollPos[0], entry.ragdollPos[2]);
+                entry.group.visible = true;
+                entry.group.scale.y = 1;
+                if (entry.ragdollPos[1] <= gH + 5.2 && entry.ragdollVel[1] < 0) {
+                  entry.ragdollPos[1] = gH + 5.2;
+                  entry.ragdollLanded = true;
+                  entry.deathProgress = 1;
+                  entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
+                  entry.group.rotation.set(Math.PI / 2, Math.atan2(entry.ragdollVel[0], entry.ragdollVel[2]), 0.25);
+                  entry.corpseDecal.visible = true;
+                  entry.corpseDecal.scale.setScalar(1.1);
+                  entry.corpseDecal.position.set(entry.ragdollPos[0], gH + 1.85, entry.ragdollPos[2]);
+                } else {
+                  entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
+                  entry.group.rotation.x += dt * 9.5;
+                  entry.group.rotation.z += dt * 7.2;
+                }
+                continue;
               } else if (entry.deathProgress >= 1) {
                 // Already settled on the ground — skip 7x terrain queries & pose math every frame!
                 continue;
@@ -4638,6 +4856,8 @@ export function Arena3D({
 
           entry.wasAlive = true;
           entry.deathProgress = 0;
+          entry.blastBlownUp = false;
+          entry.ragdollLanded = false;
           if (entry.wreckFire) entry.wreckFire.visible = false;
 
           // Detect truck boarding / dismounting transitions for hop-in & jump-out animations
@@ -4804,6 +5024,27 @@ export function Arena3D({
               unit.pos[1],
             );
             entry.group.rotation.set(slopeRoll, entry.renderYaw, slopePitch);
+
+            // Leave twin caterpillar tread / 6x6 tire trails in the sand when driving off-road!
+            const trkDist = Math.hypot(
+              unit.pos[0] - entry.lastTrackPos[0],
+              unit.pos[1] - entry.lastTrackPos[1],
+            );
+            if (trkDist >= 20) {
+              entry.lastTrackPos[0] = unit.pos[0];
+              entry.lastTrackPos[1] = unit.pos[1];
+              if (!isOnAsphaltRoad(unit.pos[0], unit.pos[1])) {
+                const trackOff = unit.role === "tank" ? 32 : 24;
+                const markLen = unit.role === "tank" ? 21 : 19;
+                const markWid = unit.role === "tank" ? 13 : 6.5;
+                for (const side of [-1, 1]) {
+                  const tx = unit.pos[0] + rx * side * trackOff;
+                  const tz = unit.pos[1] + rz * side * trackOff;
+                  const ty = sim.getGroundHeight(tx, tz) + 0.95;
+                  stampSandTrack(tx, ty, tz, entry.renderYaw, markLen, markWid);
+                }
+              }
+            }
 
             // Animate physical wheel steering, wheel rolling, and tank metal caterpillar treads!
             const fwdSpeed = unit.vel[0] * hx + unit.vel[1] * hz;
@@ -5482,6 +5723,8 @@ export function Arena3D({
       for (const sp of fxSpritePool) sp.material.dispose();
       debrisGeo.dispose();
       debrisMat.dispose();
+      blastChunkMat.dispose();
+      blastGearMat.dispose();
       sparkMat.dispose();
       fpvWeapon.dispose();
       fireballSpriteTex.dispose();
@@ -5493,6 +5736,8 @@ export function Arena3D({
       craterPitTex.dispose();
       craterRimGeo.dispose();
       craterRimMat.dispose();
+      trackMarkGeo.dispose();
+      trackMarkMat.dispose();
       bulletMarkMat.dispose();
       if (terrainMesh) {
         terrainMesh.geometry.dispose();

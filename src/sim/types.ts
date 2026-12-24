@@ -59,6 +59,13 @@ export interface ArenaStreetlight {
   readonly rotY: number;
 }
 
+export interface WallBreach {
+  readonly side: "north" | "south" | "east" | "west";
+  readonly offset: number;
+  readonly width: number;
+  readonly floor: number;
+}
+
 export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
@@ -66,7 +73,7 @@ export interface ArenaStructure {
   readonly pos: Vec2; // center [cx, cy] on Earth ground plane
   readonly w: number;
   readonly h: number;
-  readonly height: number; // 3D vertical height above baseAlt
+  height: number; // 3D vertical height above baseAlt (drops when collapsed into rubble)
   readonly baseAlt?: number; // local ground elevation under this structure
   readonly radius: number;
   // Multi-floor enterable building metadata (present when kind === "building")
@@ -75,6 +82,10 @@ export interface ArenaStructure {
   readonly wallThickness?: number;
   readonly doors?: readonly BuildingOpening[];
   readonly stairs?: readonly BuildingStair[];
+  hp?: number;
+  maxHp?: number;
+  collapsed?: boolean;
+  breaches?: WallBreach[];
 }
 
 export interface ShipState {
@@ -133,6 +144,8 @@ export interface ShipState {
   transmissionsSent: number;
   turretHeading?: Vec2; // tanks only: independent world-space turret & 120mm cannon heading
   turretAim?: Vec2; // tanks only: target aim vector the turret is slewing toward
+  killedByBlast?: boolean; // true when killed by grenade, tank shell, AT rocket, or suicide drone blast
+  blastImpulse?: [number, number, number]; // [vx, vy, vz] outward blast launch vector for ragdoll/obliteration VFX
 }
 
 export interface ProjectileState {

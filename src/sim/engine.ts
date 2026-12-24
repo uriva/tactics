@@ -132,8 +132,8 @@ const DRONE_VDRAG = 2.4;
 const DRONE_RADIUS = 14;
 const DRONE_MAX_HP = 55;
 const DRONE_DETONATE_TRIGGER = 56;
-const DRONE_BLAST_RADIUS = 135;
-const DRONE_BLAST_DAMAGE = 82;
+const DRONE_BLAST_RADIUS = 155;
+const DRONE_BLAST_DAMAGE = 165; // lethal RPG/PG-7V warhead: reliably kills nearby personnel!
 
 const UNIT_MAX_ENERGY = 100;
 const ENERGY_REGEN = 32;
@@ -679,6 +679,11 @@ export function getBuildingWallSegments(
   const halfH = h / 2;
   const floors = st.floors ?? 1;
 
+  // Collapsed building has no standing walls (just a low rubble pile)
+  if (st.collapsed) {
+    return [];
+  }
+
   // On the open rooftop (top floor), waist-high parapets don't block standing LOS/bullets
   if (forSightOrBullet && floor >= floors - 1 && floors >= 2) {
     return [];
@@ -686,49 +691,84 @@ export function getBuildingWallSegments(
 
   const segments: Rect2D[] = [];
 
+  // Subtract 1+ openings (doorways + blast breach holes) from a wall span [minEdge, maxEdge]
+  const carveSpans = (
+    minEdge: number,
+    maxEdge: number,
+    openings: Array<[number, number]>,
+  ): Array<[number, number]> => {
+    let spans: Array<[number, number]> = [[minEdge, maxEdge]];
+    for (const [oMin, oMax] of openings) {
+      const next: Array<[number, number]> = [];
+      for (const [a, b] of spans) {
+        if (oMax <= a || oMin >= b) {
+          next.push([a, b]);
+        } else {
+          if (oMin - a > 2) next.push([a, oMin]);
+          if (b - oMax > 2) next.push([oMax, b]);
+        }
+      }
+      spans = next;
+    }
+    return spans;
+  };
+
+  const getBreachOpenings = (
+    side: "north" | "south" | "east" | "west",
+    center: number,
+    minEdge: number,
+    maxEdge: number,
+  ): Array<[number, number]> => {
+    if (!st.breaches || st.breaches.length === 0) return [];
+    const out: Array<[number, number]> = [];
+    for (const br of st.breaches) {
+      if (br.side === side && br.floor === floor) {
+        out.push([
+          Math.max(minEdge, center + br.offset - br.width / 2),
+          Math.min(maxEdge, center + br.offset + br.width / 2),
+        ]);
+      }
+    }
+    return out;
+  };
+
   const addHorizontalWall = (
+    side: "north" | "south",
     wallY: number,
     openWidth: number,
     openOffset = 0,
   ) => {
-    if (openWidth <= 0) {
-      segments.push({ cx, cy: wallY, w, h: t });
-      return;
-    }
     const leftEdge = cx - halfW;
     const rightEdge = cx + halfW;
-    const openLeft = Math.max(leftEdge, cx + openOffset - openWidth / 2);
-    const openRight = Math.min(rightEdge, cx + openOffset + openWidth / 2);
-    const leftLen = openLeft - leftEdge;
-    const rightLen = rightEdge - openRight;
-    if (leftLen > 2) {
-      segments.push({ cx: leftEdge + leftLen / 2, cy: wallY, w: leftLen, h: t });
+    const openings = getBreachOpenings(side, cx, leftEdge, rightEdge);
+    if (openWidth > 0) {
+      openings.push([
+        Math.max(leftEdge, cx + openOffset - openWidth / 2),
+        Math.min(rightEdge, cx + openOffset + openWidth / 2),
+      ]);
     }
-    if (rightLen > 2) {
-      segments.push({ cx: openRight + rightLen / 2, cy: wallY, w: rightLen, h: t });
+    for (const [a, b] of carveSpans(leftEdge, rightEdge, openings)) {
+      segments.push({ cx: (a + b) / 2, cy: wallY, w: b - a, h: t });
     }
   };
 
   const addVerticalWall = (
+    side: "west" | "east",
     wallX: number,
     openWidth: number,
     openOffset = 0,
   ) => {
-    if (openWidth <= 0) {
-      segments.push({ cx: wallX, cy, w: t, h });
-      return;
-    }
     const topEdge = cy - halfH;
     const botEdge = cy + halfH;
-    const openTop = Math.max(topEdge, cy + openOffset - openWidth / 2);
-    const openBot = Math.min(botEdge, cy + openOffset + openWidth / 2);
-    const topLen = openTop - topEdge;
-    const botLen = botEdge - openBot;
-    if (topLen > 2) {
-      segments.push({ cx: wallX, cy: topEdge + topLen / 2, w: t, h: topLen });
+    const openings = getBreachOpenings(side, cy, topEdge, botEdge);
+    if (openWidth > 0) {
+      openings.push([
+        Math.max(topEdge, cy + openOffset - openWidth / 2),
+        Math.min(botEdge, cy + openOffset + openWidth / 2),
+      ]);
     }
-    if (botLen > 2) {
-      segments.push({ cx: wallX, cy: openBot + botLen / 2, w: t, h: botLen });
+    for (const [a, b] of carveSpans(topEdge, botEdge, openings)) {
+      segments.push({ cx: wallX, cy: (a + b) / 2, w: t, h: b - a });
     }
   };
 
@@ -738,24 +778,24 @@ export function getBuildingWallSegments(
     const westDoor = st.doors?.find((d) => d.side === "west");
     const eastDoor = st.doors?.find((d) => d.side === "east");
 
-    addHorizontalWall(cy - halfH + t / 2, northDoor?.width ?? 0, northDoor?.offset ?? 0);
-    addHorizontalWall(cy + halfH - t / 2, southDoor?.width ?? 0, southDoor?.offset ?? 0);
-    addVerticalWall(cx - halfW + t / 2, westDoor?.width ?? 0, westDoor?.offset ?? 0);
-    addVerticalWall(cx + halfW - t / 2, eastDoor?.width ?? 0, eastDoor?.offset ?? 0);
+    addHorizontalWall("north", cy - halfH + t / 2, northDoor?.width ?? 0, northDoor?.offset ?? 0);
+    addHorizontalWall("south", cy + halfH - t / 2, southDoor?.width ?? 0, southDoor?.offset ?? 0);
+    addVerticalWall("west", cx - halfW + t / 2, westDoor?.width ?? 0, westDoor?.offset ?? 0);
+    addVerticalWall("east", cx + halfW - t / 2, eastDoor?.width ?? 0, eastDoor?.offset ?? 0);
   } else if (forSightOrBullet) {
     // Upper interior floors have wide tactical window openings (middle 56% open)
     const winW = w * 0.56;
     const winH = h * 0.56;
-    addHorizontalWall(cy - halfH + t / 2, winW, 0);
-    addHorizontalWall(cy + halfH - t / 2, winW, 0);
-    addVerticalWall(cx - halfW + t / 2, winH, 0);
-    addVerticalWall(cx + halfW - t / 2, winH, 0);
+    addHorizontalWall("north", cy - halfH + t / 2, winW, 0);
+    addHorizontalWall("south", cy + halfH - t / 2, winW, 0);
+    addVerticalWall("west", cx - halfW + t / 2, winH, 0);
+    addVerticalWall("east", cx + halfW - t / 2, winH, 0);
   } else {
-    // Upper floor movement containment (parapets / window sills keep soldiers inside)
-    addHorizontalWall(cy - halfH + t / 2, 0);
-    addHorizontalWall(cy + halfH - t / 2, 0);
-    addVerticalWall(cx - halfW + t / 2, 0);
-    addVerticalWall(cx + halfW - t / 2, 0);
+    // Upper floor movement containment (parapets / window sills keep soldiers inside unless wall is breached!)
+    addHorizontalWall("north", cy - halfH + t / 2, 0);
+    addHorizontalWall("south", cy + halfH - t / 2, 0);
+    addVerticalWall("west", cx - halfW + t / 2, 0);
+    addVerticalWall("east", cx + halfW - t / 2, 0);
   }
 
   return segments;
@@ -1595,6 +1635,7 @@ export class BattleSimulation {
 
   terrainFeatures: TerrainFeature[] = [];
   structures: ArenaStructure[] = [];
+  structureVersion = 0;
   trees: ArenaTree[] = [];
   streetlights: ArenaStreetlight[] = [];
   ships: ShipState[] = [];
@@ -1660,6 +1701,7 @@ export class BattleSimulation {
       unit.altitude =
         unit.role === "drone" ? groundZ + DRONE_ALTITUDE : groundZ;
     }
+    this.structureVersion = 0;
     this.structures =
       this.mapId === "random"
         ? createCompoundStructures(this.ships, Math.random, this.terrainFeatures)
@@ -1815,6 +1857,102 @@ export class BattleSimulation {
     }
   }
 
+  /** Apply explosive structural damage: blow holes into building walls and collapse weakened buildings/walls into rubble! */
+  private applyBlastStructureDamage(
+    blastPos: Vec2,
+    blastAlt: number,
+    blastRadius: number,
+    baseDmg: number,
+    team: TeamId,
+  ): void {
+    const reach = blastRadius + 28;
+    for (const st of this.structures) {
+      if (st.collapsed) continue;
+      const dist = pointToRectDistance(blastPos[0], blastPos[1], st);
+      if (dist > reach) continue;
+
+      if (st.maxHp === undefined || st.hp === undefined) {
+        const floors = st.floors ?? 1;
+        st.maxHp = st.kind === "building" ? 850 * floors : st.kind === "wall" ? 380 : 320;
+        st.hp = st.maxHp;
+      }
+
+      const falloff = Math.max(0.25, 1 - dist / (reach + 20));
+      const dmg = Math.round(baseDmg * falloff);
+      st.hp = Math.max(0, st.hp - dmg);
+
+      if (st.hp <= 0) {
+        st.collapsed = true;
+        st.height = 14;
+        this.structureVersion += 1;
+        this.explosions.push({
+          id: `collapse-${this.nextId++}`,
+          pos: [st.pos[0], st.pos[1]],
+          altitude: (st.baseAlt ?? 0) + 28,
+          team,
+          age: 0,
+          maxAge: 1.25,
+          scale: Math.max(st.w, st.h) * 0.72,
+          isBlast: true,
+        });
+        if (st.kind === "building") {
+          for (const u of this.ships) {
+            if (!u.alive || u.buildingId !== st.id) continue;
+            u.hp = 0;
+            u.killedByBlast = true;
+            u.blastImpulse = [
+              (Math.random() - 0.5) * 140,
+              (Math.random() - 0.5) * 140,
+              90,
+            ];
+            u.buildingId = null;
+            u.floor = 0;
+            this.onUnitKilled(u);
+          }
+        }
+        continue;
+      }
+
+      if (st.kind === "building" && baseDmg >= 75) {
+        const halfW = st.w * 0.5;
+        const halfH = st.h * 0.5;
+        const dx = blastPos[0] - st.pos[0];
+        const dy = blastPos[1] - st.pos[1];
+        const distN = Math.abs(dy + halfH);
+        const distS = Math.abs(dy - halfH);
+        const distW = Math.abs(dx + halfW);
+        const distE = Math.abs(dx - halfW);
+        const minFace = Math.min(distN, distS, distW, distE);
+        const side: "north" | "south" | "west" | "east" =
+          minFace === distN
+            ? "north"
+            : minFace === distS
+              ? "south"
+              : minFace === distW
+                ? "west"
+                : "east";
+        const spanHalf = side === "north" || side === "south" ? halfW - 22 : halfH - 22;
+        const rawOff = side === "north" || side === "south" ? dx : dy;
+        const offset = Math.max(-spanHalf, Math.min(spanHalf, rawOff));
+        const fh = st.floorHeight ?? FLOOR_HEIGHT;
+        const maxFl = Math.max(0, (st.floors ?? 1) - 1);
+        const floor = Math.max(
+          0,
+          Math.min(maxFl, Math.floor((blastAlt - (st.baseAlt ?? 0)) / fh)),
+        );
+        const width = baseDmg >= 300 ? 76 : baseDmg >= 140 ? 58 : 44;
+        if (!st.breaches) st.breaches = [];
+        const dup = st.breaches.some(
+          (b) => b.side === side && b.floor === floor && Math.abs(b.offset - offset) < 34,
+        );
+        if (!dup && st.breaches.length < 12) {
+          st.breaches.push({ side, offset, width, floor });
+          this.structureVersion += 1;
+        }
+      }
+    }
+  }
+
   private detonateDrone(drone: ShipState): void {
     if (!drone.alive || drone.role !== "drone") return;
     drone.alive = false;
@@ -1831,6 +1969,13 @@ export class BattleSimulation {
       scale: DRONE_BLAST_RADIUS,
       isBlast: true,
     });
+    this.applyBlastStructureDamage(
+      drone.pos,
+      drone.altitude,
+      DRONE_BLAST_RADIUS,
+      DRONE_BLAST_DAMAGE,
+      drone.team,
+    );
 
     for (const target of this.ships) {
       if (!target.alive || target.id === drone.id || target.mountedInId) continue;
@@ -1855,6 +2000,12 @@ export class BattleSimulation {
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
         if (target.hp <= 0) {
+          if (target.role === "combatant") {
+            const away = vecNorm([target.pos[0] - drone.pos[0], target.pos[1] - drone.pos[1]]);
+            const force = 160 + falloff * 210;
+            target.killedByBlast = true;
+            target.blastImpulse = [away[0] * force, away[1] * force, 120 + falloff * 140];
+          }
           this.onUnitKilled(target, drone);
         }
       }
@@ -1872,6 +2023,13 @@ export class BattleSimulation {
       scale: GRENADE_BLAST_RADIUS,
       isBlast: true,
     });
+    this.applyBlastStructureDamage(
+      g.pos,
+      g.altitude + 8,
+      GRENADE_BLAST_RADIUS,
+      GRENADE_BLAST_DAMAGE,
+      g.team,
+    );
 
     const owner = this.ships.find((s) => s.id === g.ownerId);
     for (const target of this.ships) {
@@ -1896,6 +2054,12 @@ export class BattleSimulation {
           owner.shotsHit += 1;
         }
         if (target.hp <= 0) {
+          if (target.role === "combatant") {
+            const away = vecNorm([target.pos[0] - g.pos[0], target.pos[1] - g.pos[1]]);
+            const force = 130 + falloff * 190;
+            target.killedByBlast = true;
+            target.blastImpulse = [away[0] * force, away[1] * force, 110 + falloff * 130];
+          }
           this.onUnitKilled(target, owner);
         }
       }
@@ -1919,6 +2083,13 @@ export class BattleSimulation {
       scale: blastR,
       isBlast: true,
     });
+    this.applyBlastStructureDamage(
+      hitPos,
+      hitAlt,
+      blastR,
+      baseDmg,
+      p.team,
+    );
 
     const owner = this.ships.find((s) => s.id === p.ownerId);
     for (const target of this.ships) {
@@ -1947,6 +2118,12 @@ export class BattleSimulation {
           owner.shotsHit += 1;
         }
         if (target.hp <= 0) {
+          if (target.role === "combatant") {
+            const away = vecNorm([target.pos[0] - hitPos[0], target.pos[1] - hitPos[1]]);
+            const force = 220 + falloff * 260;
+            target.killedByBlast = true;
+            target.blastImpulse = [away[0] * force, away[1] * force, 150 + falloff * 180];
+          }
           this.onUnitKilled(target, owner);
         }
       }
