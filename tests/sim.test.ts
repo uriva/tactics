@@ -573,7 +573,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
         w: 40,
         h: 200,
         height: 40,
-        baseAlt: 0,
+        baseAlt: truck.altitude - 5,
         radius: 102,
       },
     ];

@@ -119,15 +119,15 @@ const TRUCK_MOUNT_RANGE = 125;
 const TRUCK_MOUNT_MAX_SPEED = 22;
 const VEHICLE_CRUSH_MIN_SPEED = 45;
 
-// Suicide Drone (FPV loitering munition) constants — full 3D flight!
+// Suicide Drone (FPV loitering munition) constants — high-speed 3D flight!
 const DRONE_ALTITUDE = 54; // default cruise altitude (flies over walls & crates)
 export const DRONE_MIN_ALTITUDE = 18;
 export const DRONE_MAX_ALTITUDE = 240; // can soar over 3-story rooftops (168u) and dive-bomb!
-const DRONE_MAX_SPEED = 295;
-const DRONE_MAX_ACCEL = 640;
-const DRONE_DRAG = 1.65;
-const DRONE_MAX_VZ = 260;
-const DRONE_MAX_VACCEL = 780;
+const DRONE_MAX_SPEED = 520; // realistic high-speed FPV quadcopter (~130 km/h, much faster than trucks)
+const DRONE_MAX_ACCEL = 1150;
+const DRONE_DRAG = 1.85;
+const DRONE_MAX_VZ = 380;
+const DRONE_MAX_VACCEL = 1050;
 const DRONE_VDRAG = 2.4;
 const DRONE_RADIUS = 14;
 const DRONE_MAX_HP = 55;
@@ -3668,7 +3668,7 @@ export class BattleSimulation {
             // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
             // (for tanks, also match predicted moving-target lead points so parabolic shells hit moving trucks/troops!)
             const muzzleAlt = isTank
-              ? unit.altitude + 42
+              ? unit.altitude + 44
               : unit.altitude + (unit.crouching ? 14 : 22);
             let vz = 0;
             let bestDot = 0.88;
@@ -3763,19 +3763,31 @@ export class BattleSimulation {
             }
             this.lastActionSec = this.elapsed;
 
-            const muzzleX = unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 28 : 8));
-            const muzzleY = unit.pos[1] + shotDir[1] * (unit.radius + (isTank ? 28 : 8));
+            // Spawn tank 120mm shell & muzzle blast at the EXACT 3D tip of the rotated turret barrel!
+            // (Turret pivot is +8u along hull heading; barrel tip is +126u along turretHeading at y=+44)
+            let muzzleX: number;
+            let muzzleY: number;
+            if (isTank) {
+              const turretX = unit.pos[0] + unit.heading[0] * 8;
+              const turretY = unit.pos[1] + unit.heading[1] * 8;
+              const th = unit.turretHeading ?? shotDir;
+              muzzleX = turretX + th[0] * 126;
+              muzzleY = turretY + th[1] * 126;
+            } else {
+              muzzleX = unit.pos[0] + shotDir[0] * (unit.radius + 8);
+              muzzleY = unit.pos[1] + shotDir[1] * (unit.radius + 8);
+            }
 
             if (isTank) {
-              // Tank cannon muzzle blast flash
+              // Crisp 120mm cannon muzzle blast flash right at the barrel tip
               this.explosions.push({
                 id: `muzzle-${this.nextId++}`,
                 pos: [muzzleX, muzzleY],
                 altitude: muzzleAlt,
                 team: unit.team,
                 age: 0,
-                maxAge: 0.22,
-                scale: 30,
+                maxAge: 0.24,
+                scale: 34,
               });
             }
 
