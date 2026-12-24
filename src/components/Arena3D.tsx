@@ -4484,7 +4484,10 @@ export function Arena3D({
 
       const sim = simRef.current;
       if (sim) {
-        if (sim.status === "running") {
+        const isSimRunning = sim.status === "running";
+        const simDt = isSimRunning ? dt : 0;
+        const simTimeSec = sim.elapsed;
+        if (isSimRunning) {
           const spd = speedRef.current;
           if (spd < 1) {
             sim.stepFrame(dt * spd);
@@ -4615,10 +4618,10 @@ export function Arena3D({
                 entry.group.visible = false;
                 continue;
               } else if (unit.killedByBlast && !entry.ragdollLanded) {
-                entry.ragdollVel[1] -= 420 * dt;
-                entry.ragdollPos[0] += entry.ragdollVel[0] * dt;
-                entry.ragdollPos[1] += entry.ragdollVel[1] * dt;
-                entry.ragdollPos[2] += entry.ragdollVel[2] * dt;
+                entry.ragdollVel[1] -= 420 * simDt;
+                entry.ragdollPos[0] += entry.ragdollVel[0] * simDt;
+                entry.ragdollPos[1] += entry.ragdollVel[1] * simDt;
+                entry.ragdollPos[2] += entry.ragdollVel[2] * simDt;
                 const gH = sim.getGroundHeight(entry.ragdollPos[0], entry.ragdollPos[2]);
                 entry.group.visible = true;
                 entry.group.scale.y = 1;
@@ -4633,15 +4636,15 @@ export function Arena3D({
                   entry.corpseDecal.position.set(entry.ragdollPos[0], gH + 1.85, entry.ragdollPos[2]);
                 } else {
                   entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
-                  entry.group.rotation.x += dt * 9.5;
-                  entry.group.rotation.z += dt * 7.2;
+                  entry.group.rotation.x += simDt * 9.5;
+                  entry.group.rotation.z += simDt * 7.2;
                 }
                 continue;
               } else if (entry.deathProgress >= 1) {
                 // Already settled on the ground — skip 7x terrain queries & pose math every frame!
                 continue;
               }
-              entry.deathProgress = Math.min(1, entry.deathProgress + dt / 0.68);
+              entry.deathProgress = Math.min(1, entry.deathProgress + simDt / 0.68);
               const dp = entry.deathProgress;
 
               entry.group.visible = true;
@@ -4749,7 +4752,7 @@ export function Arena3D({
                 entry.deathProgress = 0;
                 entry.wreckSmokeAccum = 0.25;
               }
-              entry.deathProgress = Math.min(1, entry.deathProgress + dt / 0.55);
+              entry.deathProgress = Math.min(1, entry.deathProgress + simDt / 0.55);
               const dp = entry.deathProgress;
               const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
               const vYaw = Math.atan2(-unit.heading[1], unit.heading[0]);
@@ -4776,10 +4779,10 @@ export function Arena3D({
               );
               entry.corpseDecal.position.set(unit.pos[0], groundZ + 1.4, unit.pos[1]);
 
-              // Flickering fire glow on engine deck / turret
+              // Flickering fire glow on engine deck / turret (frozen when paused)
               if (entry.wreckFire) {
                 entry.wreckFire.visible = true;
-                const flick = 0.78 + Math.sin(now * 0.018 + unit.index * 3.1) * 0.22;
+                const flick = 0.78 + Math.sin(simTimeSec * 18 + unit.index * 3.1) * 0.22;
                 const fireSc = (unit.role === "tank" ? 56 : 44) * flick;
                 entry.wreckFire.scale.set(fireSc, fireSc * 1.15, 1);
                 entry.wreckFire.position.set(
@@ -4791,7 +4794,7 @@ export function Arena3D({
               }
 
               // Continuous billowing black smoke column rising from burning wreck
-              entry.wreckSmokeAccum += dt;
+              entry.wreckSmokeAccum += simDt;
               if (entry.wreckSmokeAccum >= 0.32 && envParticles.length < 130) {
                 entry.wreckSmokeAccum = 0;
                 const sMat = new THREE.SpriteMaterial({
@@ -4839,8 +4842,8 @@ export function Arena3D({
                 unit.pos[1],
               );
               if (isFalling) {
-                entry.group.rotation.x += dt * 7.5 * tiltSign;
-                entry.group.rotation.z += dt * 9.5 * tiltSign;
+                entry.group.rotation.x += simDt * 7.5 * tiltSign;
+                entry.group.rotation.z += simDt * 9.5 * tiltSign;
               } else {
                 entry.group.rotation.set(
                   0.42 * tiltSign,
@@ -4906,7 +4909,7 @@ export function Arena3D({
             const seatY = (carrier?.altitude ?? unit.altitude) + 21;
 
             if (entry.mountEntering && entry.mountAnim > 0 && entry.mountAnim < 1) {
-              entry.mountAnim = Math.min(1, entry.mountAnim + dt / 0.34);
+              entry.mountAnim = Math.min(1, entry.mountAnim + simDt / 0.34);
               const t = entry.mountAnim;
               const arcY = Math.sin(t * Math.PI) * 14;
               entry.group.visible = true;
@@ -4995,7 +4998,7 @@ export function Arena3D({
                 : unit.role === "drone"
                   ? 8.5
                   : 7.5;
-          const maxTurnStep = turnRate * dt;
+          const maxTurnStep = turnRate * simDt;
           entry.renderYaw += Math.max(-maxTurnStep, Math.min(maxTurnStep, dYaw));
           entry.group.rotation.y = entry.renderYaw;
 
@@ -5046,10 +5049,10 @@ export function Arena3D({
               }
             }
 
-            // Animate physical wheel steering, wheel rolling, and tank metal caterpillar treads!
+            // Animate physical wheel steering, wheel rolling, and tank metal caterpillar treads! (frozen when paused)
             const fwdSpeed = unit.vel[0] * hx + unit.vel[1] * hz;
             const wheelR = unit.role === "tank" ? 8.2 : 13.5;
-            const spinDelta = (fwdSpeed / wheelR) * dt;
+            const spinDelta = (fwdSpeed / wheelR) * simDt;
             for (const w of entry.vehicleWheels) {
               w.rotation.z -= spinDelta;
             }
@@ -5066,13 +5069,13 @@ export function Arena3D({
                 let dTur = targetTurretYaw - entry.renderTurretYaw;
                 while (dTur > Math.PI) dTur -= Math.PI * 2;
                 while (dTur < -Math.PI) dTur += Math.PI * 2;
-                const maxTurStep = 3.2 * dt;
+                const maxTurStep = 3.2 * simDt;
                 entry.renderTurretYaw += Math.max(-maxTurStep, Math.min(maxTurStep, dTur));
                 entry.tankTurret.rotation.y = entry.renderTurretYaw - entry.renderYaw;
               }
               if (entry.tankTreads.length > 0) {
               // Roll metallic caterpillar track plates continuously around the track loop
-              entry.treadPhase = (entry.treadPhase + (fwdSpeed * dt) / 316) % 1;
+              entry.treadPhase = (entry.treadPhase + (fwdSpeed * simDt) / 316) % 1;
               if (entry.treadPhase < 0) entry.treadPhase += 1;
               const topLen = 136;
               const loopHalf = topLen + 22;
@@ -5100,7 +5103,7 @@ export function Arena3D({
             }
             }
           } else if (unit.role === "drone") {
-            entry.group.position.y = y + Math.sin(now * 0.012 + unit.index) * 2.2;
+            entry.group.position.y = y + Math.sin(simTimeSec * 12 + unit.index) * 2.2;
             // Nose-down dive / nose-up climb pitch from vertical velocity & forward speed
             const horizSpeed = Math.hypot(unit.vel[0], unit.vel[1]);
             const divePitch = Math.max(
@@ -5109,16 +5112,16 @@ export function Arena3D({
             );
             entry.group.rotation.x = divePitch;
             for (const r of entry.rotors) {
-              r.rotation.y += dt * 28;
+              r.rotation.y += simDt * 28;
             }
           } else if (entry.leftLeg && entry.rightLeg) {
             // Smooth articulated crouch transition + high-knee stair climbing + truck jump-out hop
             const targetCrouch = unit.crouching ? 1 : 0;
-            entry.crouchBlend += (targetCrouch - entry.crouchBlend) * (1 - Math.exp(-11 * dt));
+            entry.crouchBlend += (targetCrouch - entry.crouchBlend) * (1 - Math.exp(-11 * simDt));
             const cb = entry.crouchBlend;
 
             const speed = Math.hypot(unit.vel[0], unit.vel[1]);
-            const altVel = (unit.altitude - entry.prevAlt) / Math.max(0.001, dt);
+            const altVel = simDt > 0 ? (unit.altitude - entry.prevAlt) / Math.max(0.001, simDt) : 0;
             const isClimbingStairs = unit.buildingId !== null && Math.abs(altVel) > 22;
 
             entry.group.scale.y = 1 - cb * 0.06;
@@ -5126,7 +5129,7 @@ export function Arena3D({
 
             if (!entry.mountEntering && entry.mountAnim > 0 && entry.mountAnim < 1) {
               // Dismount jump-out hop arc from truck tailgate to ground
-              entry.mountAnim = Math.min(1, entry.mountAnim + dt / 0.3);
+              entry.mountAnim = Math.min(1, entry.mountAnim + simDt / 0.3);
               const t = entry.mountAnim;
               const hopY = Math.sin(t * Math.PI) * 14;
               entry.group.position.set(
@@ -5140,7 +5143,7 @@ export function Arena3D({
             } else if (isClimbingStairs) {
               // High-knee stair stepping cadence (lean forward climbing up, brace back descending)
               const goingUp = altVel > 0;
-              entry.stridePhase += dt * 16;
+              entry.stridePhase += simDt * 16;
               const stepSwing = Math.sin(entry.stridePhase) * 0.78;
               entry.leftLeg.rotation.x = (goingUp ? -0.35 : -0.1) + stepSwing;
               entry.rightLeg.rotation.x = (goingUp ? -0.35 : -0.1) - stepSwing;
@@ -5150,7 +5153,7 @@ export function Arena3D({
                 entry.weaponGroup.rotation.x = goingUp ? -0.22 : 0.16;
               }
             } else if (speed > 10) {
-              entry.stridePhase += dt * (speed * 0.085);
+              entry.stridePhase += simDt * (speed * 0.085);
               const swing =
                 Math.sin(entry.stridePhase) *
                 (unit.sprinting ? 0.78 : 0.55 - cb * 0.2);
@@ -5167,15 +5170,15 @@ export function Arena3D({
               // Idle tactical stance: smoothly transition into kneeling/crouched firing stance
               const idleLeft = -cb * 0.58;
               const idleRight = cb * 0.54;
-              entry.leftLeg.rotation.x += (idleLeft - entry.leftLeg.rotation.x) * (1 - Math.exp(-12 * dt));
-              entry.rightLeg.rotation.x += (idleRight - entry.rightLeg.rotation.x) * (1 - Math.exp(-12 * dt));
+              entry.leftLeg.rotation.x += (idleLeft - entry.leftLeg.rotation.x) * (1 - Math.exp(-12 * simDt));
+              entry.rightLeg.rotation.x += (idleRight - entry.rightLeg.rotation.x) * (1 - Math.exp(-12 * simDt));
               entry.group.position.y = y + 0.6 - crouchDrop;
               entry.group.rotation.x = cb * 0.2;
             }
             if (entry.weaponGroup && !isClimbingStairs) {
               const targetWepX = isReloading ? 0.45 : -cb * 0.1;
-              entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * dt));
-              entry.weaponGroup.rotation.z *= 0.85;
+              entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * simDt));
+              if (isSimRunning) entry.weaponGroup.rotation.z *= 0.85;
             }
           }
           entry.prevAlt = unit.altitude;
@@ -5263,7 +5266,7 @@ export function Arena3D({
           projIdx += 1;
 
           // Parabolic smoke trail behind flying tank shells & AT rockets so their arc is clearly visible!
-          if ((isShell || isRocket) && frameCount % 2 === 0 && envParticles.length < 120) {
+          if (isSimRunning && (isShell || isRocket) && frameCount % 2 === 0 && envParticles.length < 120) {
             const trailMat = new THREE.SpriteMaterial({
               map: smokeSpriteTex,
               color: isShell ? 0xe5e0d5 : 0xd4c8b8,
@@ -5404,8 +5407,8 @@ export function Arena3D({
           fxSpritePool[i].visible = false;
         }
 
-        // Update circling overhead birds
-        const tSec = now * 0.001;
+        // Update circling overhead birds (tied to simulation clock so they freeze when paused!)
+        const tSec = simTimeSec;
         for (const b of birds) {
           const ang = b.phase + tSec * b.speed;
           const bx = b.cx + Math.cos(ang) * b.orbitR;
@@ -5417,51 +5420,53 @@ export function Arena3D({
           b.rightWing.rotation.z = -flap;
         }
 
-        // Decay blast flash light & update flying debris / volumetric smoke plumes
-        if (blastFlashIntensity > 0.02) {
-          blastFlashIntensity *= Math.exp(-12 * dt);
-          blastFlashLight.intensity = blastFlashIntensity;
-        } else {
-          blastFlashLight.intensity = 0;
-        }
-
-        for (let i = envParticles.length - 1; i >= 0; i--) {
-          const p = envParticles[i];
-          p.age += dt;
-          if (p.age >= p.maxAge) {
-            if (p.kind === "smoke" && p.mesh instanceof THREE.Sprite) {
-              p.mesh.material.dispose();
-            }
-            debrisGroup.remove(p.mesh);
-            envParticles.splice(i, 1);
-            continue;
-          }
-          const t = p.age / p.maxAge;
-          if (p.kind === "smoke") {
-            p.mesh.position.x += p.vx * dt;
-            p.mesh.position.y += p.vy * dt;
-            p.mesh.position.z += p.vz * dt;
-            p.vy *= Math.exp(-0.65 * dt);
-            const sc = p.baseScale * (1 + t * 2.2);
-            p.mesh.scale.set(sc, sc, 1);
-            if (p.mesh instanceof THREE.Sprite) {
-              p.mesh.material.opacity = (1 - t) * 0.62;
-            }
+        // Decay blast flash light & update flying debris / volumetric smoke plumes (frozen when paused!)
+        if (isSimRunning) {
+          if (blastFlashIntensity > 0.02) {
+            blastFlashIntensity *= Math.exp(-12 * simDt);
+            blastFlashLight.intensity = blastFlashIntensity;
           } else {
-            p.vy -= 380 * dt;
-            p.mesh.position.x += p.vx * dt;
-            p.mesh.position.y += p.vy * dt;
-            p.mesh.position.z += p.vz * dt;
-            p.mesh.rotation.x += p.spinX * dt;
-            p.mesh.rotation.z += p.spinZ * dt;
-            const gZ = sim.getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 1.5;
-            if (p.mesh.position.y < gZ) {
-              p.mesh.position.y = gZ;
-              p.vy = -p.vy * 0.35;
-              p.vx *= 0.6;
-              p.vz *= 0.6;
+            blastFlashLight.intensity = 0;
+          }
+
+          for (let i = envParticles.length - 1; i >= 0; i--) {
+            const p = envParticles[i];
+            p.age += simDt;
+            if (p.age >= p.maxAge) {
+              if (p.kind === "smoke" && p.mesh instanceof THREE.Sprite) {
+                p.mesh.material.dispose();
+              }
+              debrisGroup.remove(p.mesh);
+              envParticles.splice(i, 1);
+              continue;
             }
-            p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
+            const t = p.age / p.maxAge;
+            if (p.kind === "smoke") {
+              p.mesh.position.x += p.vx * simDt;
+              p.mesh.position.y += p.vy * simDt;
+              p.mesh.position.z += p.vz * simDt;
+              p.vy *= Math.exp(-0.65 * simDt);
+              const sc = p.baseScale * (1 + t * 2.2);
+              p.mesh.scale.set(sc, sc, 1);
+              if (p.mesh instanceof THREE.Sprite) {
+                p.mesh.material.opacity = (1 - t) * 0.62;
+              }
+            } else {
+              p.vy -= 380 * simDt;
+              p.mesh.position.x += p.vx * simDt;
+              p.mesh.position.y += p.vy * simDt;
+              p.mesh.position.z += p.vz * simDt;
+              p.mesh.rotation.x += p.spinX * simDt;
+              p.mesh.rotation.z += p.spinZ * simDt;
+              const gZ = sim.getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 1.5;
+              if (p.mesh.position.y < gZ) {
+                p.mesh.position.y = gZ;
+                p.vy = -p.vy * 0.35;
+                p.vx *= 0.6;
+                p.vz *= 0.6;
+              }
+              p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
+            }
           }
         }
         // FPV camera tracking vs RTS overview camera
@@ -5599,13 +5604,13 @@ export function Arena3D({
             }
             fpvPrevAmmo = fpvUnit.ammo;
 
-            // Spring-recover recoil & muzzle flash
-            const recDecay = Math.exp(-18 * dt);
+            // Spring-recover recoil & muzzle flash (frozen when paused)
+            const recDecay = Math.exp(-18 * simDt);
             fpvRecoilZ *= recDecay;
             fpvRecoilPitch *= recDecay;
             fpvRecoilYaw *= recDecay;
             if (fpvFlashTimer > 0) {
-              fpvFlashTimer = Math.max(0, fpvFlashTimer - dt);
+              fpvFlashTimer = Math.max(0, fpvFlashTimer - simDt);
               const fAlpha = fpvFlashTimer / 0.075;
               fpvWeapon.muzzleFlash.visible = true;
               fpvWeapon.muzzleFlash.material.opacity = fAlpha;
@@ -5617,7 +5622,7 @@ export function Arena3D({
 
             // Reload & sprint weapon poses + subtle movement sway
             const wantReload = fpvUnit.reloadTimer > 0 ? 1 : 0;
-            fpvReloadTilt += (wantReload - fpvReloadTilt) * Math.min(1, dt * 10);
+            fpvReloadTilt += (wantReload - fpvReloadTilt) * Math.min(1, simDt * 10);
             const sprintFactor = fpvUnit.sprinting && horizSpd > 20 ? 1 : 0;
             const moveAmp = fpvUnit.alive && horizSpd > 10 ? (fpvUnit.sprinting ? 0.022 : 0.011) : 0.002;
             const swayX = Math.cos(stridePhase) * moveAmp;
@@ -5635,21 +5640,23 @@ export function Arena3D({
               -0.02 + fpvReloadTilt * 0.55 + sprintFactor * 0.18,
             );
 
-            // Animate ejected brass shells in camera space
-            for (let i = fpvShells.length - 1; i >= 0; i--) {
-              const sh = fpvShells[i];
-              sh.age += dt;
-              if (sh.age > 0.55) {
-                fpvWeapon.shellsGroup.remove(sh.mesh);
-                fpvShells.splice(i, 1);
-                continue;
+            // Animate ejected brass shells in camera space (frozen when paused)
+            if (isSimRunning) {
+              for (let i = fpvShells.length - 1; i >= 0; i--) {
+                const sh = fpvShells[i];
+                sh.age += simDt;
+                if (sh.age > 0.55) {
+                  fpvWeapon.shellsGroup.remove(sh.mesh);
+                  fpvShells.splice(i, 1);
+                  continue;
+                }
+                sh.vy -= 4.8 * simDt;
+                sh.mesh.position.x += sh.vx * simDt;
+                sh.mesh.position.y += sh.vy * simDt;
+                sh.mesh.position.z += sh.vz * simDt;
+                sh.mesh.rotation.x += simDt * 18;
+                sh.mesh.rotation.z += simDt * 14;
               }
-              sh.vy -= 4.8 * dt;
-              sh.mesh.position.x += sh.vx * dt;
-              sh.mesh.position.y += sh.vy * dt;
-              sh.mesh.position.z += sh.vz * dt;
-              sh.mesh.rotation.x += dt * 18;
-              sh.mesh.rotation.z += dt * 14;
             }
           }
 

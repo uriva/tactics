@@ -276,37 +276,43 @@ step = (state) => {
       patrolY = mathSin(phase * 1.3) * 1850
       return {
         move: vecAdd(vecNorm(vecSub([patrolX, patrolY], me.pos)), safety),
-        targetAltitude: isInterceptor ? 165 : 210
+        targetAltitude: isInterceptor ? 115 : 135
       }
     }
 
+    // Accurate fast-FPV intercept lead (520 u/s)
     leadPos = prey != null
-      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 260, min: 0.03, max: 0.45 })))
+      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 480, min: 0.02, max: 0.35 })))
       : targetPos
     toPrey = vecSub(leadPos, me.pos)
     dPrey = vecLen(toPrey)
     diveDir = vecNorm(toPrey)
 
-    terminalCommit = dPrey < 240
-    juke = terminalCommit ? [0, 0] : vecScale([-diveDir[1], diveDir[0]], mathSin(state.tick * 0.55 + me.index * 1.7) * 0.35)
+    preyAlt = prey != null ? (prey.role == "drone" ? prey.altitude : prey.altitude + 14) : 22
+    // Start diving early (at 980u!) so the drone is already down at target altitude before arrival
+    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 980 ? preyAlt : 130)
+
+    // If nearly overhead but still too high, brake horizontally to plunge straight down onto the target!
+    tooHighOverhead = dPrey < 165 && (me.altitude - preyAlt) > 36
+    horizGain = tooHighOverhead ? 0.32 : 1.45
+
+    terminalCommit = dPrey < 280
+    juke = terminalCommit ? [0, 0] : vecScale([-diveDir[1], diveDir[0]], mathSin(state.tick * 0.55 + me.index * 1.7) * 0.28)
     droneSafety = terminalCommit ? wallPull : safety
 
-    preyAlt = prey != null ? (prey.role == "drone" ? prey.altitude : prey.altitude + 22) : 24
-    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 520 ? preyAlt : 210)
-
     inBlastNow = filter((e) => {
-      eAlt = e.role == "drone" ? e.altitude : e.altitude + 18
-      return vecLen(vecSub(e.pos, me.pos)) <= 112 && mathAbs(eAlt - me.altitude) <= 52
+      eAlt = e.role == "drone" ? e.altitude : e.altitude + 16
+      return vecLen(vecSub(e.pos, me.pos)) <= 125 && mathAbs(eAlt - me.altitude) <= 65
     }, enemies)
-    hitTrigger = (prey != null && (prey.role == "tank" || prey.role == "truck")) ? 86 : 52
-    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < hitTrigger && mathAbs(me.altitude - preyAlt) < 48)
+    hitTrigger = (prey != null && (prey.role == "tank" || prey.role == "truck")) ? 98 : 68
+    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < hitTrigger && mathAbs(me.altitude - preyAlt) < 62)
 
     txDrone = prey != null && prey.role != "drone" && (state.tick % 6 == 0)
       ? { channel: prey.role == "tank" ? "armor" : "recon", payload: { id: prey.id, role: prey.role, pos: prey.pos, vel: prey.vel, hp: prey.hp, alt: prey.altitude } }
       : null
 
     return {
-      move: vecAdd(vecAdd(vecScale(diveDir, 1.45), juke), droneSafety),
+      move: vecAdd(vecAdd(vecScale(diveDir, horizGain), juke), droneSafety),
       targetAltitude: desiredAlt,
       detonate: shouldDetonate,
       transmit: txDrone
