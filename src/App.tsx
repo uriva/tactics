@@ -33,7 +33,11 @@ import {
 import { AboutPage } from "./components/AboutPage.tsx";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
-import { formatRadioCallout, radioTts } from "./lib/radioTts.ts";
+import {
+  formatRadioMessageBody,
+  formatSpeakerName,
+  radioTts,
+} from "./lib/radioTts.ts";
 import { combatSfx } from "./lib/sfx.ts";
 import {
   createRoom,
@@ -860,6 +864,7 @@ export function App() {
 
   const handleStartOrToggle = () => {
     combatSfx.unlock();
+    radioTts.unlock();
     const sim = simRef.current;
     if (sim.status === "idle") {
       sim.start();
@@ -892,6 +897,7 @@ export function App() {
 
   const toggleSfx = () => {
     combatSfx.unlock();
+    radioTts.unlock();
     const next = !sfxEnabled;
     setSfxEnabled(next);
     combatSfx.setEnabled(next);
@@ -1674,27 +1680,31 @@ export function App() {
               )}
 
               {!fpvMode && snapshot.recentTransmissions.length > 0 && (
-                <div className="pointer-events-none absolute bottom-3 left-3 z-10 w-64 sm:w-80 max-w-[calc(100%-1.5rem)] rounded-xl bg-black/55 backdrop-blur-md border border-white/10 px-2.5 py-2 text-[10px] sm:text-[11px] text-neutral-200 space-y-1">
+                <div className="absolute bottom-3 left-3 z-10 w-72 sm:w-96 max-w-[calc(100%-1.5rem)] rounded-xl bg-black/65 backdrop-blur-md border border-white/10 px-2.5 py-2 text-[10px] sm:text-[11px] text-neutral-200 space-y-1.5 shadow-lg">
                   <div className="flex items-center justify-between text-[9px] uppercase tracking-wider text-neutral-400 font-mono-code">
                     <span className="inline-flex items-center gap-1">
                       <Radio className="w-2.5 h-2.5 text-emerald-400" />
                       Squad Radio Log
                     </span>
-                    <span>{ttsEnabled ? "TTS ON" : "LOG ONLY"}</span>
+                    <span>{ttsEnabled ? "AUDIO ON" : "MUTED"}</span>
                   </div>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {snapshot.recentTransmissions.slice(-4).map((m) => (
-                      <div key={m.id} className="flex items-baseline gap-1.5 leading-snug truncate">
+                      <div key={m.id} className="flex items-baseline gap-1.5 leading-snug">
                         <span
                           className={`w-1.5 h-1.5 rounded-full shrink-0 translate-y-[-1px] ${
                             m.team === "blue" ? "bg-sky-400" : "bg-red-400"
                           }`}
                         />
-                        <span className="font-mono-code text-[9px] text-amber-300/90 shrink-0">
-                          #{m.channel}
+                        <span
+                          className={`font-semibold shrink-0 ${
+                            m.team === "blue" ? "text-sky-300" : "text-red-300"
+                          }`}
+                        >
+                          {formatSpeakerName(m.from, m.team)}:
                         </span>
-                        <span className="truncate text-neutral-100/90">
-                          {formatRadioCallout(m)}
+                        <span className="text-neutral-100/95">
+                          {formatRadioMessageBody(m)}
                         </span>
                       </div>
                     ))}
