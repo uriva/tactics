@@ -140,11 +140,20 @@ step = (state) => {
       moveVec = vecNorm(vecSub([forwardX * 1400, 0], me.pos))
     }
 
+    // 2-pass ballistic intercept lead for moving trucks, tanks & sprinting troops (120mm shell = 980 u/s)
     dAim = tPos != null ? vecLen(vecSub(tPos, me.pos)) : 9999
-    leadT = mathClamp({ value: dAim / 980, min: 0.02, max: 1.8 })
-    aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT)) : me.pos
+    leadT1 = mathClamp({ value: dAim / 980, min: 0.02, max: 2.0 })
+    aimPt1 = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT1)) : me.pos
+    dLead1 = tPos != null ? vecLen(vecSub(aimPt1, me.pos)) : 9999
+    leadT2 = mathClamp({ value: dLead1 / 980, min: 0.02, max: 2.2 })
+    aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT2)) : me.pos
+    dFinal = tPos != null ? vecLen(vecSub(aimPt, me.pos)) : 9999
     aimDir = vecNorm(vecSub(aimPt, me.pos))
-    canFire = target != null && !target.occluded && me.cooldown <= 0 && me.ammo > 0 && dAim < 2300
+
+    // Friendly-fire safety: avoid blasting allies near the predicted 120mm impact zone
+    allyNearImpact = find((a) => vecLen(vecSub(a.pos, aimPt)) < 200, allies)
+    // Keep passing fire aim even while reloading so the turret continuously pre-tracks the moving target!
+    trackAndFire = target != null && !target.occluded && me.ammo > 0 && dFinal < 2350 && allyNearImpact == null
 
     txTank = target != null && (state.tick % 8 == 0)
       ? { channel: target.role == "tank" ? "armor" : "contact", payload: { id: target.id, role: target.role, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
@@ -154,7 +163,7 @@ step = (state) => {
     return {
       move: nav.move,
       memory: nav.memory,
-      fire: canFire ? { aim: aimDir, targetAltitude: tAlt + 20 } : false,
+      fire: trackAndFire ? { aim: aimDir, targetAltitude: tAlt + 18, targetDist: dFinal } : false,
       transmit: txTank
     }
   }

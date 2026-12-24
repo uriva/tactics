@@ -1651,6 +1651,13 @@ export function App() {
                                 : `AMMO ${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
                             </span>
                           )}
+                          {selectedShip.role === "tank" && (
+                            <span>
+                              {selectedShip.reloadTimer > 0
+                                ? `RELOADING ${selectedShip.reloadTimer.toFixed(1)}s`
+                                : `SHELLS ${selectedShip.ammo}/${selectedShip.maxAmmo}`}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

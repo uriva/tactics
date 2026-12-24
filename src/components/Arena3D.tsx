@@ -4375,7 +4375,10 @@ export function Arena3D({
           entry.hpBarBg.visible = showHp;
           entry.hpBarFill.visible = showHp;
 
-          const isReloading = unit.alive && unit.role === "combatant" && unit.reloadTimer > 0;
+          const isReloading =
+            unit.alive &&
+            (unit.role === "combatant" || unit.role === "tank") &&
+            unit.reloadTimer > 0;
           entry.reloadBar.visible = isReloading;
 
           if (!unit.alive) {
@@ -4945,9 +4948,16 @@ export function Arena3D({
           }
 
           if (isReloading) {
-            const barY = y + 49;
+            const isTankUnit = unit.role === "tank";
+            const barY = y + (isTankUnit ? 86 : 49);
+            const totalReload = isTankUnit ? 5.5 : 1.6;
+            const barWidthScale = isTankUnit ? 2.2 : 1;
             entry.reloadBar.position.set(unit.pos[0], barY, unit.pos[1]);
-            entry.reloadBar.scale.x = Math.max(0.08, 1 - unit.reloadTimer / 1.6);
+            entry.reloadBar.scale.set(
+              Math.max(0.08, 1 - unit.reloadTimer / totalReload) * barWidthScale,
+              isTankUnit ? 1.6 : 1,
+              1,
+            );
             entry.reloadBar.lookAt(camera.position);
           }
         }

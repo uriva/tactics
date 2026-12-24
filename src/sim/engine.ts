@@ -97,12 +97,13 @@ const TANK_HALF_LEN = 112; // asymmetric OBB (shifted +20u forward) covers rear 
 const TANK_FWD_OFFSET = 20;
 const TANK_HALF_W = 42; // matches 3D tracks + armored skirts extent
 const TANK_MAX_HP = 800;
-const TANK_AMMO = 24;
-const TANK_FIRE_COOLDOWN = 2.2;
+const TANK_AMMO = 8; // realistic limited 120mm ready-rack shells
+const TANK_RELOAD_TIME = 5.5; // realistic 5.5s breech reload after every 120mm shot
+const TANK_FIRE_COOLDOWN = 0.6;
 const TANK_SHELL_SPEED = 980;
 const TANK_SHELL_GRAVITY = 420;
-const TANK_SHELL_DAMAGE = 175;
-const TANK_SHELL_BLAST_RADIUS = 135;
+const TANK_SHELL_DAMAGE = 520; // devastating 120mm shell: 1-shots trucks & personnel, 2-shots enemy tanks
+const TANK_SHELL_BLAST_RADIUS = 185;
 const TANK_SHELL_MAX_AGE = 5.0;
 
 // Fast Military Troop Transport Truck constants (2 per side — unarmed fast transport, 5-soldier capacity)
@@ -2079,7 +2080,7 @@ export class BattleSimulation {
       unit.rocketCooldown = Math.max(0, unit.rocketCooldown - dt);
       unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
 
-      // Magazine reload timer for combatants
+      // Magazine reload timer for combatants & 120mm breech reload timer for tanks
       if (isCombatant) {
         if (unit.reloadTimer > 0) {
           unit.reloadTimer = Math.max(0, unit.reloadTimer - dt);
@@ -2092,6 +2093,8 @@ export class BattleSimulation {
         } else if (unit.ammo === 0 && unit.reserveAmmo > 0) {
           unit.reloadTimer = RELOAD_DURATION;
         }
+      } else if (isTank && unit.reloadTimer > 0) {
+        unit.reloadTimer = Math.max(0, unit.reloadTimer - dt);
       }
 
       // Smoothly slew tank turret & 120mm cannon independently toward its target aim direction
@@ -2138,7 +2141,7 @@ export class BattleSimulation {
         let dAng = tgtAng - curAng;
         while (dAng > Math.PI) dAng -= Math.PI * 2;
         while (dAng < -Math.PI) dAng += Math.PI * 2;
-        const maxTurretStep = 2.8 * dt;
+        const maxTurretStep = 3.4 * dt;
         const step = Math.max(-maxTurretStep, Math.min(maxTurretStep, dAng));
         const candAng = curAng + step;
         if (!barrelBlockedAt(candAng)) {
@@ -3624,6 +3627,7 @@ export class BattleSimulation {
           ) {
             let aimDir: Vec2 = isTank ? (unit.turretHeading ?? unit.heading) : unit.heading;
             let aimTargetAlt: number | null = null;
+            let aimTargetDist: number | null = null;
             if (typeof cmd.fire === "object" && cmd.fire !== null) {
               const fireObj = cmd.fire as Record<string, unknown>;
               const customAim = sanitizeVec2(fireObj.aim);
@@ -3636,6 +3640,13 @@ export class BattleSimulation {
               ) {
                 aimTargetAlt = fireObj.targetAltitude;
               }
+              if (
+                typeof fireObj.targetDist === "number" &&
+                Number.isFinite(fireObj.targetDist) &&
+                fireObj.targetDist > 40
+              ) {
+                aimTargetDist = fireObj.targetDist;
+              }
             }
 
             // Tank firing must turn the cannon onto the target before launching the 120mm shell!
@@ -3644,7 +3655,7 @@ export class BattleSimulation {
               unit.turretAim = aimDir;
               const th = unit.turretHeading ?? unit.heading;
               const dotAlign = th[0] * aimDir[0] + th[1] * aimDir[1];
-              if (dotAlign < Math.cos(0.24)) {
+              if (dotAlign < Math.cos(0.14)) {
                 tankCannonAligned = false;
               } else {
                 aimDir = th;
@@ -3655,6 +3666,7 @@ export class BattleSimulation {
             const projSpeed = isTank ? TANK_SHELL_SPEED : BULLET_SPEED;
 
             // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
+            // (for tanks, also match predicted moving-target lead points so parabolic shells hit moving trucks/troops!)
             const muzzleAlt = isTank
               ? unit.altitude + 42
               : unit.altitude + (unit.crouching ? 14 : 22);
@@ -3664,10 +3676,28 @@ export class BattleSimulation {
             let bestTargetAlt: number | null = null;
             for (const other of livingUnits) {
               if (other.team === unit.team) continue;
-              const dx = other.pos[0] - unit.pos[0];
-              const dy = other.pos[1] - unit.pos[1];
-              const d = Math.hypot(dx, dy);
-              if (d < 1 || d > SENSOR_RANGE * 1.2) continue;
+              const rawDx = other.pos[0] - unit.pos[0];
+              const rawDy = other.pos[1] - unit.pos[1];
+              const rawD = Math.hypot(rawDx, rawDy);
+              if (rawD < 1 || rawD > SENSOR_RANGE * 1.2) continue;
+              let dx = rawDx;
+              let dy = rawDy;
+              let d = rawD;
+              if (isTank) {
+                const leadT = Math.min(2.2, rawD / TANK_SHELL_SPEED);
+                const ldx = other.pos[0] + other.vel[0] * leadT - unit.pos[0];
+                const ldy = other.pos[1] + other.vel[1] * leadT - unit.pos[1];
+                const ld = Math.hypot(ldx, ldy);
+                if (ld > 1) {
+                  const dotLead = (ldx * aimDir[0] + ldy * aimDir[1]) / ld;
+                  const dotRaw = (rawDx * aimDir[0] + rawDy * aimDir[1]) / rawD;
+                  if (dotLead >= dotRaw) {
+                    dx = ldx;
+                    dy = ldy;
+                    d = ld;
+                  }
+                }
+              }
               const dot = (dx * aimDir[0] + dy * aimDir[1]) / d;
               if (dot > bestDot && d < bestDist) {
                 bestDot = dot;
@@ -3681,14 +3711,14 @@ export class BattleSimulation {
               }
             }
             if (isTank) {
-              // Parabolic ballistic arc for 120mm tank shells (like an artillery/grenade lob!)
-              const targetDist = bestDist < Infinity ? bestDist : 850;
+              // Parabolic ballistic arc for 120mm tank shells (exact intercept on moving targets!)
+              const targetDist = aimTargetDist ?? (bestDist < Infinity ? bestDist : 850);
               const targetAltUse = aimTargetAlt ?? bestTargetAlt ?? muzzleAlt - 20;
-              const flightTime = Math.max(0.22, targetDist / projSpeed);
+              const flightTime = Math.max(0.14, targetDist / projSpeed);
               vz =
                 (targetAltUse - muzzleAlt + 0.5 * TANK_SHELL_GRAVITY * flightTime * flightTime) /
                 flightTime;
-              vz = Math.max(45, Math.min(540, vz));
+              vz = Math.max(25, Math.min(540, vz));
             } else if (aimTargetAlt !== null) {
               const useDist = bestDist < Infinity ? bestDist : 350;
               vz = ((aimTargetAlt - muzzleAlt) / useDist) * projSpeed;
@@ -3696,11 +3726,11 @@ export class BattleSimulation {
               vz = ((bestTargetAlt - muzzleAlt) / bestDist) * projSpeed;
             }
 
-            // Realistic angular dispersion
+            // Realistic angular dispersion (modern stabilized 120mm gun is laser-accurate)
             const maxRefSpd = isTank ? TANK_MAX_SPEED : INFANTRY_MAX_SPEED;
             const speedRatio = Math.min(1, vecLen(unit.vel) / maxRefSpd);
             const rawSpread = isTank
-              ? 0.012 + speedRatio * 0.018
+              ? 0.006 + speedRatio * 0.01
               : BASE_AIM_SPREAD_RAD +
                 speedRatio * MOVE_AIM_SPREAD_RAD +
                 (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
@@ -3717,7 +3747,12 @@ export class BattleSimulation {
             const pitchJitter = (Math.random() + Math.random() - 1) * spreadRad * 0.45 * projSpeed;
 
             unit.ammo -= 1;
-            if (unit.ammo === 0 && unit.reserveAmmo > 0) {
+            if (isTank) {
+              // Realistic 120mm cannon breech reload after every shot (if shells remain)
+              if (unit.ammo > 0) {
+                unit.reloadTimer = TANK_RELOAD_TIME;
+              }
+            } else if (unit.ammo === 0 && unit.reserveAmmo > 0) {
               unit.reloadTimer = RELOAD_DURATION;
             }
             unit.energy -= FIRE_ENERGY_COST;
