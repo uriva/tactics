@@ -1552,6 +1552,7 @@ function createStreetscapeMaterials(): StreetscapeMaterials {
       color: 0x6b6852,
       roughness: 0.94,
       metalness: 0.02,
+      side: THREE.DoubleSide,
     }),
     carPaintMats: carColors.map(
       (c) =>
@@ -1955,32 +1956,65 @@ function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
     g.add(hl);
   }
 
-  // Rear flatbed + arched canvas troop/cargo canopy
+  // Rear flatbed + open-back arched canvas troop canopy with interior benches
   const bed = new THREE.Mesh(
-    new THREE.BoxGeometry(92, 12, wid * 0.94),
+    new THREE.BoxGeometry(92, 10, wid * 0.94),
     mats.tankArmorMat,
   );
-  bed.position.set(-len * 0.18, wheelR + 14, 0);
+  bed.position.set(-len * 0.18, wheelR + 13, 0);
   bed.castShadow = true;
+  bed.receiveShadow = true;
   g.add(bed);
 
-  const canopy = new THREE.Mesh(
-    new THREE.BoxGeometry(88, 34, wid * 0.9),
+  // Open-back U-shaped canvas canopy (left wall, right wall, front bulkhead; rear -X is OPEN!)
+  const canopyX = -len * 0.18;
+  const canopyW = wid * 0.9;
+  const canopyH = 34;
+  for (const side of [-1, 1]) {
+    const sideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(88, canopyH, 2.8),
+      mats.canvasMat,
+    );
+    sideWall.position.set(canopyX, wheelR + 18 + canopyH / 2, side * (canopyW / 2 - 1.4));
+    sideWall.castShadow = true;
+    sideWall.receiveShadow = true;
+    g.add(sideWall);
+
+    // Interior wooden troop bench along each side
+    const bench = new THREE.Mesh(
+      new THREE.BoxGeometry(80, 2.4, 9.5),
+      mats.woodMat,
+    );
+    bench.position.set(canopyX, wheelR + 25, side * (canopyW / 2 - 7.5));
+    g.add(bench);
+  }
+
+  // Front bulkhead behind cab
+  const frontBulkhead = new THREE.Mesh(
+    new THREE.BoxGeometry(3.2, canopyH, canopyW),
     mats.canvasMat,
   );
-  canopy.position.set(-len * 0.18, wheelR + 36, 0);
-  canopy.castShadow = true;
-  canopy.receiveShadow = true;
-  g.add(canopy);
+  frontBulkhead.position.set(canopyX + 42.5, wheelR + 18 + canopyH / 2, 0);
+  g.add(frontBulkhead);
 
+  // Lowered/open rear tailgate lip at the back (-X)
+  const tailgate = new THREE.Mesh(
+    new THREE.BoxGeometry(14, 2.6, canopyW * 0.92),
+    mats.tankDarkMat,
+  );
+  tailgate.position.set(canopyX - 51, wheelR + 14, 0);
+  tailgate.rotation.z = 0.25;
+  g.add(tailgate);
+
+  // Open-ended hollow arched canvas roof (so you can see straight into the open back!)
   const canopyRoof = new THREE.Mesh(
-    new THREE.CylinderGeometry(wid * 0.45, wid * 0.45, 88, 10, 1, false, 0, Math.PI),
+    new THREE.CylinderGeometry(canopyW * 0.5, canopyW * 0.5, 88, 10, 1, true, 0, Math.PI),
     mats.canvasMat,
   );
   canopyRoof.rotation.z = Math.PI / 2;
   canopyRoof.rotation.x = Math.PI / 2;
-  canopyRoof.scale.set(1, 1, 0.35);
-  canopyRoof.position.set(-len * 0.18, wheelR + 52, 0);
+  canopyRoof.scale.set(1, 1, 0.34);
+  canopyRoof.position.set(canopyX, wheelR + 51.5, 0);
   g.add(canopyRoof);
 
   // 6x6 heavy off-road tires + steel rims (1 front axle, 2 rear tandem axles)
@@ -3840,7 +3874,7 @@ export function Arena3D({
       } else if (unit.role === "truck") {
         group = createMilitaryTruckMesh(streetMats);
         group.rotation.order = "YXZ";
-        // Team-colored IFF stripe across canopy roof & roof-mounted heavy MG
+        // Team-colored IFF stripe across canopy roof (unarmed troop transport truck)
         const iffMat = new THREE.MeshStandardMaterial({
           color,
           roughness: 0.4,
@@ -3849,13 +3883,6 @@ export function Arena3D({
         const iffBand = new THREE.Mesh(new THREE.BoxGeometry(22, 3.5, 56), iffMat);
         iffBand.position.set(16, 56, 0);
         group.add(iffBand);
-        const roofMg = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.5, 1.8, 34, 6),
-          streetMats.tankDarkMat,
-        );
-        roofMg.rotation.z = -Math.PI / 2;
-        roofMg.position.set(34, 59, 0);
-        group.add(roofMg);
       } else {
         const rig = createCombatantMesh(
           color,
@@ -4289,32 +4316,60 @@ export function Arena3D({
             entry.wasMountedInId = curMounted;
           }
 
-          // Animate combatant hopping into a truck tailgate before disappearing inside
+          // Animate combatant hopping into the open truck rear, then seated visibly inside (+ X-ray outline through canvas!)
           if (unit.mountedInId) {
+            const carrier = sim.ships.find((s) => s.id === unit.mountedInId);
+            const passengers = carrier?.passengers ?? [];
+            const slotIdx = Math.max(0, passengers.indexOf(unit.id));
+            // Compute bench seat inside open-back truck bed (local +X = truck nose, -X = open rear)
+            const hx = carrier?.heading[0] ?? 1;
+            const hz = carrier?.heading[1] ?? 0;
+            const rx = -hz;
+            const rz = hx;
+            const benchSide = slotIdx % 2 === 0 ? -1 : 1;
+            const rowIdx = Math.floor(slotIdx / 2);
+            const localBack = -12 - rowIdx * 20;
+            const localSide = benchSide * 14;
+            const seatX = (carrier?.pos[0] ?? unit.pos[0]) + hx * localBack + rx * localSide;
+            const seatZ = (carrier?.pos[1] ?? unit.pos[1]) + hz * localBack + rz * localSide;
+            const seatY = (carrier?.altitude ?? unit.altitude) + 21;
+
             if (entry.mountEntering && entry.mountAnim > 0 && entry.mountAnim < 1) {
               entry.mountAnim = Math.min(1, entry.mountAnim + dt / 0.34);
               const t = entry.mountAnim;
-              const carrier = sim.ships.find((s) => s.id === unit.mountedInId);
-              const tx = carrier ? carrier.pos[0] : entry.mountTo[0];
-              const ty = carrier ? carrier.altitude + 24 : entry.mountTo[1];
-              const tz = carrier ? carrier.pos[1] : entry.mountTo[2];
               const arcY = Math.sin(t * Math.PI) * 14;
               entry.group.visible = true;
               entry.group.position.set(
-                entry.mountFrom[0] + (tx - entry.mountFrom[0]) * t,
-                entry.mountFrom[1] + (ty - entry.mountFrom[1]) * t + arcY,
-                entry.mountFrom[2] + (tz - entry.mountFrom[2]) * t,
+                entry.mountFrom[0] + (seatX - entry.mountFrom[0]) * t,
+                entry.mountFrom[1] + (seatY - entry.mountFrom[1]) * t + arcY,
+                entry.mountFrom[2] + (seatZ - entry.mountFrom[2]) * t,
               );
-              const shrink = 1 - t * 0.45;
-              entry.group.scale.set(shrink, shrink, shrink);
-              entry.group.rotation.x = 0.32 * t;
+              const sc = 1 - t * 0.16;
+              entry.group.scale.set(sc, sc, sc);
+              entry.group.rotation.x = 0.25 * Math.sin(t * Math.PI);
               if (entry.leftLeg && entry.rightLeg) {
-                entry.leftLeg.rotation.x = -0.85 * Math.sin(t * Math.PI);
-                entry.rightLeg.rotation.x = -0.55 * Math.sin(t * Math.PI);
+                entry.leftLeg.rotation.x = -0.95 * Math.sin(t * Math.PI);
+                entry.rightLeg.rotation.x = -0.65 * Math.sin(t * Math.PI);
               }
             } else {
-              entry.group.visible = false;
-              entry.group.scale.set(1, 1, 1);
+              // Seated on the interior troop bench facing inward across the open-back bed
+              entry.group.visible = true;
+              entry.group.scale.set(0.84, 0.84, 0.84);
+              entry.group.position.set(seatX, seatY, seatZ);
+              const faceInX = -rx * benchSide;
+              const faceInZ = -rz * benchSide;
+              entry.group.rotation.set(0, Math.atan2(faceInX, faceInZ), 0);
+              if (entry.leftLeg && entry.rightLeg) {
+                entry.leftLeg.rotation.x = -1.15;
+                entry.rightLeg.rotation.x = -1.15;
+              }
+              if (entry.weaponGroup) {
+                entry.weaponGroup.rotation.x = -0.25;
+              }
+            }
+            // Show crisp team-colored X-ray outline through the truck canopy walls/roof
+            if (entry.xrayGroup) {
+              entry.xrayGroup.visible = true;
             }
             entry.selectRing.visible = false;
             entry.hpBarBg.visible = false;

@@ -99,21 +99,16 @@ const TANK_SHELL_DAMAGE = 175;
 const TANK_SHELL_BLAST_RADIUS = 135;
 const TANK_SHELL_MAX_AGE = 3.8;
 
-// Fast Military Transport / Gun-Truck constants (2 per side — fast wheeled transport + mounting + roof MG)
+// Fast Military Troop Transport Truck constants (2 per side — unarmed fast transport, 5-soldier capacity)
 const TRUCK_MAX_SPEED = 320;
 const TRUCK_MAX_ACCEL = 720;
 const TRUCK_DRAG = 1.9;
 const TRUCK_RADIUS = 44;
 const TRUCK_MAX_HP = 280;
-const TRUCK_CAPACITY = 5;
+export const TRUCK_CAPACITY = 5;
 const TRUCK_MOUNT_RANGE = 125;
 const TRUCK_MOUNT_MAX_SPEED = 22;
 const VEHICLE_CRUSH_MIN_SPEED = 45;
-const TRUCK_AMMO = 60;
-const TRUCK_RESERVE_AMMO = 120;
-const TRUCK_FIRE_COOLDOWN = 0.22;
-const TRUCK_MG_DAMAGE = 18;
-const TRUCK_MG_SPEED = 1180;
 
 // Suicide Drone (FPV loitering munition) constants — full 3D flight!
 const DRONE_ALTITUDE = 54; // default cruise altitude (flies over walls & crates)
@@ -1191,9 +1186,9 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     maxHp: TRUCK_MAX_HP,
     energy: UNIT_MAX_ENERGY,
     maxEnergy: UNIT_MAX_ENERGY,
-    ammo: TRUCK_AMMO,
-    maxAmmo: TRUCK_AMMO,
-    reserveAmmo: TRUCK_RESERVE_AMMO,
+    ammo: 0,
+    maxAmmo: 0,
+    reserveAmmo: 0,
     reloadTimer: 0,
     stamina: 0,
     maxStamina: 0,
@@ -1684,8 +1679,8 @@ export class BattleSimulation {
       unit.rocketCooldown = Math.max(0, unit.rocketCooldown - dt);
       unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
 
-      // Magazine reload timer for combatants & gun-trucks
-      if (isCombatant || isTruck) {
+      // Magazine reload timer for combatants
+      if (isCombatant) {
         if (unit.reloadTimer > 0) {
           unit.reloadTimer = Math.max(0, unit.reloadTimer - dt);
           if (unit.reloadTimer === 0 && unit.reserveAmmo > 0) {
@@ -2550,12 +2545,11 @@ export class BattleSimulation {
                 unit.mountedInId = null;
               }
             }
-            if (unit.mountedInId) {
-              if (cmd.memory !== undefined) {
-                unit.memory = sanitizeMemory(cmd.memory);
-              }
-              return;
+            if (cmd.memory !== undefined) {
+              unit.memory = sanitizeMemory(cmd.memory);
             }
+            // Soldiers cannot walk, fire, launch rockets, or throw grenades while mounted (or on the dismount tick)
+            return;
           } else if (isCombatant && cmd.mount) {
             const reqId = typeof cmd.mount === "string" ? cmd.mount : null;
             const candidate = livingUnits
@@ -2685,9 +2679,10 @@ export class BattleSimulation {
             return;
           }
 
-          // Tactical reload command for combatants & gun-trucks
+          // Tactical reload command for combatants (unmounted only)
           if (
-            (isCombatant || isTruck) &&
+            isCombatant &&
+            !unit.mountedInId &&
             cmd.reload === true &&
             unit.reloadTimer <= 0 &&
             unit.ammo < unit.maxAmmo &&
@@ -2696,9 +2691,10 @@ export class BattleSimulation {
             unit.reloadTimer = RELOAD_DURATION;
           }
 
-          // Anti-Tank Rocket Launcher (1 in 5 combatants)
+          // Anti-Tank Rocket Launcher (1 in 5 combatants, unmounted only)
           if (
             isCombatant &&
+            !unit.mountedInId &&
             cmd.rocket &&
             unit.rockets > 0 &&
             unit.rocketCooldown <= 0
@@ -2771,9 +2767,10 @@ export class BattleSimulation {
             });
           }
 
-          // Frag grenade throw for combatants
+          // Frag grenade throw for combatants (unmounted only)
           if (
             isCombatant &&
+            !unit.mountedInId &&
             cmd.grenade &&
             typeof cmd.grenade === "object" &&
             !Array.isArray(cmd.grenade) &&
@@ -2841,9 +2838,9 @@ export class BattleSimulation {
             }
           }
 
-          // Combatants fire rifles, Tanks fire 120mm HE/AP shells, Trucks fire roof-mounted heavy MG
+          // Combatants (unmounted only) fire rifles; Tanks fire 120mm HE/AP shells; Trucks are unarmed transports
           if (
-            (isCombatant || isTank || isTruck) &&
+            ((isCombatant && !unit.mountedInId) || isTank) &&
             cmd.fire &&
             unit.ammo > 0 &&
             unit.reloadTimer <= 0 &&
@@ -2866,18 +2863,12 @@ export class BattleSimulation {
               }
             }
 
-            const projSpeed = isTank
-              ? TANK_SHELL_SPEED
-              : isTruck
-                ? TRUCK_MG_SPEED
-                : BULLET_SPEED;
+            const projSpeed = isTank ? TANK_SHELL_SPEED : BULLET_SPEED;
 
             // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
             const muzzleAlt = isTank
               ? unit.altitude + 42
-              : isTruck
-                ? unit.altitude + 48
-                : unit.altitude + (unit.crouching ? 14 : 22);
+              : unit.altitude + (unit.crouching ? 14 : 22);
             let vz = 0;
             let bestDot = 0.88;
             let bestDist = Infinity;
@@ -2908,19 +2899,13 @@ export class BattleSimulation {
             }
 
             // Realistic angular dispersion
-            const maxRefSpd = isTank
-              ? TANK_MAX_SPEED
-              : isTruck
-                ? TRUCK_MAX_SPEED
-                : INFANTRY_MAX_SPEED;
+            const maxRefSpd = isTank ? TANK_MAX_SPEED : INFANTRY_MAX_SPEED;
             const speedRatio = Math.min(1, vecLen(unit.vel) / maxRefSpd);
             const rawSpread = isTank
               ? 0.012 + speedRatio * 0.018
-              : isTruck
-                ? 0.028 + speedRatio * 0.032
-                : BASE_AIM_SPREAD_RAD +
-                  speedRatio * MOVE_AIM_SPREAD_RAD +
-                  (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
+              : BASE_AIM_SPREAD_RAD +
+                speedRatio * MOVE_AIM_SPREAD_RAD +
+                (unit.sprinting ? SPRINT_AIM_SPREAD_RAD : 0);
             const spreadRad = unit.crouching
               ? rawSpread * CROUCH_AIM_SPREAD_MULT
               : rawSpread;
@@ -2938,11 +2923,7 @@ export class BattleSimulation {
               unit.reloadTimer = RELOAD_DURATION;
             }
             unit.energy -= FIRE_ENERGY_COST;
-            unit.cooldown = isTank
-              ? TANK_FIRE_COOLDOWN
-              : isTruck
-                ? TRUCK_FIRE_COOLDOWN
-                : FIRE_COOLDOWN;
+            unit.cooldown = isTank ? TANK_FIRE_COOLDOWN : FIRE_COOLDOWN;
             unit.shotsFired += 1;
             unit.heading = aimDir;
             this.lastActionSec = this.elapsed;
@@ -2952,11 +2933,7 @@ export class BattleSimulation {
               ownerId: unit.id,
               team: unit.team,
               kind: isTank ? "shell" : "bullet",
-              damage: isTank
-                ? TANK_SHELL_DAMAGE
-                : isTruck
-                  ? TRUCK_MG_DAMAGE
-                  : BULLET_DAMAGE,
+              damage: isTank ? TANK_SHELL_DAMAGE : BULLET_DAMAGE,
               blastRadius: isTank ? TANK_SHELL_BLAST_RADIUS : undefined,
               pos: [
                 unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 24 : 8)),

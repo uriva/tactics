@@ -509,13 +509,13 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       step = (state) => {
         me = state.self
         if me.id == "blue-c2" {
-          if me.mounted { return { dismount: state.tick >= 6 } }
+          if me.mounted { return { dismount: state.tick >= 6, fire: { aim: [1, 0] } } }
           return { mount: "blue-v1" }
         }
         if me.id == "blue-v1" {
-          if state.tick == 1 { return { move: [1, 0], mountMode: false } }
-          if state.tick <= 3 { return { move: [0, 0], mountMode: true } }
-          return { move: [1, 0], mountMode: false }
+          if state.tick == 1 { return { move: [1, 0], mountMode: false, fire: { aim: [1, 0] } } }
+          if state.tick <= 3 { return { move: [0, 0], mountMode: true, fire: { aim: [1, 0] } } }
+          return { move: [1, 0], mountMode: false, fire: { aim: [1, 0] } }
         }
         return { move: [0, 0] }
       }
@@ -527,9 +527,10 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const truck = simM.ships.find((s) => s.id === "blue-v1")!;
     rider.pos = [truck.pos[0] + 60, truck.pos[1]];
 
-    // Tick 1: truck is NOT in mountMode -> mount must be rejected
+    // Tick 1: truck is NOT in mountMode -> mount rejected; truck cannot fire by itself
     await simM.runAiTick();
     expect(rider.mountedInId ?? null).toBeNull();
+    expect(truck.shotsFired).toBe(0);
 
     // Tick 2: truck enters stationary mountMode; Tick 3: rider boards!
     truck.vel = [0, 0];
@@ -539,8 +540,10 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(rider.mountedInId).toBe(truck.id);
     expect(truck.passengers).toContain(rider.id);
 
-    // Tick 4: exit mountMode and drive fast for ~1.5s -> truck exceeds 250 u/s and carries rider along
+    // Tick 4: exit mountMode and drive fast -> neither truck nor mounted soldier can fire!
     await simM.runAiTick();
+    expect(truck.shotsFired).toBe(0);
+    expect(rider.shotsFired).toBe(0);
     for (let i = 0; i < 60; i++) simM.stepFrame(0.025, false);
     expect(Math.hypot(truck.vel[0], truck.vel[1])).toBeGreaterThan(250);
     expect(Math.hypot(rider.pos[0] - truck.pos[0], rider.pos[1] - truck.pos[1])).toBeLessThan(1);

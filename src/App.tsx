@@ -1673,16 +1673,18 @@ export function App() {
                       selectedShip.role === "tank" ||
                       selectedShip.role === "truck") && (
                       <>
-                        <div className="text-neutral-500">
-                          Ammo:{" "}
-                          <span className="text-neutral-900 dark:text-neutral-100">
-                            {selectedShip.reloadTimer > 0
-                              ? "RLD"
-                              : selectedShip.role === "tank"
-                                ? `${selectedShip.ammo} HE`
-                                : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
-                          </span>
-                        </div>
+                        {selectedShip.role !== "truck" && (
+                          <div className="text-neutral-500">
+                            Ammo:{" "}
+                            <span className="text-neutral-900 dark:text-neutral-100">
+                              {selectedShip.reloadTimer > 0
+                                ? "RLD"
+                                : selectedShip.role === "tank"
+                                  ? `${selectedShip.ammo} HE`
+                                  : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
+                            </span>
+                          </div>
+                        )}
                         {selectedShip.role === "truck" && (
                           <div className="text-neutral-500">
                             Crew:{" "}

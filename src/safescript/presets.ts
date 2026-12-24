@@ -218,9 +218,7 @@ step = (state) => {
       move: nav.move,
       memory: nav.memory,
       mountMode: wantMountMode,
-      fire: canFire ? { aim: aimDir, targetAltitude: tAlt + (target.role == "drone" ? 0 : 18) } : false,
       unload: wantUnload,
-      reload: wantReload,
       transmit: txTruck
     }
   }
