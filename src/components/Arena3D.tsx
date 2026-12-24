@@ -3684,6 +3684,8 @@ function createArcherMesh(teamColor: number): {
 
 function createCavalryMesh(teamColor: number): {
   group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
   weaponGroup: THREE.Group;
 } {
   const g = new THREE.Group();
@@ -3725,16 +3727,6 @@ function createCavalryMesh(teamColor: number): {
   tail.position.set(-24, 19, 0);
   tail.rotation.z = 0.38;
   g.add(tail);
-  for (const sx of [-15, 15]) {
-    for (const sz of [-6.0, 6.0]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 1.7, 17.5, 7), horseMat);
-      leg.position.set(sx, 8.8, sz);
-      g.add(leg);
-      const hoof = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 2.5, 6), maneMat);
-      hoof.position.set(sx, 1.2, sz);
-      g.add(hoof);
-    }
-  }
   // Armored knight rider + tilted jousting shield + plumed helm
   const rider = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 4.6, 15, 8), armorMat);
   rider.position.set(-1, 37.5, 0);
@@ -3750,6 +3742,27 @@ function createCavalryMesh(teamColor: number): {
   shield.rotation.y = 0.2;
   g.add(shield);
   mergeGroupInPlace(g);
+
+  // Articulated front & hind horse leg pairs for realistic galloping stride!
+  const makeHorseLegPair = (xPivot: number) => {
+    const pair = new THREE.Group();
+    pair.position.set(xPivot, 17.5, 0);
+    for (const sz of [-6.0, 6.0]) {
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 1.9, 9.5, 7), horseMat);
+      upper.position.set(0, -4.6, sz);
+      pair.add(upper);
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.5, 8.2, 6), horseMat);
+      lower.position.set(0.6, -12.8, sz);
+      pair.add(lower);
+      const hoof = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 2.6, 6), maneMat);
+      hoof.position.set(0.8, -16.8, sz);
+      pair.add(hoof);
+    }
+    mergeGroupInPlace(pair);
+    return pair;
+  };
+  const frontLegs = makeHorseLegPair(15);
+  const hindLegs = makeHorseLegPair(-15);
 
   // Articulated couched steel-tipped lance + fluttering team pennant (thrusts on melee strike!)
   const weaponGroup = new THREE.Group();
@@ -3767,8 +3780,10 @@ function createCavalryMesh(teamColor: number): {
   weaponGroup.add(pennant);
   mergeGroupInPlace(weaponGroup);
 
+  g.add(frontLegs);
+  g.add(hindLegs);
   g.add(weaponGroup);
-  return { group: g, weaponGroup };
+  return { group: g, leftLeg: frontLegs, rightLeg: hindLegs, weaponGroup };
 }
 
 function createCatapultMesh(teamColor: number): {
@@ -5414,6 +5429,8 @@ export function Arena3D({
       } else if (uClass === "cavalry") {
         const built = createCavalryMesh(color);
         group = built.group;
+        leftLeg = built.leftLeg;
+        rightLeg = built.rightLeg;
         weaponGroup = built.weaponGroup;
         group.rotation.order = "YXZ";
       } else if (uClass === "catapult") {
@@ -5499,7 +5516,9 @@ export function Arena3D({
       scene.add(group);
 
       // Ground decal: crimson for fallen infantry, charred dark oil/soot for destroyed drones, tanks & trucks
-      const isVehicleUnit = unit.role === "tank" || unit.role === "truck";
+      const isVehicleUnit =
+        (unit.role === "tank" || unit.role === "truck") &&
+        unit.unitClass !== "cavalry";
       const decalGeo = new THREE.CircleGeometry(
         unit.role === "drone" ? 16 : isVehicleUnit ? 26 : 14,
         14,
@@ -6022,6 +6041,27 @@ export function Arena3D({
                 entry.corpseDecal.visible = false;
               }
             } else if (unit.role === "tank" || unit.role === "truck") {
+              if (unit.unitClass === "cavalry") {
+                // Fallen warhorse & rider topple onto their side (NO fire, NO smoke, NO oil!)
+                if (entry.wasAlive) {
+                  entry.wasAlive = false;
+                  entry.deathProgress = 0;
+                }
+                entry.deathProgress = Math.min(1, entry.deathProgress + simDt / 0.6);
+                const dp = entry.deathProgress;
+                const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
+                const vYaw = Math.atan2(-unit.heading[1], unit.heading[0]);
+                const ease = 1 - (1 - dp) * (1 - dp);
+                const side = unit.index % 2 === 0 ? 1 : -1;
+                entry.group.visible = true;
+                entry.group.position.set(unit.pos[0], groundZ + 9 * (1 - ease) + 5 * ease, unit.pos[1]);
+                entry.group.rotation.set(side * Math.PI * 0.48 * ease, vYaw, 0);
+                entry.corpseDecal.visible = true;
+                entry.corpseDecal.scale.setScalar(1.4 * ease);
+                entry.corpseDecal.position.set(unit.pos[0], groundZ + 1.4, unit.pos[1]);
+                if (entry.wreckFire) entry.wreckFire.visible = false;
+                continue;
+              }
               // Destroyed armored vehicle: cook-off shudder -> tilted charred wreck + dark oil/soot crater + rising fire & black smoke (NO blood!)
               if (entry.wasAlive) {
                 entry.wasAlive = false;
@@ -6332,13 +6372,20 @@ export function Arena3D({
             );
             entry.group.rotation.set(slopeRoll, entry.renderYaw, slopePitch);
 
-            // Cavalry gallop bounce + lance thrust animation, Catapult throwing-arm whip & crank!
+            // Cavalry gallop bounce + 4-leg articulated gallop stride + lance thrust!
             if (unit.unitClass === "cavalry") {
               const spd = Math.hypot(unit.vel[0], unit.vel[1]);
-              if (spd > 18) {
-                entry.stridePhase += simDt * (spd * 0.045);
-                entry.group.position.y += Math.abs(Math.sin(entry.stridePhase)) * 4.5;
-                entry.group.rotation.z += Math.sin(entry.stridePhase) * 0.06;
+              if (spd > 15) {
+                entry.stridePhase += simDt * (spd * 0.055);
+                entry.group.position.y += Math.abs(Math.sin(entry.stridePhase)) * 5.2;
+                entry.group.rotation.z += Math.sin(entry.stridePhase) * 0.085;
+                if (entry.leftLeg && entry.rightLeg) {
+                  entry.leftLeg.rotation.z = Math.sin(entry.stridePhase) * 0.68;
+                  entry.rightLeg.rotation.z = Math.sin(entry.stridePhase + 2.15) * 0.68;
+                }
+              } else if (entry.leftLeg && entry.rightLeg) {
+                entry.leftLeg.rotation.z *= Math.exp(-10 * simDt);
+                entry.rightLeg.rotation.z *= Math.exp(-10 * simDt);
               }
               if (entry.weaponGroup) {
                 const thrust = Math.sin(entry.attackAnim * Math.PI);

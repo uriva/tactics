@@ -2703,17 +2703,19 @@ export class BattleSimulation {
         createdAt: this.elapsed,
       });
       if (this.recentTransmissions.length > 36) this.recentTransmissions.shift();
-      // Dramatic fiery vehicle kill detonation
-      this.explosions.push({
-        id: `vkill-${this.nextId++}`,
-        pos: [unit.pos[0], unit.pos[1]],
-        altitude: unit.altitude + 26,
-        team: unit.team,
-        age: 0,
-        maxAge: 0.95,
-        scale: unit.role === "tank" ? 130 : 95,
-        isBlast: true,
-      });
+      // Dramatic fiery vehicle kill detonation (never on living cavalry horses!)
+      if (unit.unitClass !== "cavalry") {
+        this.explosions.push({
+          id: `vkill-${this.nextId++}`,
+          pos: [unit.pos[0], unit.pos[1]],
+          altitude: unit.altitude + 26,
+          team: unit.team,
+          age: 0,
+          maxAge: 0.95,
+          scale: unit.role === "tank" ? 130 : 95,
+          isBlast: true,
+        });
+      }
     }
   }
 
