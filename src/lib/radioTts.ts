@@ -38,6 +38,20 @@ export function formatRadioMessageBody(msg: TransmissionMessage): string {
     }
   }
 
+  if (ch === "event" && msg.payload && typeof msg.payload === "object") {
+    const p = msg.payload as Record<string, unknown>;
+    if (typeof p.text === "string" && p.text.length > 0) {
+      return p.text
+        .replace(/B-TRK(\d+)/g, "Blue Truck $1")
+        .replace(/R-TRK(\d+)/g, "Red Truck $1")
+        .replace(/B-TNK(\d+)/g, "Blue Tank $1")
+        .replace(/R-TNK(\d+)/g, "Red Tank $1")
+        .replace(/B-D(\d+)/g, "Blue Drone $1")
+        .replace(/R-D(\d+)/g, "Red Drone $1")
+        .replace(/B-(\d+)/g, "Blue Trooper $1")
+        .replace(/R-(\d+)/g, "Red Trooper $1");
+    }
+  }
   if (ch === "pickup_req") {
     return `Requesting truck pickup${sector ? ` (${sector})` : ""}`;
   }
@@ -73,8 +87,6 @@ class TacticalRadioTts {
   private enabled = true;
   private lastSpokenAt = 0;
   private spokenIds = new Set<string>();
-  private audioCtx: AudioContext | null = null;
-  private noiseBuf: AudioBuffer | null = null;
 
   setEnabled(value: boolean): void {
     this.enabled = value;
@@ -88,27 +100,7 @@ class TacticalRadioTts {
   }
 
   unlock(): void {
-    if (typeof window === "undefined") return;
-    try {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext })
-          .webkitAudioContext;
-      if (!Ctx) return;
-      if (!this.audioCtx) {
-        this.audioCtx = new Ctx();
-        const len = Math.floor(this.audioCtx.sampleRate * 0.8);
-        const buf = this.audioCtx.createBuffer(1, len, this.audioCtx.sampleRate);
-        const d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-        this.noiseBuf = buf;
-      }
-      if (this.audioCtx.state === "suspended") {
-        void this.audioCtx.resume().catch(() => {});
-      }
-    } catch {
-      // ignore
-    }
+    // No WebAudio sound effects for radio comms (visual waves + callout bubbles handle feedback!)
   }
 
   reset(): void {
@@ -119,82 +111,25 @@ class TacticalRadioTts {
     }
   }
 
-  private playSquelch(highPitch = true): void {
-    this.unlock();
-    if (!this.audioCtx || this.audioCtx.state !== "running") return;
-    try {
-      const now = this.audioCtx.currentTime;
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(highPitch ? 1380 : 940, now);
-      osc.frequency.exponentialRampToValueAtTime(highPitch ? 1760 : 680, now + 0.045);
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
-
-      osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + 0.07);
-    } catch {
-      // ignore
-    }
-  }
-
-  /** Fallback synthesized tactical radio-chatter burst when the browser/OS has no SpeechSynthesis voices installed */
-  private playRadioChatterFallback(isBlue: boolean): void {
-    this.unlock();
-    if (!this.audioCtx || !this.noiseBuf || this.audioCtx.state !== "running") return;
-    try {
-      const now = this.audioCtx.currentTime;
-      const syllables = 3 + Math.floor(Math.random() * 2);
-      const baseFreq = isBlue ? 520 : 420;
-      for (let i = 0; i < syllables; i++) {
-        const t0 = now + 0.06 + i * 0.11;
-        const dur = 0.075;
-        // Band-limited radio static + formant vocal pulse
-        const src = this.audioCtx.createBufferSource();
-        src.buffer = this.noiseBuf;
-        const bp = this.audioCtx.createBiquadFilter();
-        bp.type = "bandpass";
-        bp.frequency.setValueAtTime(baseFreq + ((i * 230) % 520) + Math.random() * 140, t0);
-        bp.Q.value = 4.2;
-        const g = this.audioCtx.createGain();
-        g.gain.setValueAtTime(0.001, t0);
-        g.gain.linearRampToValueAtTime(0.16, t0 + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-        src.connect(bp);
-        bp.connect(g);
-        g.connect(this.audioCtx.destination);
-        src.start(t0, Math.random() * 0.3, dur + 0.01);
-      }
-      // Closing radio squelch click
-      setTimeout(() => this.playSquelch(false), Math.round((0.08 + syllables * 0.11) * 1000));
-    } catch {
-      // ignore
-    }
-  }
-
   /**
-   * Inspect latest transmissions and speak at most one crisp tactical callout
-   * every ~2.8 seconds (using browser SpeechSynthesis when voices exist, or synthesized radio chatter fallback).
+   * Speak crisp tactical callouts via browser SpeechSynthesis ONLY when OS voices are installed
+   * (zero synthetic beep/chatter sound effects).
    */
   ingest(transmissions: TransmissionMessage[]): void {
     if (!this.enabled || typeof window === "undefined") return;
+    if (!("speechSynthesis" in window)) return;
     if (transmissions.length === 0) return;
+
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length === 0) return;
 
     const now = performance.now();
     if (now - this.lastSpokenAt < 2800) return;
-
-    const hasSpeechApi = "speechSynthesis" in window;
-    if (hasSpeechApi && window.speechSynthesis.speaking) return;
+    if (window.speechSynthesis.speaking) return;
 
     const unseen = transmissions.filter((m) => !this.spokenIds.has(m.id));
     if (unseen.length === 0) return;
 
-    // Prioritize high-signal squad coordination calls (truck pickup/boarding/armor) & Blue team
     const chosen =
       unseen.find(
         (m) =>
@@ -207,23 +142,13 @@ class TacticalRadioTts {
     if (this.spokenIds.size > 120) this.spokenIds.clear();
 
     this.lastSpokenAt = now;
-    this.playSquelch(chosen.team === "blue");
-
-    const voices = hasSpeechApi ? window.speechSynthesis.getVoices() : [];
-    if (hasSpeechApi && voices.length > 0) {
-      const utterance = new SpeechSynthesisUtterance(formatRadioCallout(chosen));
-      const enVoice = voices.find((v) => /^en/i.test(v.lang)) ?? voices[0];
-      if (enVoice) utterance.voice = enVoice;
-      utterance.rate = 1.18;
-      utterance.pitch = chosen.team === "blue" ? 1.02 : 0.86;
-      utterance.volume = 0.92;
-      utterance.onend = () => this.playSquelch(false);
-      utterance.onerror = () => this.playRadioChatterFallback(chosen.team === "blue");
-      window.speechSynthesis.speak(utterance);
-    } else {
-      // Browser/OS has no TTS voices installed -> play crisp tactical radio chatter burst!
-      this.playRadioChatterFallback(chosen.team === "blue");
-    }
+    const utterance = new SpeechSynthesisUtterance(formatRadioCallout(chosen));
+    const enVoice = voices.find((v) => /^en/i.test(v.lang)) ?? voices[0];
+    if (enVoice) utterance.voice = enVoice;
+    utterance.rate = 1.18;
+    utterance.pitch = chosen.team === "blue" ? 1.02 : 0.86;
+    utterance.volume = 0.9;
+    window.speechSynthesis.speak(utterance);
   }
 }
 

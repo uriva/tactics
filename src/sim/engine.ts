@@ -1490,8 +1490,14 @@ function createArenaTrees(
   const roadHalfW = 92;
   const ringMidR = ARENA_RADIUS - 135;
   const rInner = ringMidR - 92;
-  const drawEW = !buildings.some((b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10);
-  const drawNS = !buildings.some((b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10);
+  const drawEW =
+    mapId !== "dunes" &&
+    mapId !== "forest" &&
+    !buildings.some((b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10);
+  const drawNS =
+    mapId !== "dunes" &&
+    mapId !== "forest" &&
+    !buildings.some((b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10);
 
   let seed = 918273;
   for (let i = 0; i < mapId.length; i++) {
@@ -1503,17 +1509,24 @@ function createArenaTrees(
   };
 
   const styles: ArenaTree["style"][] =
-    mapId === "dust2" || mapId === "mirage"
-      ? ["palm", "palm", "olive", "cypress"]
-      : mapId === "inferno"
-        ? ["cypress", "oak", "olive"]
-        : mapId === "nuke"
-          ? ["pine", "pine", "oak"]
-          : ["palm", "oak", "cypress", "pine"];
+    mapId === "dunes"
+      ? ["palm", "palm", "palm", "olive"]
+      : mapId === "casbah"
+        ? ["palm", "olive", "cypress"]
+        : mapId === "forest"
+          ? ["pine", "pine", "oak", "oak", "cypress"]
+          : mapId === "city"
+            ? ["oak", "cypress", "olive"]
+            : ["palm", "oak", "cypress", "pine"];
 
-  for (let attempt = 0; attempt < 160 && trees.length < 28; attempt++) {
+  const targetTreeCount =
+    mapId === "forest" ? 86 : mapId === "dunes" ? 14 : mapId === "casbah" ? 18 : 26;
+  const minTreeSpacing = mapId === "forest" ? 165 : 240;
+  const maxAttempts = mapId === "forest" ? 520 : 180;
+
+  for (let attempt = 0; attempt < maxAttempts && trees.length < targetTreeCount; attempt++) {
     const a = rand() * Math.PI * 2;
-    const r = 380 + rand() * (rInner - 460);
+    const r = (mapId === "forest" ? 260 : 380) + rand() * (rInner - (mapId === "forest" ? 360 : 460));
     const tx = Math.round(Math.cos(a) * r);
     const tz = Math.round(Math.sin(a) * r);
 
@@ -1541,7 +1554,7 @@ function createArenaTrees(
     }
     if (nearSpawn) continue;
 
-    if (trees.some((t) => Math.hypot(tx - t.pos[0], tz - t.pos[1]) < 240)) {
+    if (trees.some((t) => Math.hypot(tx - t.pos[0], tz - t.pos[1]) < minTreeSpacing)) {
       continue;
     }
 
@@ -1562,10 +1575,13 @@ function createArenaTrees(
 }
 
 function createArenaStreetlights(
+  mapId: MapId,
   terrainFeatures: readonly TerrainFeature[],
   structures: readonly ArenaStructure[],
 ): ArenaStreetlight[] {
   const poles: ArenaStreetlight[] = [];
+  // Open wilderness maps (Desert Dunes & Forest) have no urban streetlights!
+  if (mapId === "dunes" || mapId === "forest") return poles;
   const buildings = structures.filter((s) => s.kind === "building");
   const roadHalfW = 92;
   const ringMidR = ARENA_RADIUS - 135;
@@ -1716,6 +1732,7 @@ export class BattleSimulation {
       this.ships,
     );
     this.streetlights = createArenaStreetlights(
+      this.mapId,
       this.terrainFeatures,
       this.structures,
     );
@@ -1819,6 +1836,20 @@ export class BattleSimulation {
     }
     if (unit.role === "tank" || unit.role === "truck") {
       unit.vel = [0, 0];
+      const byText = killer ? ` by ${killer.name}` : "";
+      this.recentTransmissions.push({
+        id: `evt-${this.nextId++}`,
+        from: unit.name,
+        team: unit.team,
+        channel: "event",
+        origin: [unit.pos[0], unit.pos[1]],
+        payload: {
+          text: `${unit.role === "tank" ? "Tank" : "Truck"} destroyed${byText}!`,
+        },
+        tick: this.tick,
+        createdAt: this.elapsed,
+      });
+      if (this.recentTransmissions.length > 36) this.recentTransmissions.shift();
       // Dramatic fiery vehicle kill detonation
       this.explosions.push({
         id: `vkill-${this.nextId++}`,
@@ -1860,7 +1891,58 @@ export class BattleSimulation {
     }
   }
 
-  /** Apply explosive structural damage: blow holes into building walls and collapse weakened buildings/walls into rubble! */
+  private isCivilianCar(st: ArenaStructure): boolean {
+    if (st.kind !== "crate") return false;
+    const n = st.name.toLowerCase();
+    return n.includes("car") || n.includes("van") || n.includes("truck");
+  }
+
+  /** Secondary fuel-tank explosion when a civilian car/van/truck is destroyed! */
+  private detonateCivilianCar(st: ArenaStructure, team: TeamId): void {
+    const carAlt = (st.baseAlt ?? 0) + 18;
+    const blastR = 140;
+    const baseDmg = 145;
+    this.recentTransmissions.push({
+      id: `evt-${this.nextId++}`,
+      from: st.name,
+      team,
+      channel: "event",
+      origin: [st.pos[0], st.pos[1]],
+      payload: { text: `${st.name} exploded!` },
+      tick: this.tick,
+      createdAt: this.elapsed,
+    });
+    if (this.recentTransmissions.length > 36) this.recentTransmissions.shift();
+    this.explosions.push({
+      id: `vkill-car-${this.nextId++}`,
+      pos: [st.pos[0], st.pos[1]],
+      altitude: carAlt,
+      team,
+      age: 0,
+      maxAge: 0.95,
+      scale: blastR,
+      isBlast: true,
+    });
+    for (const target of this.ships) {
+      if (!target.alive || target.mountedInId) continue;
+      const d = Math.hypot(target.pos[0] - st.pos[0], target.pos[1] - st.pos[1]);
+      if (d > blastR) continue;
+      const falloff = 1 - (d / blastR) * 0.55;
+      const armorMult = target.role === "tank" ? 0.25 : 1.0;
+      const dmg = Math.round(baseDmg * falloff * armorMult);
+      target.hp = Math.max(0, target.hp - dmg);
+      if (target.hp <= 0) {
+        if (target.role === "combatant") {
+          const away = vecNorm([target.pos[0] - st.pos[0], target.pos[1] - st.pos[1]]);
+          target.killedByBlast = true;
+          target.blastImpulse = [away[0] * 240, away[1] * 240, 175];
+        }
+        this.onUnitKilled(target);
+      }
+    }
+  }
+
+  /** Apply explosive structural damage: blow holes into building walls, blow up civilian cars, and collapse buildings! */
   private applyBlastStructureDamage(
     blastPos: Vec2,
     blastAlt: number,
@@ -1874,9 +1956,10 @@ export class BattleSimulation {
       const dist = pointToRectDistance(blastPos[0], blastPos[1], st);
       if (dist > reach) continue;
 
+      const isCar = this.isCivilianCar(st);
       if (st.maxHp === undefined || st.hp === undefined) {
         const floors = st.floors ?? 1;
-        st.maxHp = st.kind === "building" ? 850 * floors : st.kind === "wall" ? 380 : 320;
+        st.maxHp = isCar ? 110 : st.kind === "building" ? 850 * floors : st.kind === "wall" ? 380 : 320;
         st.hp = st.maxHp;
       }
 
@@ -1888,6 +1971,23 @@ export class BattleSimulation {
         st.collapsed = true;
         st.height = 14;
         this.structureVersion += 1;
+        if (isCar) {
+          this.detonateCivilianCar(st, team);
+          continue;
+        }
+        if (st.kind === "building") {
+          this.recentTransmissions.push({
+            id: `evt-${this.nextId++}`,
+            from: st.name,
+            team,
+            channel: "event",
+            origin: [st.pos[0], st.pos[1]],
+            payload: { text: `${st.name} collapsed!` },
+            tick: this.tick,
+            createdAt: this.elapsed,
+          });
+          if (this.recentTransmissions.length > 36) this.recentTransmissions.shift();
+        }
         this.explosions.push({
           id: `collapse-${this.nextId++}`,
           pos: [st.pos[0], st.pos[1]],
@@ -1993,7 +2093,9 @@ export class BattleSimulation {
       if (d <= DRONE_BLAST_RADIUS) {
         if (this.isBlastBlocked(drone.pos, drone.altitude, target)) continue;
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
-        const armorMult = target.role === "tank" ? 0.55 : 1.0;
+        // Shaped-charge anti-armor FPV warhead: devastates tanks (~430 dmg) & trucks (~330 dmg) as well as personnel!
+        const armorMult =
+          target.role === "tank" ? 2.6 : target.role === "truck" ? 2.0 : 1.0;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         if (target.team !== drone.team) {
@@ -3014,6 +3116,20 @@ export class BattleSimulation {
           if (p.kind === "rocket" || p.kind === "shell") {
             this.detonateExplosiveProjectile(p, p.pos, Math.max(8, p.altitude));
           } else {
+            // Bullets hitting civilian cars damage and eventually blow them up!
+            if (!st.collapsed && this.isCivilianCar(st)) {
+              if (st.maxHp === undefined || st.hp === undefined) {
+                st.maxHp = 110;
+                st.hp = 110;
+              }
+              st.hp = Math.max(0, st.hp - (p.damage ?? BULLET_DAMAGE));
+              if (st.hp <= 0) {
+                st.collapsed = true;
+                st.height = 14;
+                this.structureVersion += 1;
+                this.detonateCivilianCar(st, p.team);
+              }
+            }
             this.explosions.push({
               id: `exp-${this.nextId++}`,
               pos: [p.pos[0], p.pos[1]],

@@ -13,6 +13,7 @@ import {
 } from "../sim/engine.ts";
 import { getMapVisualTheme, type MapId } from "../sim/maps.ts";
 import { combatSfx } from "../lib/sfx.ts";
+import { formatRadioMessageBody } from "../lib/radioTts.ts";
 import type {
   ArenaStreetlight,
   ArenaStructure,
@@ -1306,10 +1307,10 @@ function createCompoundMaterials(mapId: MapId = "random"): CompoundMaterials {
   const visual = getMapVisualTheme(mapId);
   const concreteTex = createConcreteTexture(visual.buildingHex);
   const oliveTex = createContainerTexture(
-    mapId === "nuke" ? "#3b6fa1" : "#5d6e58",
+    mapId === "city" ? "#3b6fa1" : "#5d6e58",
   );
   const rustTex = createContainerTexture(
-    mapId === "nuke" ? "#b2423a" : "#875849",
+    mapId === "city" ? "#b2423a" : "#875849",
   );
 
   return {
@@ -2585,15 +2586,16 @@ function buildStreetscape(
     return sampleTerrainHeight(x, z, terrainFeatures, ARENA_RADIUS) + 1.4;
   };
 
-  // Check whether the E-W (z=0) and N-S (x=0) corridors are clear of buildings so roads never run through buildings
+  // Only draw urban cross-avenues on urban maps (never on Desert Dunes or Forest wilderness!)
+  const isWilderness = mapId === "dunes" || mapId === "forest";
   const ewBlockedByBuilding = buildings.some(
     (b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10,
   );
   const nsBlockedByBuilding = buildings.some(
     (b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10,
   );
-  const drawEW = !ewBlockedByBuilding;
-  const drawNS = !nsBlockedByBuilding;
+  const drawEW = !isWilderness && !ewBlockedByBuilding;
+  const drawNS = !isWilderness && !nsBlockedByBuilding;
 
   // 1. East-West Main Avenue (terrain-conforming, only when clear of buildings)
   const ewLen = (ringMidR - ringHalfW + 10) * 2;
@@ -2849,13 +2851,15 @@ function buildStreetscape(
 
   // 8. Inner arena trees (1-to-1 synced with sim.trees physics trunks!) + outer perimeter groves
   const mapTreeStyles: TreeStyle[] =
-    mapId === "dust2" || mapId === "mirage"
-      ? ["palm", "palm", "olive", "cypress"]
-      : mapId === "inferno"
-        ? ["cypress", "oak", "olive"]
-        : mapId === "nuke"
-          ? ["pine", "pine", "oak"]
-          : ["palm", "oak", "cypress", "pine"];
+    mapId === "dunes"
+      ? ["palm", "palm", "palm", "olive"]
+      : mapId === "casbah"
+        ? ["palm", "olive", "cypress"]
+        : mapId === "forest"
+          ? ["pine", "pine", "oak", "oak", "cypress"]
+          : mapId === "city"
+            ? ["oak", "cypress", "olive"]
+            : ["palm", "oak", "cypress", "pine"];
 
   for (const t of trees) {
     const tree = createTreeMesh(t.style, t.scale, mats);
@@ -2961,8 +2965,22 @@ function buildCompoundMeshes(
   structures.forEach((st, idx) => {
     const baseY0 = st.baseAlt ?? 0;
 
-    // Collapsed building or demolished wall -> jagged 3D rubble ruin pile!
+    // Collapsed building, blown-up civilian car, or demolished wall!
     if (st.collapsed) {
+      const lowerN = st.name.toLowerCase();
+      const isCarWreck =
+        st.kind === "crate" &&
+        (lowerN.includes("car") || lowerN.includes("van") || lowerN.includes("truck"));
+      if (isCarWreck) {
+        const horiz = st.w >= st.h;
+        const vLen = horiz ? st.w : st.h;
+        const vWid = horiz ? st.h : st.w;
+        const wreck = createVehicleMesh("sedan", streetMats.tankDarkMat, streetMats, vLen, vWid, 24);
+        wreck.position.set(st.pos[0], baseY0 - 2.5, st.pos[1]);
+        wreck.rotation.set(0.14, horiz ? 0.12 : Math.PI / 2 + 0.12, -0.16);
+        group.add(wreck);
+        return;
+      }
       const pileW = st.w * 0.96;
       const pileH = st.h * 0.96;
       const mound = new THREE.Mesh(
@@ -3594,11 +3612,76 @@ export function Arena3D({
     const fxGroup = new THREE.Group();
     const scorchGroup = new THREE.Group();
     const debrisGroup = new THREE.Group();
+    const radioFxGroup = new THREE.Group();
     scene.add(projGroup);
     scene.add(grenadeGroup);
     scene.add(fxGroup);
     scene.add(scorchGroup);
     scene.add(debrisGroup);
+    scene.add(radioFxGroup);
+
+    // Expanding 3D radio wave rings + floating callout speech bubbles above transmitting units!
+    const radioWaveGeo = new THREE.RingGeometry(0.84, 1.0, 28);
+    radioWaveGeo.rotateX(-Math.PI / 2);
+    interface RadioWaveFx {
+      mesh: THREE.Mesh;
+      age: number;
+      maxAge: number;
+      unitName: string;
+    }
+    interface RadioBubbleFx {
+      sprite: THREE.Sprite;
+      tex: THREE.CanvasTexture;
+      age: number;
+      maxAge: number;
+      unitName: string;
+    }
+    const radioWaves: RadioWaveFx[] = [];
+    const radioBubbles: RadioBubbleFx[] = [];
+    const seenRadioMsgIds = new Set<string>();
+
+    const createRadioBubbleSprite = (
+      text: string,
+      isBlue: boolean,
+    ): { sprite: THREE.Sprite; tex: THREE.CanvasTexture } => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 112;
+      const ctx = canvas.getContext("2d")!;
+      ctx.clearRect(0, 0, 512, 112);
+      ctx.fillStyle = "rgba(10, 12, 16, 0.86)";
+      ctx.strokeStyle = isBlue ? "#38bdf8" : "#f87171";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(10, 10, 492, 72, 22);
+      ctx.fill();
+      ctx.stroke();
+      // Speech-bubble pointer tail pointing down toward the speaking unit
+      ctx.beginPath();
+      ctx.moveTo(238, 80);
+      ctx.lineTo(256, 104);
+      ctx.lineTo(274, 80);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "600 28px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const clipped = text.length > 32 ? `${text.slice(0, 31)}…` : text;
+      ctx.fillText(clipped, 256, 46);
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.scale.set(220, 48, 1);
+      sp.renderOrder = 30;
+      return { sprite: sp, tex };
+    };
 
     // 1-draw-call instanced sand/dirt track marks left behind moving tanks & trucks!
     const MAX_TRACK_MARKS = 720;
@@ -3829,6 +3912,18 @@ export function Arena3D({
       }
       envParticles.length = 0;
       seenExplosionIds.clear();
+      for (const rw of radioWaves) {
+        (rw.mesh.material as THREE.Material).dispose();
+        radioFxGroup.remove(rw.mesh);
+      }
+      radioWaves.length = 0;
+      for (const rb of radioBubbles) {
+        rb.tex.dispose();
+        rb.sprite.material.dispose();
+        radioFxGroup.remove(rb.sprite);
+      }
+      radioBubbles.length = 0;
+      seenRadioMsgIds.clear();
       trackMarkCursor = 0;
       trackMarkCount = 0;
       trackMarksMesh.count = 0;
@@ -5525,6 +5620,87 @@ export function Arena3D({
           fxSpritePool[i].visible = false;
         }
 
+        // Spawn 3D expanding radio wave rings + floating callout speech bubbles above transmitting units!
+        const unitByName = new Map<string, ShipState>();
+        for (const u of sim.ships) unitByName.set(u.name, u);
+
+        for (const m of sim.recentTransmissions.slice(-8)) {
+          if (seenRadioMsgIds.has(m.id)) continue;
+          seenRadioMsgIds.add(m.id);
+          const speaker = unitByName.get(m.from);
+          if (!speaker || !speaker.alive) continue;
+
+          const waveMat = new THREE.MeshBasicMaterial({
+            color: m.team === "blue" ? 0x38bdf8 : 0xf87171,
+            transparent: true,
+            opacity: 0.78,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          });
+          const wave = new THREE.Mesh(radioWaveGeo, waveMat);
+          wave.position.set(speaker.pos[0], speaker.altitude + 24, speaker.pos[1]);
+          wave.scale.setScalar(18);
+          radioFxGroup.add(wave);
+          radioWaves.push({ mesh: wave, age: 0, maxAge: 1.05, unitName: speaker.name });
+
+          // Keep at most 1 active speech bubble per speaker (and 6 total for clean visuals)
+          for (let bi = radioBubbles.length - 1; bi >= 0; bi--) {
+            if (radioBubbles[bi].unitName === speaker.name || radioBubbles.length >= 6) {
+              radioBubbles[bi].tex.dispose();
+              radioBubbles[bi].sprite.material.dispose();
+              radioFxGroup.remove(radioBubbles[bi].sprite);
+              radioBubbles.splice(bi, 1);
+            }
+          }
+          const { sprite, tex } = createRadioBubbleSprite(
+            formatRadioMessageBody(m),
+            m.team === "blue",
+          );
+          const hOff = speaker.role === "tank" || speaker.role === "truck" ? 102 : 70;
+          sprite.position.set(speaker.pos[0], speaker.altitude + hOff, speaker.pos[1]);
+          radioFxGroup.add(sprite);
+          radioBubbles.push({ sprite, tex, age: 0, maxAge: 2.6, unitName: speaker.name });
+        }
+        if (seenRadioMsgIds.size > 200) seenRadioMsgIds.clear();
+
+        if (isSimRunning) {
+          for (let i = radioWaves.length - 1; i >= 0; i--) {
+            const rw = radioWaves[i];
+            rw.age += simDt;
+            if (rw.age >= rw.maxAge) {
+              (rw.mesh.material as THREE.Material).dispose();
+              radioFxGroup.remove(rw.mesh);
+              radioWaves.splice(i, 1);
+              continue;
+            }
+            const t = rw.age / rw.maxAge;
+            const spk = unitByName.get(rw.unitName);
+            if (spk) {
+              rw.mesh.position.set(spk.pos[0], spk.altitude + 24 + t * 18, spk.pos[1]);
+            }
+            rw.mesh.scale.setScalar(18 + t * 145);
+            (rw.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.78;
+          }
+          for (let i = radioBubbles.length - 1; i >= 0; i--) {
+            const rb = radioBubbles[i];
+            rb.age += simDt;
+            if (rb.age >= rb.maxAge) {
+              rb.tex.dispose();
+              rb.sprite.material.dispose();
+              radioFxGroup.remove(rb.sprite);
+              radioBubbles.splice(i, 1);
+              continue;
+            }
+            const t = rb.age / rb.maxAge;
+            const spk = unitByName.get(rb.unitName);
+            if (spk) {
+              const hOff = spk.role === "tank" || spk.role === "truck" ? 104 : 72;
+              rb.sprite.position.set(spk.pos[0], spk.altitude + hOff + t * 14, spk.pos[1]);
+            }
+            rb.sprite.material.opacity = t > 0.75 ? (1 - t) / 0.25 : 0.96;
+          }
+        }
+
         // Update circling overhead birds (tied to simulation clock so they freeze when paused!)
         const tSec = simTimeSec;
         for (const b of birds) {
@@ -5901,6 +6077,7 @@ export function Arena3D({
       birdMat.dispose();
       scorchDecalGeo.dispose();
       scorchDecalMat.dispose();
+      radioWaveGeo.dispose();
       craterPitTex.dispose();
       craterRimGeo.dispose();
       craterRimMat.dispose();

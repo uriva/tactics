@@ -339,7 +339,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(sim.summary?.stalemate).toBe(true);
   });
 
-  it("loads all famous Counter-Strike map presets + random inside arena and clear of spawns", () => {
+  it("loads all tactical biome map presets (Casbah, City, Dunes, Forest) + random inside arena and clear of spawns", () => {
     const sim = new BattleSimulation(
       DEFAULT_PLAYER_SCRIPT,
       COMPUTER_PRESETS[0].script,
@@ -347,7 +347,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     for (const preset of MAP_PRESETS) {
       sim.setMap(preset.id);
       expect(sim.mapId).toBe(preset.id);
-      expect(sim.structures.length, preset.name).toBeGreaterThanOrEqual(14);
+      expect(sim.structures.length, preset.name).toBeGreaterThanOrEqual(10);
       expect(sim.terrainFeatures.length, preset.name).toBeGreaterThanOrEqual(4);
       for (const st of sim.structures) {
         expect(
@@ -363,44 +363,47 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
           ).toBeGreaterThanOrEqual(45);
         }
       }
+      if (preset.id === "casbah") {
+        expect(sim.structures.filter((s) => s.kind === "building").length).toBeGreaterThanOrEqual(16);
+      } else if (preset.id === "forest") {
+        expect(sim.trees.length).toBeGreaterThanOrEqual(60);
+      }
     }
   });
 
-  it("models authentic ground elevation on CS maps and lets combatants follow ramps", async () => {
+  it("models authentic ground elevation on biome maps and lets combatants follow slopes", async () => {
     const sim = new BattleSimulation(
       DEFAULT_PLAYER_SCRIPT,
       COMPUTER_PRESETS[0].script,
     );
 
-    // Dust II (2x scale): elevated T-Spawn & A-Site vs sunken Mid & Long A Pit
-    sim.setMap("dust2");
-    expect(sim.getGroundHeight(3040, 80)).toBeGreaterThan(50); // T-Spawn
-    expect(sim.getGroundHeight(-1520, -2240)).toBeGreaterThan(50); // A-Site
-    expect(sim.getGroundHeight(-280, 80)).toBeLessThan(-20); // Sunken Mid
-    expect(sim.getGroundHeight(1640, -2480)).toBeLessThan(-35); // Long A Pit
+    // Desert Dunes: high sand dune crests vs sunken desert wadis
+    sim.setMap("dunes");
+    expect(sim.getGroundHeight(-400, -1750)).toBeGreaterThan(70);
+    expect(sim.getGroundHeight(-1450, 620)).toBeLessThan(-35);
 
-    // Inferno (2x scale): uphill Banana to elevated B-Site vs sunken T-Spawn
-    sim.setMap("inferno");
-    expect(sim.getGroundHeight(-1680, 2080)).toBeGreaterThan(60); // High B-Site
-    expect(sim.getGroundHeight(2880, 240)).toBeLessThan(-20); // Low T-Spawn
+    // Forest: elevated woodland hills vs sunken mossy ravines
+    sim.setMap("forest");
+    expect(sim.getGroundHeight(-650, -1600)).toBeGreaterThan(50);
+    expect(sim.getGroundHeight(-1500, 950)).toBeLessThan(-25);
 
-    // Nuke (2x scale): elevated Yard vs sunken Lower Reactor
-    sim.setMap("nuke");
-    expect(sim.getGroundHeight(0, -1800)).toBeGreaterThan(35); // Yard
-    expect(sim.getGroundHeight(-1240, 2040)).toBeLessThan(-35); // Lower Reactor
+    // Casbah: elevated north citadel terrace vs sunken central souk
+    sim.setMap("casbah");
+    expect(sim.getGroundHeight(0, -1500)).toBeGreaterThan(35);
+    expect(sim.getGroundHeight(0, 0)).toBeLessThan(-10);
 
-    // Combatant moving onto elevated plateau smoothly follows terrain height
-    sim.setMap("dust2");
+    // Combatant moving onto elevated dune smoothly follows terrain height
+    sim.setMap("dunes");
     sim.start();
     const unit = sim.ships.find((s) => s.id === "blue-c1")!;
-    unit.pos = [-1520, -2240]; // A-Site plateau
+    unit.pos = [-400, -1750];
     unit.vel = [0, 0];
     for (let i = 0; i < 40; i++) {
       sim.stepFrame(0.025, false);
     }
-    expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-1520, -2240), 1);
+    expect(unit.altitude).toBeCloseTo(sim.getGroundHeight(-400, -1750), 1);
 
-    // Long-range downhill shot with explicit targetAltitude must use real horizontal distance (not hardcoded 350u!)
+    // Long-range downhill shot with explicit targetAltitude must use real horizontal distance
     const shootScript = `
       step = (state) => {
         me = state.self
@@ -413,19 +416,18 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     `;
     const sim2 = new BattleSimulation(shootScript, shootScript);
-    sim2.setMap("dust2");
+    sim2.setMap("dunes");
     sim2.start();
     const shooter = sim2.ships.find((s) => s.id === "blue-c1")!;
     const target = sim2.ships.find((s) => s.id === "red-c1")!;
-    // Move all other enemies far away so red-c1 is the sole aligned target
     for (const s of sim2.ships) {
       if (s.team === "red" && s.id !== "red-c1") s.alive = false;
     }
-    shooter.pos = [3040, 80]; // Elevated T-Spawn (+74u)
-    shooter.altitude = sim2.getGroundHeight(3040, 80);
+    shooter.pos = [-400, -1750];
+    shooter.altitude = sim2.getGroundHeight(-400, -1750);
     shooter.cooldown = 0;
-    target.pos = [2140, 80]; // 900u west, lower down Suicide ramp
-    target.altitude = sim2.getGroundHeight(2140, 80);
+    target.pos = [-400, -850]; // 900u south, lower down the dune slope
+    target.altitude = sim2.getGroundHeight(-400, -850);
     await sim2.runAiTick();
     expect(sim2.projectiles.length).toBe(1);
     const p = sim2.projectiles[0];
@@ -434,16 +436,21 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(Math.abs(p.vz - expectedVz)).toBeLessThan(45);
 
     // Solid wall must block frag grenade blast damage
-    const wall = sim2.structures.find((s) => s.kind === "wall" && s.w <= 65)!;
+    const wall = sim2.structures.find((s) => s.kind === "wall")!;
     expect(wall).toBeDefined();
     target.hp = 100;
-    target.pos = [wall.pos[0] + wall.w / 2 + 28, wall.pos[1]];
+    const horizWall = wall.w >= wall.h;
+    target.pos = horizWall
+      ? [wall.pos[0], wall.pos[1] + wall.h / 2 + 28]
+      : [wall.pos[0] + wall.w / 2 + 28, wall.pos[1]];
     target.altitude = wall.baseAlt ?? 0;
     sim2.grenades.push({
       id: "test-g1",
       ownerId: shooter.id,
       team: "blue",
-      pos: [wall.pos[0] - wall.w / 2 - 28, wall.pos[1]],
+      pos: horizWall
+        ? [wall.pos[0], wall.pos[1] - wall.h / 2 - 28]
+        : [wall.pos[0] - wall.w / 2 - 28, wall.pos[1]],
       vel: [0, 0],
       altitude: (wall.baseAlt ?? 0) + 4,
       vz: 0,

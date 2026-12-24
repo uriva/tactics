@@ -1684,21 +1684,29 @@ export function App() {
                   <div className="flex items-center justify-between text-[9px] uppercase tracking-wider text-neutral-400 font-mono-code">
                     <span className="inline-flex items-center gap-1">
                       <Radio className="w-2.5 h-2.5 text-emerald-400" />
-                      Squad Radio Log
+                      Battle &amp; Radio Log
                     </span>
-                    <span>{ttsEnabled ? "AUDIO ON" : "MUTED"}</span>
+                    <span>{snapshot.recentTransmissions.length} EVENTS</span>
                   </div>
                   <div className="space-y-1">
-                    {snapshot.recentTransmissions.slice(-4).map((m) => (
+                    {snapshot.recentTransmissions.slice(-5).map((m) => (
                       <div key={m.id} className="flex items-baseline gap-1.5 leading-snug">
                         <span
                           className={`w-1.5 h-1.5 rounded-full shrink-0 translate-y-[-1px] ${
-                            m.team === "blue" ? "bg-sky-400" : "bg-red-400"
+                            m.channel === "event"
+                              ? "bg-amber-400"
+                              : m.team === "blue"
+                                ? "bg-sky-400"
+                                : "bg-red-400"
                           }`}
                         />
                         <span
                           className={`font-semibold shrink-0 ${
-                            m.team === "blue" ? "text-sky-300" : "text-red-300"
+                            m.channel === "event"
+                              ? "text-amber-300"
+                              : m.team === "blue"
+                                ? "text-sky-300"
+                                : "text-red-300"
                           }`}
                         >
                           {formatSpeakerName(m.from, m.team)}:

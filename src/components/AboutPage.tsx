@@ -57,12 +57,12 @@ export function AboutPage({
       DEFAULT_PLAYER_SCRIPT,
       DEFAULT_PLAYER_SCRIPT,
     );
-    sim.setMap("dust2");
+    sim.setMap("casbah");
     sim.start();
     simRef.current = sim;
   }
 
-  const [mapId, setMapId] = useState<MapId>("dust2");
+  const [mapId, setMapId] = useState<MapId>("casbah");
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [liveHud, setLiveHud] = useState({
     blueAlive: 24,
