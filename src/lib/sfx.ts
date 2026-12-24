@@ -13,6 +13,7 @@ class CombatSfxEngine {
   private lastBlastAt = 0;
   private lastImpactAt = 0;
   private lastRound = -1;
+  private lastEra: string = "";
 
   setEnabled(on: boolean): void {
     this.enabled = on;
@@ -305,15 +306,228 @@ class CombatSfxEngine {
     src.start(now, Math.random() * 0.3, isKill ? 0.2 : 0.05);
   }
 
+  // ── MEDIEVAL ERA SFX ──
+  private playBowTwang(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastShotAt < 0.06) return;
+    this.lastShotAt = now;
+
+    // Taut bowstring pluck
+    const osc = this.ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(220 + Math.random() * 35, now);
+    osc.frequency.exponentialRampToValueAtTime(92, now + 0.14);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.24, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.16);
+
+    // Arrow fletching air whoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.exponentialRampToValueAtTime(900, now + 0.11);
+    filter.Q.value = 2.2;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.14, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.master);
+    src.start(now, Math.random() * 0.3, 0.13);
+  }
+
+  private playCatapultLaunch(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // Heavy timber arm thud against crossbar
+    const osc = this.ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.28);
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = "lowpass";
+    lpf.frequency.value = 340;
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.55, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(lpf);
+    lpf.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.34);
+
+    // Rope whip & flaming boulder whoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(360, now);
+    filter.frequency.exponentialRampToValueAtTime(980, now + 0.18);
+    filter.Q.value = 1.2;
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.35, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.master);
+    src.start(now, 0.05, 0.36);
+  }
+
+  private playSwordClash(): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastImpactAt < 0.075) return;
+    this.lastImpactAt = now;
+
+    // Metallic steel blade clang (inharmonic overtones)
+    const base = 1350 + Math.random() * 280;
+    for (const [mult, vol, dur] of [
+      [1.0, 0.16, 0.22],
+      [1.62, 0.12, 0.18],
+      [2.43, 0.09, 0.14],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(base * mult, now);
+      osc.frequency.exponentialRampToValueAtTime(base * mult * 0.94, now + dur);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(this.master);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
+  // ── SPACE 3D ERA SFX ──
+  private playLaserPew(isBlue: boolean): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastShotAt < 0.05) return;
+    this.lastShotAt = now;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = isBlue ? "sawtooth" : "square";
+    const startHz = (isBlue ? 1520 : 1180) + (Math.random() - 0.5) * 180;
+    osc.frequency.setValueAtTime(startHz, now);
+    osc.frequency.exponentialRampToValueAtTime(isBlue ? 230 : 175, now + 0.11);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(startHz * 0.9, now);
+    filter.frequency.exponentialRampToValueAtTime(360, now + 0.11);
+    filter.Q.value = 1.8;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  private playTorpedoLaunch(): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+
+    // Deep resonant plasma torpedo thrum
+    const osc = this.ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(360, now);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 0.36);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1200, now);
+    filter.frequency.exponentialRampToValueAtTime(180, now + 0.38);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.42, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.42);
+  }
+
+  private playSpaceExplosion(heavy = false): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (!heavy && now - this.lastBlastAt < 0.09) return;
+    this.lastBlastAt = now;
+
+    // Muffled zero-G sub-bass plasma shockwave
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(heavy ? 120 : 150, now);
+    osc.frequency.exponentialRampToValueAtTime(22, now + (heavy ? 0.78 : 0.48));
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(heavy ? 0.72 : 0.48, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.82 : 0.52));
+    osc.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.85 : 0.55));
+
+    // Sci-fi energy shield discharge shimmer
+    const zing = this.ctx.createOscillator();
+    zing.type = "sawtooth";
+    zing.frequency.setValueAtTime(840, now);
+    zing.frequency.exponentialRampToValueAtTime(110, now + 0.26);
+    const zGain = this.ctx.createGain();
+    zGain.gain.setValueAtTime(0.18, now);
+    zGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    zing.connect(zGain);
+    zGain.connect(this.master);
+    zing.start(now);
+    zing.stop(now + 0.3);
+  }
+
+  private playLaserImpact(): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastImpactAt < 0.085) return;
+    this.lastImpactAt = now;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(920 + Math.random() * 260, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.07);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
   ingest(sim: BattleSimulation): void {
     if (!this.enabled || sim.status !== "running") return;
-    if (sim.round !== this.lastRound) {
+    if (sim.round !== this.lastRound || sim.era !== this.lastEra) {
       this.lastRound = sim.round;
+      this.lastEra = sim.era;
       this.reset();
     }
     if (!this.ctx || this.ctx.state !== "running") return;
 
-    // Rifle shots, 120mm tank cannons & AT rocket launches
+    const era = sim.era;
+
+    // Period-specific weapon launch SFX
     for (const p of sim.projectiles) {
       if (!this.seenProjIds.has(p.id)) {
         this.seenProjIds.add(p.id);
@@ -321,6 +535,14 @@ class CombatSfxEngine {
           this.playTankCannonFire();
         } else if (p.kind === "rocket") {
           this.playRocketLaunch();
+        } else if (p.kind === "arrow") {
+          this.playBowTwang();
+        } else if (p.kind === "boulder") {
+          this.playCatapultLaunch();
+        } else if (p.kind === "laser") {
+          this.playLaserPew(p.team === "blue");
+        } else if (p.kind === "torpedo") {
+          this.playTorpedoLaunch();
         } else {
           this.playGunshot(p.team === "blue");
         }
@@ -335,16 +557,32 @@ class CombatSfxEngine {
       }
     }
 
-    // Blasts, 120mm shell detonations, building collapses & bullet impacts
+    // Period-specific impacts, melee clashes & blasts
     for (const exp of sim.explosions) {
       if (!this.seenExpIds.has(exp.id)) {
         this.seenExpIds.add(exp.id);
         if (exp.id.startsWith("muzzle-")) {
-          // Tank muzzle flash already accompanied by playTankCannonFire()
           continue;
         }
-        if (exp.id.startsWith("shell-") || exp.id.startsWith("collapse-") || exp.id.startsWith("vkill-")) {
-          this.playShellImpact(exp.id.startsWith("collapse-") || exp.id.startsWith("vkill-"));
+        if (exp.id.startsWith("melee-")) {
+          this.playSwordClash();
+        } else if (era === "space") {
+          if (exp.id.startsWith("torpedo-") || exp.id.startsWith("vkill-")) {
+            this.playSpaceExplosion(true);
+          } else if (exp.isBlast) {
+            this.playSpaceExplosion(false);
+          } else {
+            this.playLaserImpact();
+          }
+        } else if (
+          exp.id.startsWith("shell-") ||
+          exp.id.startsWith("boulder-") ||
+          exp.id.startsWith("collapse-") ||
+          exp.id.startsWith("vkill-")
+        ) {
+          this.playShellImpact(
+            exp.id.startsWith("collapse-") || exp.id.startsWith("vkill-"),
+          );
         } else if (exp.isBlast) {
           this.playExplosion();
         } else {
