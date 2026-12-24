@@ -3623,27 +3623,57 @@ export function Arena3D({
       });
     }
     scene.add(birdGroup);
-    const scorchDecalGeo = new THREE.CircleGeometry(1, 16);
+    const scorchDecalGeo = new THREE.CircleGeometry(1, 20);
     scorchDecalGeo.rotateX(-Math.PI / 2);
+    // Radial charred blast-pit texture (deep pitch-black crater hole -> cracked soot halo -> soft edge)
+    const craterPitCanvas = document.createElement("canvas");
+    craterPitCanvas.width = 128;
+    craterPitCanvas.height = 128;
+    const cpCtx = craterPitCanvas.getContext("2d")!;
+    const cpGrad = cpCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    cpGrad.addColorStop(0.0, "rgba(8, 7, 6, 0.96)");
+    cpGrad.addColorStop(0.42, "rgba(18, 16, 14, 0.92)");
+    cpGrad.addColorStop(0.68, "rgba(42, 36, 30, 0.72)");
+    cpGrad.addColorStop(0.86, "rgba(30, 26, 22, 0.35)");
+    cpGrad.addColorStop(1.0, "rgba(20, 18, 16, 0.0)");
+    cpCtx.fillStyle = cpGrad;
+    cpCtx.fillRect(0, 0, 128, 128);
+    // Radial asphalt/earth fracture cracks emanating from the blast center
+    cpCtx.strokeStyle = "rgba(5, 4, 4, 0.65)";
+    cpCtx.lineWidth = 1.6;
+    for (let k = 0; k < 14; k++) {
+      const ang = (k / 14) * Math.PI * 2 + (k % 3) * 0.14;
+      cpCtx.beginPath();
+      cpCtx.moveTo(64 + Math.cos(ang) * 14, 64 + Math.sin(ang) * 14);
+      cpCtx.lineTo(64 + Math.cos(ang + 0.08) * 34, 64 + Math.sin(ang + 0.08) * 34);
+      cpCtx.lineTo(64 + Math.cos(ang - 0.05) * 54, 64 + Math.sin(ang - 0.05) * 54);
+      cpCtx.stroke();
+    }
+    const craterPitTex = new THREE.CanvasTexture(craterPitCanvas);
     const scorchDecalMat = new THREE.MeshBasicMaterial({
-      color: 0x161412,
+      map: craterPitTex,
       transparent: true,
-      opacity: 0.62,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
     });
-    // Sculpted 3D crater raised dirt rim (conical torus ring) so every blast leaves a crisp 3D ground dent!
-    const craterRimGeo = new THREE.TorusGeometry(0.95, 0.22, 6, 16);
+    // Sculpted 3D crater raised dirt/asphalt-rubble rim so every blast leaves a crisp 3D dent even on roads!
+    const craterRimGeo = new THREE.TorusGeometry(0.88, 0.22, 6, 16);
     craterRimGeo.rotateX(Math.PI / 2);
     const craterRimMat = new THREE.MeshStandardMaterial({
-      color: 0x4a4035,
+      color: 0x3b352e,
       roughness: 0.96,
       flatShading: true,
     });
     const bulletMarkMat = new THREE.MeshBasicMaterial({
       color: 0x24201c,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.45,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
 
     interface EnvParticle {
@@ -3688,12 +3718,13 @@ export function Arena3D({
       );
       decal.position.set(x, y, z);
       decal.scale.set(r, 1, r);
+      decal.renderOrder = 3;
       scorchGroup.add(decal);
 
       if (!isBullet && r >= 24) {
         const rim = new THREE.Mesh(craterRimGeo, craterRimMat);
-        rim.position.set(x, y + 1.2, z);
-        rim.scale.set(r * 0.95, Math.max(5.5, r * 0.16), r * 0.95);
+        rim.position.set(x, y + 0.9, z);
+        rim.scale.set(r * 0.88, Math.max(5.5, r * 0.15), r * 0.88);
         rim.receiveShadow = true;
         scorchGroup.add(rim);
       }
@@ -3720,9 +3751,9 @@ export function Arena3D({
           }
           spawnScorchDecal(
             ex,
-            groundZ + 0.8,
+            groundZ + 1.85,
             ez,
-            isShellBlast ? 60 : Math.min(58, exp.scale * 0.45),
+            isShellBlast ? 62 : Math.min(58, exp.scale * 0.45),
             false,
           );
         }
@@ -5459,6 +5490,7 @@ export function Arena3D({
       birdMat.dispose();
       scorchDecalGeo.dispose();
       scorchDecalMat.dispose();
+      craterPitTex.dispose();
       craterRimGeo.dispose();
       craterRimMat.dispose();
       bulletMarkMat.dispose();
