@@ -1772,6 +1772,7 @@ export class BattleSimulation {
       this.ejectAllPassengers(unit, 35);
     }
     if (unit.role === "tank" || unit.role === "truck") {
+      unit.vel = [0, 0];
       // Dramatic fiery vehicle kill detonation
       this.explosions.push({
         id: `vkill-${this.nextId++}`,
@@ -2093,8 +2094,43 @@ export class BattleSimulation {
         }
       }
 
-      // Smoothly slew tank turret & 120mm cannon independently toward its target aim direction!
+      // Smoothly slew tank turret & 120mm cannon independently toward its target aim direction
+      // while physically blocking the barrel from swinging through trees, poles, or building walls!
       if (isTank) {
+        const barrelBlockedAt = (ang: number): boolean => {
+          const bx = Math.cos(ang);
+          const by = Math.sin(ang);
+          const barrelAlt = unit.altitude + 42;
+          for (const dist of [52, 88, 126]) {
+            const px = unit.pos[0] + bx * dist;
+            const py = unit.pos[1] + by * dist;
+            for (const tree of this.trees) {
+              if (barrelAlt > tree.baseAlt + tree.height + 6) continue;
+              const r = tree.radius + 9;
+              const dx = px - tree.pos[0];
+              const dy = py - tree.pos[1];
+              if (dx * dx + dy * dy < r * r) return true;
+            }
+            for (const pole of this.streetlights) {
+              if (barrelAlt > pole.baseAlt + pole.height + 4) continue;
+              const r = pole.radius + 7;
+              const dx = px - pole.pos[0];
+              const dy = py - pole.pos[1];
+              if (dx * dx + dy * dy < r * r) return true;
+            }
+            for (const st of this.structures) {
+              if (barrelAlt > (st.baseAlt ?? 0) + st.height + 4) continue;
+              if (
+                Math.abs(px - st.pos[0]) < st.w * 0.5 + 6 &&
+                Math.abs(py - st.pos[1]) < st.h * 0.5 + 6
+              ) {
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
         const curTh = unit.turretHeading ?? unit.heading;
         const tgtTh = unit.turretAim ?? unit.heading;
         const curAng = Math.atan2(curTh[1], curTh[0]);
@@ -2103,8 +2139,20 @@ export class BattleSimulation {
         while (dAng > Math.PI) dAng -= Math.PI * 2;
         while (dAng < -Math.PI) dAng += Math.PI * 2;
         const maxTurretStep = 2.8 * dt;
-        const nextAng = curAng + Math.max(-maxTurretStep, Math.min(maxTurretStep, dAng));
-        unit.turretHeading = [Math.cos(nextAng), Math.sin(nextAng)];
+        const step = Math.max(-maxTurretStep, Math.min(maxTurretStep, dAng));
+        const candAng = curAng + step;
+        if (!barrelBlockedAt(candAng)) {
+          unit.turretHeading = [Math.cos(candAng), Math.sin(candAng)];
+        } else if (barrelBlockedAt(curAng)) {
+          // If hull drove the barrel close to an obstacle, slew away toward the clearer side
+          const altPos = curAng + maxTurretStep;
+          const altNeg = curAng - maxTurretStep;
+          if (!barrelBlockedAt(altPos)) {
+            unit.turretHeading = [Math.cos(altPos), Math.sin(altPos)];
+          } else if (!barrelBlockedAt(altNeg)) {
+            unit.turretHeading = [Math.cos(altNeg), Math.sin(altNeg)];
+          }
+        }
       }
 
       if (isTruck) {
@@ -2517,25 +2565,34 @@ export class BattleSimulation {
       }
     }
 
-    // 1c. Unit-to-unit solid separation collision so characters & vehicles never stack on top of each other
-    const aliveForSep = this.ships.filter((s) => s.alive && !s.mountedInId);
+    // 1c. Solid separation collision (living units + burned-out tank/truck wrecks so nothing drives through wrecks!)
+    const solidForSep = this.ships.filter(
+      (s) =>
+        (s.alive && !s.mountedInId) ||
+        (!s.alive && (s.role === "tank" || s.role === "truck")),
+    );
     const getUnitMass = (u: ShipState): number =>
       u.role === "tank" ? 12 : u.role === "truck" ? 5 : 1;
 
-    for (let i = 0; i < aliveForSep.length; i++) {
-      const a = aliveForSep[i];
-      for (let j = i + 1; j < aliveForSep.length; j++) {
-        const b = aliveForSep[j];
+    for (let i = 0; i < solidForSep.length; i++) {
+      const a = solidForSep[i];
+      for (let j = i + 1; j < solidForSep.length; j++) {
+        const b = solidForSep[j];
+        if (!a.alive && !b.alive) continue;
         // Drones only collide with drones (and ground units with ground units) within vertical overlap
         const aAir = a.role === "drone";
         const bAir = b.role === "drone";
         if (aAir !== bAir) continue;
-        // Let moving tanks/trucks drive straight over any unmounted soldier (enemy or friendly) to crush them
+        // Let moving living tanks/trucks drive straight over any unmounted soldier (enemy or friendly) to crush them
         if (
-          ((a.role === "tank" || a.role === "truck") &&
+          (a.alive &&
+            (a.role === "tank" || a.role === "truck") &&
+            b.alive &&
             b.role === "combatant" &&
             vecLen(a.vel) >= VEHICLE_CRUSH_MIN_SPEED) ||
-          ((b.role === "tank" || b.role === "truck") &&
+          (b.alive &&
+            (b.role === "tank" || b.role === "truck") &&
+            a.alive &&
             a.role === "combatant" &&
             vecLen(b.vel) >= VEHICLE_CRUSH_MIN_SPEED)
         ) {
@@ -2551,13 +2608,15 @@ export class BattleSimulation {
         let overlap = 0;
 
         if (aVeh && bVeh) {
-          // Exact 2D OBB-vs-OBB separation for vehicle-to-vehicle collisions
+          // Exact 2D OBB-vs-OBB separation for vehicle-to-vehicle & vehicle-to-wreck collisions
+          const aOff = a.role === "tank" ? TANK_FWD_OFFSET : 0;
+          const bOff = b.role === "tank" ? TANK_FWD_OFFSET : 0;
           const obbRes = testObbObb2D(
-            a.pos,
+            [a.pos[0] + a.heading[0] * aOff, a.pos[1] + a.heading[1] * aOff],
             a.heading,
             a.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN,
             a.role === "tank" ? TANK_HALF_W : TRUCK_HALF_W,
-            b.pos,
+            [b.pos[0] + b.heading[0] * bOff, b.pos[1] + b.heading[1] * bOff],
             b.heading,
             b.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN,
             b.role === "tank" ? TANK_HALF_W : TRUCK_HALF_W,
@@ -2586,9 +2645,11 @@ export class BattleSimulation {
           overlap = minDist - dist;
         }
 
-        const invMa = 1 / getUnitMass(a);
-        const invMb = 1 / getUnitMass(b);
+        // Dead vehicle wrecks are planted heavy obstacles (invMass = 0)
+        const invMa = a.alive ? 1 / getUnitMass(a) : 0;
+        const invMb = b.alive ? 1 / getUnitMass(b) : 0;
         const invSum = invMa + invMb;
+        if (invSum <= 0) continue;
         const pushA = overlap * (invMa / invSum);
         const pushB = overlap * (invMb / invSum);
 
@@ -2597,22 +2658,30 @@ export class BattleSimulation {
         b.pos[0] += nx * pushB;
         b.pos[1] += ny * pushB;
 
-        // Vehicle-vs-vehicle collision recoil & ramming damage!
+        // Vehicle-vs-vehicle & vehicle-vs-wreck collision recoil & ramming damage!
         if (aVeh && bVeh) {
-          const rvx = b.vel[0] - a.vel[0];
-          const rvy = b.vel[1] - a.vel[1];
+          const rvx = (b.alive ? b.vel[0] : 0) - (a.alive ? a.vel[0] : 0);
+          const rvy = (b.alive ? b.vel[1] : 0) - (a.alive ? a.vel[1] : 0);
           const relNormal = rvx * nx + rvy * ny; // negative when approaching
           if (relNormal < 0) {
             const e = 0.42;
             const jImp = (-(1 + e) * relNormal) / invSum;
-            a.vel[0] -= jImp * invMa * nx;
-            a.vel[1] -= jImp * invMa * ny;
-            b.vel[0] += jImp * invMb * nx;
-            b.vel[1] += jImp * invMb * ny;
+            if (a.alive) {
+              a.vel[0] -= jImp * invMa * nx;
+              a.vel[1] -= jImp * invMa * ny;
+            }
+            if (b.alive) {
+              b.vel[0] += jImp * invMb * nx;
+              b.vel[1] += jImp * invMb * ny;
+            }
             const hitMid: Vec2 = [(a.pos[0] + b.pos[0]) * 0.5, (a.pos[1] + b.pos[1]) * 0.5];
             const impactSpd = -relNormal;
-            this.applyVehicleImpact(a, impactSpd, hitMid, getUnitMass(b) / getUnitMass(a));
-            this.applyVehicleImpact(b, impactSpd, hitMid, getUnitMass(a) / getUnitMass(b));
+            if (a.alive) {
+              this.applyVehicleImpact(a, impactSpd, hitMid, getUnitMass(b) / getUnitMass(a));
+            }
+            if (b.alive) {
+              this.applyVehicleImpact(b, impactSpd, hitMid, getUnitMass(a) / getUnitMass(b));
+            }
           }
         }
 
@@ -3111,6 +3180,30 @@ export class BattleSimulation {
               radius: pole.radius,
               floors: 1,
               floorHeight: pole.height,
+              doors: [],
+              stairs: [],
+              dist: d,
+            });
+          }
+          // Expose destroyed tank/truck wrecks as solid obstacles so units steer around burning wrecks
+          for (const wreck of this.ships) {
+            if (wreck.alive || (wreck.role !== "tank" && wreck.role !== "truck")) continue;
+            if (isDrone && wreck.altitude + 54 < unit.altitude - 6) continue;
+            const rW = wreck.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN;
+            const d = Math.max(0, Math.hypot(unit.pos[0] - wreck.pos[0], unit.pos[1] - wreck.pos[1]) - rW);
+            if (d > SENSOR_RANGE) continue;
+            sensedStructures.push({
+              id: `wreck-${wreck.id}`,
+              name: "Wreck",
+              kind: "crate" as ArenaStructure["kind"],
+              pos: [wreck.pos[0], wreck.pos[1]],
+              w: rW * 2,
+              h: rW * 2,
+              height: 54,
+              baseAlt: wreck.altitude,
+              radius: rW,
+              floors: 1,
+              floorHeight: 54,
               doors: [],
               stairs: [],
               dist: d,

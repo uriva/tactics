@@ -615,5 +615,21 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     });
     simM.stepFrame(0.025, false);
     expect(friendlyTarget.hp).toBeLessThan(ffHpBefore);
+
+    // Living tank cannot pass through a destroyed truck wreck (solid OBB collision + recoil)
+    const blueTank = simM.ships.find((s) => s.id === "blue-t1")!;
+    truck.alive = false;
+    truck.hp = 0;
+    truck.vel = [0, 0];
+    truck.heading = [1, 0];
+    truck.pos = [400, 0];
+    truck.altitude = simM.getGroundHeight(400, 0);
+    blueTank.pos = [200, 0];
+    blueTank.altitude = simM.getGroundHeight(200, 0);
+    blueTank.heading = [1, 0];
+    blueTank.vel = [110, 0];
+    simM.stepFrame(0.025, false);
+    expect(blueTank.vel[0]).toBeLessThan(0); // recoiled off the dead truck wreck
+    expect(blueTank.pos[0]).toBeLessThanOrEqual(truck.pos[0] - 82 - 112 - 19); // never inside wreck!
   });
 });

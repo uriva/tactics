@@ -1118,14 +1118,19 @@ function buildTerrainMesh(
       r <= ARENA_RADIUS + 40
         ? sampleTerrainHeight(x, z, features, ARENA_RADIUS)
         : -2.2;
-    // Prevent sloped terrain from poking up through building ground floors
+    // Level terrain pad under every building (extending one full grid cell out) so sloped terrain NEVER pokes through floors or walls
     for (let b = 0; b < buildings.length; b++) {
       const st = buildings[b];
-      if (
-        Math.abs(x - st.pos[0]) <= st.w * 0.5 + 12 &&
-        Math.abs(z - st.pos[1]) <= st.h * 0.5 + 12
-      ) {
-        h = Math.min(h, (st.baseAlt ?? 0) - 0.5);
+      const baseAlt = st.baseAlt ?? 0;
+      const dx = Math.abs(x - st.pos[0]) - st.w * 0.5;
+      const dz = Math.abs(z - st.pos[1]) - st.h * 0.5;
+      const outside = Math.max(dx, dz);
+      if (outside <= 52) {
+        h = Math.min(h, baseAlt - 1.4);
+      } else if (outside < 120) {
+        const blend = (outside - 52) / 68;
+        const clamped = Math.min(h, baseAlt - 1.4);
+        h = clamped + (h - clamped) * blend;
       }
     }
     pos.setY(i, h);
@@ -2789,16 +2794,29 @@ function buildStreetscape(
     z: number,
     rotY: number,
     halfLen: number,
+    halfW = 24,
   ) => {
     const fx = Math.cos(rotY);
     const fz = -Math.sin(rotY);
-    const hFront = sampleTerrainHeight(x + fx * halfLen, z + fz * halfLen, terrainFeatures, ARENA_RADIUS);
-    const hBack = sampleTerrainHeight(x - fx * halfLen, z - fz * halfLen, terrainFeatures, ARENA_RADIUS);
+    const rx = -fz;
+    const rz = fx;
+    const hFL = sampleTerrainHeight(x + fx * halfLen - rx * halfW, z + fz * halfLen - rz * halfW, terrainFeatures, ARENA_RADIUS);
+    const hFR = sampleTerrainHeight(x + fx * halfLen + rx * halfW, z + fz * halfLen + rz * halfW, terrainFeatures, ARENA_RADIUS);
+    const hRL = sampleTerrainHeight(x - fx * halfLen - rx * halfW, z - fz * halfLen - rz * halfW, terrainFeatures, ARENA_RADIUS);
+    const hRR = sampleTerrainHeight(x - fx * halfLen + rx * halfW, z - fz * halfLen + rz * halfW, terrainFeatures, ARENA_RADIUS);
     const hMid = sampleTerrainHeight(x, z, terrainFeatures, ARENA_RADIUS);
-    obj.position.set(x, Math.max(hMid, (hFront + hBack) * 0.5) + 1.0, z);
+    const hFront = (hFL + hFR) * 0.5;
+    const hBack = (hRL + hRR) * 0.5;
+    const hRight = (hFR + hRR) * 0.5;
+    const hLeft = (hFL + hRL) * 0.5;
+    const avg4 = (hFL + hFR + hRL + hRR) * 0.25;
+    // Lift slightly above any convex crest so tires never clip into uneven terrain
+    const crestLift = Math.max(0, hMid - avg4);
+    obj.position.set(x, avg4 + crestLift + 1.8, z);
     obj.rotation.order = "YXZ";
     obj.rotation.y = rotY;
-    obj.rotation.z = Math.atan2(hFront - hBack, halfLen * 2);
+    obj.rotation.z = Math.max(-0.35, Math.min(0.35, Math.atan2(hFront - hBack, halfLen * 2)));
+    obj.rotation.x = Math.max(-0.28, Math.min(0.28, Math.atan2(hRight - hLeft, halfW * 2)));
   };
 
   // Place parked civilian Cars, SUVs & Vans along the perimeter ring road (live tanks & military trucks are brain-controlled!)
@@ -2960,7 +2978,7 @@ function buildCompoundMeshes(
         const vWid = horiz ? st.h : st.w;
         const paintMat = streetMats.carPaintMats[idx % streetMats.carPaintMats.length];
         const car = createVehicleMesh(kind, paintMat, streetMats, vLen, vWid, st.height + 4);
-        car.position.set(st.pos[0], baseY0 - 1, st.pos[1]);
+        car.position.set(st.pos[0], baseY0 + 1.5, st.pos[1]);
         if (!horiz) car.rotation.y = Math.PI / 2;
         group.add(car);
         return;
@@ -4728,18 +4746,30 @@ export function Arena3D({
           entry.group.rotation.y = entry.renderYaw;
 
           if (unit.role === "tank" || unit.role === "truck") {
+            // 4-corner wheel/track sampling for true 3D pitch + roll + crest clearance on uneven terrain
             const hx = Math.cos(entry.renderYaw);
             const hz = -Math.sin(entry.renderYaw);
+            const rx = -hz;
+            const rz = hx;
             const halfLen = unit.role === "tank" ? 64 : 62;
-            const hFront = sim.getGroundHeight(unit.pos[0] + hx * halfLen, unit.pos[1] + hz * halfLen);
-            const hBack = sim.getGroundHeight(unit.pos[0] - hx * halfLen, unit.pos[1] - hz * halfLen);
+            const halfW = unit.role === "tank" ? 32 : 26;
+            const hFL = sim.getGroundHeight(unit.pos[0] + hx * halfLen - rx * halfW, unit.pos[1] + hz * halfLen - rz * halfW);
+            const hFR = sim.getGroundHeight(unit.pos[0] + hx * halfLen + rx * halfW, unit.pos[1] + hz * halfLen + rz * halfW);
+            const hRL = sim.getGroundHeight(unit.pos[0] - hx * halfLen - rx * halfW, unit.pos[1] - hz * halfLen - rz * halfW);
+            const hRR = sim.getGroundHeight(unit.pos[0] - hx * halfLen + rx * halfW, unit.pos[1] - hz * halfLen + rz * halfW);
+            const hFront = (hFL + hFR) * 0.5;
+            const hBack = (hRL + hRR) * 0.5;
+            const hRight = (hFR + hRR) * 0.5;
+            const hLeft = (hFL + hRL) * 0.5;
+            const avg4 = (hFL + hFR + hRL + hRR) * 0.25;
             const slopePitch = Math.max(-0.35, Math.min(0.35, Math.atan2(hFront - hBack, halfLen * 2)));
+            const slopeRoll = Math.max(-0.28, Math.min(0.28, Math.atan2(hRight - hLeft, halfW * 2)));
             entry.group.position.set(
               unit.pos[0],
-              Math.max(y, (hFront + hBack) * 0.5) + 0.6,
+              Math.max(y, avg4) + 1.8,
               unit.pos[1],
             );
-            entry.group.rotation.set(0, entry.renderYaw, slopePitch);
+            entry.group.rotation.set(slopeRoll, entry.renderYaw, slopePitch);
 
             // Animate physical wheel steering, wheel rolling, and tank metal caterpillar treads!
             const fwdSpeed = unit.vel[0] * hx + unit.vel[1] * hz;
