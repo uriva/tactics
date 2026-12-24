@@ -1507,6 +1507,33 @@ export class BattleSimulation {
     }
   }
 
+  private applyVehicleImpact(
+    vehicle: ShipState,
+    impactSpeed: number,
+    impactPos: Vec2,
+    damageMult = 1,
+  ): void {
+    const threshold = vehicle.role === "tank" ? 55 : 48;
+    if (impactSpeed <= threshold || !vehicle.alive) return;
+    const rate = vehicle.role === "tank" ? 0.14 : 0.24;
+    const dmg = Math.max(2, Math.round((impactSpeed - threshold) * rate * damageMult));
+    vehicle.hp = Math.max(0, vehicle.hp - dmg);
+    this.lastActionSec = this.elapsed;
+    this.lastDamageSec = this.elapsed;
+    this.explosions.push({
+      id: `crash-${this.nextId++}`,
+      pos: [impactPos[0], impactPos[1]],
+      altitude: vehicle.altitude + 16,
+      team: vehicle.team,
+      age: 0,
+      maxAge: 0.28,
+      scale: Math.min(40, 14 + dmg * 0.4),
+    });
+    if (vehicle.hp <= 0) {
+      this.onUnitKilled(vehicle);
+    }
+  }
+
   private detonateDrone(drone: ShipState): void {
     if (!drone.alive || drone.role !== "drone") return;
     drone.alive = false;
@@ -1891,22 +1918,36 @@ export class BattleSimulation {
         const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
           if (isVehicle) {
-            // Tanks & trucks cannot enter buildings; treat building footprint as solid + glide around corners if pushing head-on
-            const hit = resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
-              cx: st.pos[0],
-              cy: st.pos[1],
-              w: st.w,
-              h: st.h,
-            });
-            if (hit && !unit.mountMode && vecLen(unit.thrust) > 0.25 && vecLen(unit.vel) < 40) {
-              const away = vecNorm([unit.pos[0] - st.pos[0], unit.pos[1] - st.pos[1]]);
-              const tangA: Vec2 = [-away[1], away[0]];
-              const tangB: Vec2 = [away[1], -away[0]];
-              const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
-              const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
-              const slide = dotA > dotB + 0.05 ? tangA : dotB > dotA + 0.05 ? tangB : unit.index % 2 === 0 ? tangA : tangB;
-              unit.vel[0] += slide[0] * maxAccel * 0.55 * dt;
-              unit.vel[1] += slide[1] * maxAccel * 0.55 * dt;
+            // Tanks & trucks cannot enter buildings; hard impacts recoil and damage the vehicle!
+            const preVx = unit.vel[0];
+            const preVy = unit.vel[1];
+            const bounce = isTank ? 0.28 : 0.42;
+            const hit = resolveCircleRect2DCollision(
+              unit.pos,
+              unit.vel,
+              unit.radius,
+              {
+                cx: st.pos[0],
+                cy: st.pos[1],
+                w: st.w,
+                h: st.h,
+              },
+              bounce,
+            );
+            if (hit) {
+              const dv = Math.hypot(unit.vel[0] - preVx, unit.vel[1] - preVy);
+              const impactSpd = dv / (1 + bounce);
+              this.applyVehicleImpact(unit, impactSpd, unit.pos);
+              if (!unit.mountMode && vecLen(unit.thrust) > 0.25 && vecLen(unit.vel) < 40) {
+                const away = vecNorm([unit.pos[0] - st.pos[0], unit.pos[1] - st.pos[1]]);
+                const tangA: Vec2 = [-away[1], away[0]];
+                const tangB: Vec2 = [away[1], -away[0]];
+                const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
+                const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
+                const slide = dotA > dotB + 0.05 ? tangA : dotB > dotA + 0.05 ? tangB : unit.index % 2 === 0 ? tangA : tangB;
+                unit.vel[0] += slide[0] * maxAccel * 0.55 * dt;
+                unit.vel[1] += slide[1] * maxAccel * 0.55 * dt;
+              }
             }
           } else if (isDrone) {
             const floors = st.floors ?? 1;
@@ -1929,12 +1970,25 @@ export class BattleSimulation {
           }
         } else {
           if (unit.altitude >= baseAlt + st.height) continue;
-          resolveCircleRect2DCollision(unit.pos, unit.vel, unit.radius, {
-            cx: st.pos[0],
-            cy: st.pos[1],
-            w: st.w,
-            h: st.h,
-          });
+          const preVx = unit.vel[0];
+          const preVy = unit.vel[1];
+          const bounce = isVehicle ? (isTank ? 0.28 : 0.42) : 0;
+          const hit = resolveCircleRect2DCollision(
+            unit.pos,
+            unit.vel,
+            unit.radius,
+            {
+              cx: st.pos[0],
+              cy: st.pos[1],
+              w: st.w,
+              h: st.h,
+            },
+            bounce,
+          );
+          if (hit && isVehicle) {
+            const dv = Math.hypot(unit.vel[0] - preVx, unit.vel[1] - preVy);
+            this.applyVehicleImpact(unit, dv / (1 + bounce), unit.pos);
+          }
         }
       }
 
@@ -1954,8 +2008,12 @@ export class BattleSimulation {
           unit.pos[1] += ny * overlap;
           const vn = unit.vel[0] * nx + unit.vel[1] * ny;
           if (vn < 0) {
-            unit.vel[0] -= vn * nx;
-            unit.vel[1] -= vn * ny;
+            const bounce = isVehicle ? (isTank ? 0.28 : 0.42) : 0;
+            unit.vel[0] -= (1 + bounce) * vn * nx;
+            unit.vel[1] -= (1 + bounce) * vn * ny;
+            if (isVehicle) {
+              this.applyVehicleImpact(unit, -vn, tree.pos, 0.85);
+            }
           }
           // Gentle tangential slide for vehicles so they glide around tree trunks
           if (isVehicle && !unit.mountMode && vecLen(unit.thrust) > 0.2 && vecLen(unit.vel) < 45) {
@@ -2153,6 +2211,27 @@ export class BattleSimulation {
         a.pos[1] -= ny * pushA;
         b.pos[0] += nx * pushB;
         b.pos[1] += ny * pushB;
+
+        // Vehicle-vs-vehicle collision recoil & ramming damage!
+        const aVeh = a.role === "tank" || a.role === "truck";
+        const bVeh = b.role === "tank" || b.role === "truck";
+        if (aVeh && bVeh) {
+          const rvx = b.vel[0] - a.vel[0];
+          const rvy = b.vel[1] - a.vel[1];
+          const relNormal = rvx * nx + rvy * ny; // negative when approaching
+          if (relNormal < 0) {
+            const e = 0.42;
+            const jImp = (-(1 + e) * relNormal) / invSum;
+            a.vel[0] -= jImp * invMa * nx;
+            a.vel[1] -= jImp * invMa * ny;
+            b.vel[0] += jImp * invMb * nx;
+            b.vel[1] += jImp * invMb * ny;
+            const hitMid: Vec2 = [(a.pos[0] + b.pos[0]) * 0.5, (a.pos[1] + b.pos[1]) * 0.5];
+            const impactSpd = -relNormal;
+            this.applyVehicleImpact(a, impactSpd, hitMid, getUnitMass(b) / getUnitMass(a));
+            this.applyVehicleImpact(b, impactSpd, hitMid, getUnitMass(a) / getUnitMass(b));
+          }
+        }
 
         // Re-clamp inside arena perimeter
         for (const u of [a, b]) {

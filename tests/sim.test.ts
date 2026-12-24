@@ -560,5 +560,26 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     await simM.runAiTick();
     expect(rider.mountedInId).toBeNull();
     expect(truck.passengers?.length ?? 0).toBe(0);
+
+    // High-speed vehicle collision into a wall causes recoil & HP damage
+    const hpBeforeCrash = truck.hp;
+    simM.structures = [
+      {
+        id: "crash-wall",
+        name: "Crash Wall",
+        kind: "wall",
+        pos: [truck.pos[0] + 55, truck.pos[1]],
+        w: 40,
+        h: 200,
+        height: 40,
+        baseAlt: 0,
+        radius: 102,
+      },
+    ];
+    truck.vel = [260, 0];
+    truck.heading = [1, 0];
+    simM.stepFrame(0.025, false);
+    expect(truck.hp).toBeLessThan(hpBeforeCrash);
+    expect(truck.vel[0]).toBeLessThan(0); // recoiled backward off the wall!
   });
 });
