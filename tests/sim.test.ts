@@ -284,6 +284,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       }
     `;
     const sim = new BattleSimulation(fly3dScript, fly3dScript);
+    sim.terrainFeatures = [];
     sim.start();
     const drone = sim.ships.find((s) => s.id === "blue-d1")!;
 

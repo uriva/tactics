@@ -3568,6 +3568,7 @@ export function Arena3D({
         ragdollPos: [number, number, number];
         ragdollVel: [number, number, number];
         ragdollLanded: boolean;
+        ragdollBounces: number;
         wasAlive: boolean;
         wreckSmokeAccum: number;
         wreckFire: THREE.Sprite | null;
@@ -4471,6 +4472,7 @@ export function Arena3D({
         ragdollPos: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
         ragdollVel: [0, 0, 0] as [number, number, number],
         ragdollLanded: false,
+        ragdollBounces: 0,
         wasAlive: unit.alive,
         wreckSmokeAccum: 0,
         wreckFire,
@@ -4576,13 +4578,31 @@ export function Arena3D({
                 entry.deathProgress = 0;
                 entry.blastBlownUp = false;
                 entry.ragdollLanded = false;
+                entry.ragdollBounces = 0;
                 entry.ragdollPos = [unit.pos[0], unit.altitude + 6, unit.pos[1]];
                 entry.ragdollVel = [0, 0, 0];
+
+                if (unit.deathStyle === "squashed") {
+                  // Squashed flat under tank tracks or slow-rolling wheels!
+                  entry.deathProgress = 1;
+                  const gH = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
+                  entry.group.visible = true;
+                  entry.group.scale.set(1.22, 0.22, 1.22);
+                  entry.group.position.set(unit.pos[0], gH + 1.8, unit.pos[1]);
+                  entry.group.rotation.set(Math.PI / 2, Math.atan2(unit.heading[0], unit.heading[1]), 0);
+                  entry.corpseDecal.visible = true;
+                  entry.corpseDecal.scale.setScalar(1.48);
+                  entry.corpseDecal.position.set(unit.pos[0], gH + 1.4, unit.pos[1]);
+                  entry.corpseDecal.rotation.set(0, 0, 0);
+                  continue;
+                }
 
                 if (unit.killedByBlast && unit.blastImpulse) {
                   const [bvx, bvz, bvy] = unit.blastImpulse;
                   const impMag = Math.hypot(bvx, bvz, bvy);
-                  const blowApart = impMag > 290 || (unit.index + Math.abs(Math.round(unit.pos[0]))) % 3 !== 0;
+                  const blowApart =
+                    unit.deathStyle !== "launch" &&
+                    (impMag > 290 || (unit.index + Math.abs(Math.round(unit.pos[0]))) % 3 !== 0);
                   if (blowApart) {
                     entry.blastBlownUp = true;
                     entry.deathProgress = 1;
@@ -4659,13 +4679,24 @@ export function Arena3D({
                 entry.group.scale.y = 1;
                 if (entry.ragdollPos[1] <= gH + 5.2 && entry.ragdollVel[1] < 0) {
                   entry.ragdollPos[1] = gH + 5.2;
-                  entry.ragdollLanded = true;
-                  entry.deathProgress = 1;
-                  entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
-                  entry.group.rotation.set(Math.PI / 2, Math.atan2(entry.ragdollVel[0], entry.ragdollVel[2]), 0.25);
-                  entry.corpseDecal.visible = true;
-                  entry.corpseDecal.scale.setScalar(1.1);
-                  entry.corpseDecal.position.set(entry.ragdollPos[0], gH + 1.85, entry.ragdollPos[2]);
+                  if (entry.ragdollBounces < 1 && Math.abs(entry.ragdollVel[1]) > 75) {
+                    // Elastic ground bounce before skidding to a halt!
+                    entry.ragdollBounces += 1;
+                    entry.ragdollVel[1] = Math.abs(entry.ragdollVel[1]) * 0.44;
+                    entry.ragdollVel[0] *= 0.56;
+                    entry.ragdollVel[2] *= 0.56;
+                    entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
+                    entry.group.rotation.x += simDt * 6.5;
+                    entry.group.rotation.z += simDt * 5.0;
+                  } else {
+                    entry.ragdollLanded = true;
+                    entry.deathProgress = 1;
+                    entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
+                    entry.group.rotation.set(Math.PI / 2, Math.atan2(entry.ragdollVel[0], entry.ragdollVel[2]), 0.25);
+                    entry.corpseDecal.visible = true;
+                    entry.corpseDecal.scale.setScalar(1.1);
+                    entry.corpseDecal.position.set(entry.ragdollPos[0], gH + 1.85, entry.ragdollPos[2]);
+                  }
                 } else {
                   entry.group.position.set(entry.ragdollPos[0], entry.ragdollPos[1], entry.ragdollPos[2]);
                   entry.group.rotation.x += simDt * 9.5;
@@ -4893,6 +4924,8 @@ export function Arena3D({
           entry.deathProgress = 0;
           entry.blastBlownUp = false;
           entry.ragdollLanded = false;
+          entry.ragdollBounces = 0;
+          entry.group.scale.set(1, 1, 1);
           if (entry.wreckFire) entry.wreckFire.visible = false;
 
           // Detect truck boarding / dismounting transitions for hop-in & jump-out animations

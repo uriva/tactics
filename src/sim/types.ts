@@ -145,7 +145,8 @@ export interface ShipState {
   turretHeading?: Vec2; // tanks only: independent world-space turret & 120mm cannon heading
   turretAim?: Vec2; // tanks only: target aim vector the turret is slewing toward
   killedByBlast?: boolean; // true when killed by grenade, tank shell, AT rocket, or suicide drone blast
-  blastImpulse?: [number, number, number]; // [vx, vy, vz] outward blast launch vector for ragdoll/obliteration VFX
+  blastImpulse?: [number, number, number]; // [vx, vy, vz] outward blast/bumper launch vector for ragdoll/obliteration VFX
+  deathStyle?: "normal" | "blast" | "launch" | "squashed"; // controls visual death physics (collapse, blow up, bumper launch/bounce, or squashed flat)
 }
 
 export interface ProjectileState {

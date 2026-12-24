@@ -322,48 +322,53 @@ step = (state) => {
     targetPos = prey != null ? prey.pos : (radio?.payload?.pos ?? null)
 
     if targetPos == null {
-      phase = state.tick * 0.035 + me.index * 1.15
-      patrolX = mathCos(phase) * 1950
-      patrolY = mathSin(phase * 1.3) * 1850
+      // No enemy in sensor range yet -> SURGE directly into enemy territory along staggered attack lanes (never patrol backwards!)
+      laneY = ((me.index % 5) - 2) * 680
+      sweepX = forwardX * 2600
       return {
-        move: vecAdd(vecNorm(vecSub([patrolX, patrolY], me.pos)), safety),
+        move: vecAdd(vecNorm(vecSub([sweepX, laneY], me.pos)), wallPull),
         targetAltitude: isInterceptor ? 115 : 135
       }
     }
 
     // Accurate fast-FPV intercept lead (520 u/s)
     leadPos = prey != null
-      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 480, min: 0.02, max: 0.35 })))
+      ? vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 500, min: 0.02, max: 0.32 })))
       : targetPos
     toPrey = vecSub(leadPos, me.pos)
     dPrey = vecLen(toPrey)
     diveDir = vecNorm(toPrey)
 
     preyAlt = prey != null ? (prey.role == "drone" ? prey.altitude : prey.altitude + 14) : 22
-    // Start diving early (at 980u!) so the drone is already down at target altitude before arrival
-    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 980 ? preyAlt : 130)
+    // Start diving early (at 1150u!) so the drone is ALREADY down at kill altitude before arrival
+    desiredAlt = (prey != null && prey.role == "drone") ? preyAlt : (dPrey < 1150 ? preyAlt : 125)
 
-    // If nearly overhead but still too high, brake horizontally to plunge straight down onto the target!
-    tooHighOverhead = dPrey < 165 && (me.altitude - preyAlt) > 36
-    horizGain = tooHighOverhead ? 0.32 : 1.45
+    // If nearly overhead but still too high, brake horizontally to plunge straight down onto the enemy!
+    tooHighOverhead = dPrey < 190 && (me.altitude - preyAlt) > 34
+    horizGain = tooHighOverhead ? 0.25 : 1.8
 
-    terminalCommit = dPrey < 280
-    juke = terminalCommit ? [0, 0] : vecScale([-diveDir[1], diveDir[0]], mathSin(state.tick * 0.55 + me.index * 1.7) * 0.28)
-    droneSafety = terminalCommit ? wallPull : safety
+    // Only avoid tall structures that actually reach the drone's flight altitude (never let low walls/trees push drones away!)
+    tallBlockers = filter((s) => (s.baseAlt + s.height) > (me.altitude - 8) && s.dist < 90, structures)
+    tallAvoid = (dPrey > 320 && tallBlockers.length > 0)
+      ? vecScale(vecNorm(vecSub(me.pos, tallBlockers[0].pos)), 1.1)
+      : [0, 0]
+
+    // Relentless terminal kamikaze commit (zero juking or running away within 620u!)
+    juke = dPrey < 620 ? [0, 0] : vecScale([-diveDir[1], diveDir[0]], mathSin(state.tick * 0.45 + me.index * 1.7) * 0.22)
 
     inBlastNow = filter((e) => {
       eAlt = e.role == "drone" ? e.altitude : e.altitude + 16
-      return vecLen(vecSub(e.pos, me.pos)) <= 125 && mathAbs(eAlt - me.altitude) <= 65
+      return vecLen(vecSub(e.pos, me.pos)) <= 125 && mathAbs(eAlt - me.altitude) <= 68
     }, enemies)
-    hitTrigger = (prey != null && (prey.role == "tank" || prey.role == "truck")) ? 98 : 68
-    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < hitTrigger && mathAbs(me.altitude - preyAlt) < 62)
+    hitTrigger = (prey != null && (prey.role == "tank" || prey.role == "truck")) ? 105 : 74
+    shouldDetonate = inBlastNow.length >= 2 || (prey != null && prey.dist < hitTrigger && mathAbs(me.altitude - preyAlt) < 66)
 
     txDrone = prey != null && prey.role != "drone" && (state.tick % 6 == 0)
       ? { channel: prey.role == "tank" ? "armor" : "recon", payload: { id: prey.id, role: prey.role, pos: prey.pos, vel: prey.vel, hp: prey.hp, alt: prey.altitude } }
       : null
 
     return {
-      move: vecAdd(vecAdd(vecScale(diveDir, horizGain), juke), droneSafety),
+      move: vecAdd(vecAdd(vecScale(diveDir, horizGain), juke), vecAdd(tallAvoid, wallPull)),
       targetAltitude: desiredAlt,
       detonate: shouldDetonate,
       transmit: txDrone

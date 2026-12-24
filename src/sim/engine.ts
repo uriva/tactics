@@ -2796,6 +2796,30 @@ export class BattleSimulation {
         if (d <= vehicle.radius + victim.radius - 4) {
           const prevHp = victim.hp;
           victim.hp = 0;
+          const vehSpd = vecLen(vehicle.vel);
+          const vxDir = vehSpd > 1e-4 ? vehicle.vel[0] / vehSpd : vehicle.heading[0];
+          const vyDir = vehSpd > 1e-4 ? vehicle.vel[1] / vehSpd : vehicle.heading[1];
+          const lat =
+            (victim.pos[0] - vehicle.pos[0]) * -vyDir +
+            (victim.pos[1] - vehicle.pos[1]) * vxDir;
+          // Fast truck hit or glancing/angled bumper strike launches & bounces the soldier;
+          // slow dead-center roll-over or heavy tank track crush squashes them flat!
+          const shouldLaunch =
+            (vehicle.role === "truck" && vehSpd >= 115) ||
+            (Math.abs(lat) > 14 && vehSpd >= 75);
+          if (shouldLaunch) {
+            const sideSign = lat >= 0 ? 1 : -1;
+            const sideKick = Math.min(185, 55 + Math.abs(lat) * 2.4 + vehSpd * 0.28);
+            victim.deathStyle = "launch";
+            victim.killedByBlast = true;
+            victim.blastImpulse = [
+              vehicle.vel[0] * 1.18 + -vyDir * sideSign * sideKick,
+              vehicle.vel[1] * 1.18 + vxDir * sideSign * sideKick,
+              Math.min(270, 115 + vehSpd * 0.56),
+            ];
+          } else {
+            victim.deathStyle = "squashed";
+          }
           if (victim.team !== vehicle.team) {
             vehicle.damageDealt += prevHp;
           }
