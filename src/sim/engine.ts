@@ -13,6 +13,7 @@ import {
 } from "./maps.ts";
 export { MAP_PRESETS, sampleTerrainHeight, type MapId };
 import type {
+  ArenaStreetlight,
   ArenaStructure,
   ArenaTree,
   BattleSnapshot,
@@ -92,6 +93,9 @@ const TANK_MAX_SPEED = 112;
 const TANK_MAX_ACCEL = 225;
 const TANK_DRAG = 2.6;
 const TANK_RADIUS = 58;
+const TANK_HALF_LEN = 112; // asymmetric OBB (shifted +20u forward) covers rear hull (-92u) to 120mm cannon muzzle (+132u)!
+const TANK_FWD_OFFSET = 20;
+const TANK_HALF_W = 42; // matches 3D tracks + armored skirts extent
 const TANK_MAX_HP = 800;
 const TANK_AMMO = 24;
 const TANK_FIRE_COOLDOWN = 2.2;
@@ -106,6 +110,8 @@ const TRUCK_MAX_SPEED = 320;
 const TRUCK_MAX_ACCEL = 720;
 const TRUCK_DRAG = 1.9;
 const TRUCK_RADIUS = 44;
+const TRUCK_HALF_LEN = 82; // matches 3D cab + front bullbar bumper & rear bed extent
+const TRUCK_HALF_W = 32; // matches 3D 6x6 chassis + tires extent
 const TRUCK_MAX_HP = 280;
 export const TRUCK_CAPACITY = 5;
 const TRUCK_MOUNT_RANGE = 125;
@@ -968,6 +974,210 @@ function resolveCircleRect2DCollision(
   return true;
 }
 
+/** Exact 2D Oriented Bounding Box vs Axis-Aligned Rect (SAT) so long vehicles (trucks/tanks)
+ *  stop flush at bumpers & side panels instead of clipping halfway inside buildings! */
+function resolveObbRect2DCollision(
+  pos: Vec2,
+  vel: Vec2,
+  heading: Vec2,
+  halfLen: number,
+  halfW: number,
+  rect: Rect2D,
+  bounce = 0,
+): boolean {
+  const rhw = rect.w * 0.5;
+  const rhh = rect.h * 0.5;
+  const dx = pos[0] - rect.cx;
+  const dy = pos[1] - rect.cy;
+
+  // Quick broadphase circle-AABB reject
+  const maxExt = halfLen + halfW;
+  if (Math.abs(dx) >= rhw + maxExt || Math.abs(dy) >= rhh + maxExt) {
+    return false;
+  }
+
+  const hLen = Math.hypot(heading[0], heading[1]);
+  const hx = hLen > 1e-6 ? heading[0] / hLen : 1;
+  const hy = hLen > 1e-6 ? heading[1] / hLen : 0;
+  const rx = -hy;
+  const ry = hx;
+
+  let minOverlap = Infinity;
+  let bestNx = 1;
+  let bestNy = 0;
+
+  // Test the 4 SAT separating axes: World X, World Z, OBB Forward, OBB Right
+  const axes: Array<[number, number]> = [
+    [1, 0],
+    [0, 1],
+    [hx, hy],
+    [rx, ry],
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const ax = axes[i][0];
+    const ay = axes[i][1];
+    const projObb =
+      Math.abs(ax * hx + ay * hy) * halfLen +
+      Math.abs(ax * rx + ay * ry) * halfW;
+    const projRect = Math.abs(ax) * rhw + Math.abs(ay) * rhh;
+    const dist = dx * ax + dy * ay;
+    const overlap = projObb + projRect - Math.abs(dist);
+    if (overlap <= 0) return false;
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = dist >= 0 ? 1 : -1;
+      bestNx = ax * sign;
+      bestNy = ay * sign;
+    }
+  }
+
+  pos[0] += bestNx * minOverlap;
+  pos[1] += bestNy * minOverlap;
+  const vn = vel[0] * bestNx + vel[1] * bestNy;
+  if (vn < 0) {
+    vel[0] -= (1 + bounce) * vn * bestNx;
+    vel[1] -= (1 + bounce) * vn * bestNy;
+  }
+  return true;
+}
+
+/** Exact 2D OBB vs Circle collision for vehicles hitting tree trunks */
+function resolveObbCircle2DCollision(
+  pos: Vec2,
+  vel: Vec2,
+  heading: Vec2,
+  halfLen: number,
+  halfW: number,
+  cx: number,
+  cy: number,
+  cr: number,
+  bounce = 0,
+): { hit: boolean; nx: number; ny: number; impactSpeed: number } {
+  const dx = cx - pos[0];
+  const dy = cy - pos[1];
+  const maxR = halfLen + cr + 4;
+  if (dx * dx + dy * dy >= maxR * maxR) {
+    return { hit: false, nx: 0, ny: 0, impactSpeed: 0 };
+  }
+
+  const hLen = Math.hypot(heading[0], heading[1]);
+  const hx = hLen > 1e-6 ? heading[0] / hLen : 1;
+  const hy = hLen > 1e-6 ? heading[1] / hLen : 0;
+  const rx = -hy;
+  const ry = hx;
+
+  // Circle center in vehicle local coordinates
+  const lx = dx * hx + dy * hy;
+  const ly = dx * rx + dy * ry;
+  const clx = Math.max(-halfLen, Math.min(halfLen, lx));
+  const cly = Math.max(-halfW, Math.min(halfW, ly));
+  const dlx = lx - clx;
+  const dly = ly - cly;
+  const distSq = dlx * dlx + dly * dly;
+  if (distSq >= cr * cr) {
+    return { hit: false, nx: 0, ny: 0, impactSpeed: 0 };
+  }
+
+  let lnx = 0;
+  let lny = 0;
+  let overlap = 0;
+  if (distSq > 1e-6) {
+    const dist = Math.sqrt(distSq);
+    // Normal pointing from circle toward vehicle center
+    lnx = -dlx / dist;
+    lny = -dly / dist;
+    overlap = cr - dist;
+  } else {
+    const ox = halfLen - Math.abs(lx) + cr;
+    const oy = halfW - Math.abs(ly) + cr;
+    if (ox < oy) {
+      lnx = lx >= 0 ? -1 : 1;
+      overlap = ox;
+    } else {
+      lny = ly >= 0 ? -1 : 1;
+      overlap = oy;
+    }
+  }
+
+  // Convert local normal back to world coordinates
+  const nx = lnx * hx + lny * rx;
+  const ny = lnx * hy + lny * ry;
+  pos[0] += nx * overlap;
+  pos[1] += ny * overlap;
+
+  const vn = vel[0] * nx + vel[1] * ny;
+  let impactSpeed = 0;
+  if (vn < 0) {
+    impactSpeed = -vn;
+    vel[0] -= (1 + bounce) * vn * nx;
+    vel[1] -= (1 + bounce) * vn * ny;
+  }
+  return { hit: true, nx, ny, impactSpeed };
+}
+
+/** Exact 2D OBB vs OBB SAT overlap test (returns normal pointing from A -> B and overlap) */
+function testObbObb2D(
+  posA: Vec2,
+  headA: Vec2,
+  hlA: number,
+  hwA: number,
+  posB: Vec2,
+  headB: Vec2,
+  hlB: number,
+  hwB: number,
+): { hit: boolean; nx: number; ny: number; overlap: number } {
+  const dx = posB[0] - posA[0];
+  const dy = posB[1] - posA[1];
+  const maxD = hlA + hlB + hwA + hwB;
+  if (dx * dx + dy * dy >= maxD * maxD) {
+    return { hit: false, nx: 0, ny: 0, overlap: 0 };
+  }
+
+  const haLen = Math.hypot(headA[0], headA[1]);
+  const hax = haLen > 1e-6 ? headA[0] / haLen : 1;
+  const hay = haLen > 1e-6 ? headA[1] / haLen : 0;
+  const rax = -hay;
+  const ray = hax;
+
+  const hbLen = Math.hypot(headB[0], headB[1]);
+  const hbx = hbLen > 1e-6 ? headB[0] / hbLen : 1;
+  const hby = hbLen > 1e-6 ? headB[1] / hbLen : 0;
+  const rbx = -hby;
+  const rby = hbx;
+
+  const axes: Array<[number, number]> = [
+    [hax, hay],
+    [rax, ray],
+    [hbx, hby],
+    [rbx, rby],
+  ];
+
+  let minOverlap = Infinity;
+  let bestNx = 1;
+  let bestNy = 0;
+
+  for (let i = 0; i < 4; i++) {
+    const ax = axes[i][0];
+    const ay = axes[i][1];
+    const projA =
+      Math.abs(ax * hax + ay * hay) * hlA + Math.abs(ax * rax + ay * ray) * hwA;
+    const projB =
+      Math.abs(ax * hbx + ay * hby) * hlB + Math.abs(ax * rbx + ay * rby) * hwB;
+    const dist = dx * ax + dy * ay;
+    const overlap = projA + projB - Math.abs(dist);
+    if (overlap <= 0) return { hit: false, nx: 0, ny: 0, overlap: 0 };
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = dist >= 0 ? 1 : -1;
+      bestNx = ax * sign;
+      bestNy = ay * sign;
+    }
+  }
+
+  return { hit: true, nx: bestNx, ny: bestNy, overlap: minOverlap };
+}
+
 function spawnTeamUnits(team: TeamId): ShipState[] {
   const sign = team === "blue" ? -1 : 1;
   const prefix = team === "blue" ? "B" : "R";
@@ -1147,6 +1357,8 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
       cooldown: 0.4,
       alive: true,
       radius: TANK_RADIUS,
+      turretHeading: [-sign, 0],
+      turretAim: [-sign, 0],
       memory: {},
       trail: [tankPos],
       lastError: null,
@@ -1305,6 +1517,68 @@ function createArenaTrees(
   return trees;
 }
 
+function createArenaStreetlights(
+  terrainFeatures: readonly TerrainFeature[],
+  structures: readonly ArenaStructure[],
+): ArenaStreetlight[] {
+  const poles: ArenaStreetlight[] = [];
+  const buildings = structures.filter((s) => s.kind === "building");
+  const roadHalfW = 92;
+  const ringMidR = ARENA_RADIUS - 135;
+  const rInner = ringMidR - 92;
+  const rOuter = ringMidR + 92;
+  const drawEW = !buildings.some((b) => Math.abs(b.pos[1]) < roadHalfW + b.h * 0.5 + 10);
+  const drawNS = !buildings.some((b) => Math.abs(b.pos[0]) < roadHalfW + b.w * 0.5 + 10);
+
+  const nearStruct = (x: number, z: number, pad: number): boolean =>
+    structures.some(
+      (st) =>
+        Math.abs(x - st.pos[0]) <= st.w * 0.5 + pad &&
+        Math.abs(z - st.pos[1]) <= st.h * 0.5 + pad,
+    );
+
+  // Avenue sidewalk streetlights
+  for (let p = -3600; p <= 3600; p += 640) {
+    if (Math.abs(p) < roadHalfW + 90) continue;
+    const spots: Array<[number, number, number]> = [];
+    if (drawEW) {
+      spots.push([p, -(roadHalfW + 24), -Math.PI / 2], [p, roadHalfW + 24, Math.PI / 2]);
+    }
+    if (drawNS) {
+      spots.push([-(roadHalfW + 24), p, 0], [roadHalfW + 24, p, Math.PI]);
+    }
+    for (const [lx, lz, rotY] of spots) {
+      if (Math.hypot(lx, lz) > rInner - 35) continue;
+      if (nearStruct(lx, lz, 28)) continue;
+      poles.push({
+        id: `lamp-${poles.length + 1}`,
+        pos: [lx, lz],
+        radius: 8,
+        height: 118,
+        baseAlt: Math.round(sampleTerrainHeight(lx, lz, terrainFeatures, ARENA_RADIUS)),
+        rotY,
+      });
+    }
+  }
+
+  // Perimeter ring-road outer streetlights
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + 0.14;
+    const lx = Math.cos(a) * (rOuter + 24);
+    const lz = Math.sin(a) * (rOuter + 24);
+    poles.push({
+      id: `lamp-${poles.length + 1}`,
+      pos: [lx, lz],
+      radius: 8,
+      height: 118,
+      baseAlt: 0,
+      rotY: Math.atan2(-lz, -lx),
+    });
+  }
+
+  return poles;
+}
+
 export class BattleSimulation {
   status: "idle" | "running" | "paused" | "finished" = "idle";
   mapId: MapId = "random";
@@ -1321,6 +1595,7 @@ export class BattleSimulation {
   terrainFeatures: TerrainFeature[] = [];
   structures: ArenaStructure[] = [];
   trees: ArenaTree[] = [];
+  streetlights: ArenaStreetlight[] = [];
   ships: ShipState[] = [];
   projectiles: ProjectileState[] = [];
   grenades: GrenadeState[] = [];
@@ -1393,6 +1668,10 @@ export class BattleSimulation {
       this.terrainFeatures,
       this.structures,
       this.ships,
+    );
+    this.streetlights = createArenaStreetlights(
+      this.terrainFeatures,
+      this.structures,
     );
     this.projectiles = [];
     this.grenades = [];
@@ -1488,7 +1767,7 @@ export class BattleSimulation {
 
   private onUnitKilled(unit: ShipState, killer?: ShipState): void {
     unit.alive = false;
-    if (killer) killer.kills += 1;
+    if (killer && killer.team !== unit.team) killer.kills += 1;
     if (unit.role === "truck" && (unit.passengers?.length ?? 0) > 0) {
       this.ejectAllPassengers(unit, 35);
     }
@@ -1552,7 +1831,7 @@ export class BattleSimulation {
     });
 
     for (const target of this.ships) {
-      if (!target.alive || target.team === drone.team || target.mountedInId) continue;
+      if (!target.alive || target.id === drone.id || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - drone.pos[0],
         target.pos[1] - drone.pos[1],
@@ -1567,8 +1846,10 @@ export class BattleSimulation {
         const armorMult = target.role === "tank" ? 0.55 : 1.0;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
-        drone.damageDealt += dmg;
-        drone.shotsHit += 1;
+        if (target.team !== drone.team) {
+          drone.damageDealt += dmg;
+          drone.shotsHit += 1;
+        }
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
         if (target.hp <= 0) {
@@ -1592,7 +1873,7 @@ export class BattleSimulation {
 
     const owner = this.ships.find((s) => s.id === g.ownerId);
     for (const target of this.ships) {
-      if (!target.alive || target.team === g.team || target.mountedInId) continue;
+      if (!target.alive || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - g.pos[0],
         target.pos[1] - g.pos[1],
@@ -1608,7 +1889,7 @@ export class BattleSimulation {
         target.hp = Math.max(0, target.hp - dmg);
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
-        if (owner) {
+        if (owner && target.team !== g.team) {
           owner.damageDealt += dmg;
           owner.shotsHit += 1;
         }
@@ -1639,7 +1920,7 @@ export class BattleSimulation {
 
     const owner = this.ships.find((s) => s.id === p.ownerId);
     for (const target of this.ships) {
-      if (!target.alive || target.team === p.team || target.mountedInId) continue;
+      if (!target.alive || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - hitPos[0],
         target.pos[1] - hitPos[1],
@@ -1659,7 +1940,7 @@ export class BattleSimulation {
         target.hp = Math.max(0, target.hp - dmg);
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
-        if (owner) {
+        if (owner && target.team !== p.team) {
           owner.damageDealt += dmg;
           owner.shotsHit += 1;
         }
@@ -1812,6 +2093,20 @@ export class BattleSimulation {
         }
       }
 
+      // Smoothly slew tank turret & 120mm cannon independently toward its target aim direction!
+      if (isTank) {
+        const curTh = unit.turretHeading ?? unit.heading;
+        const tgtTh = unit.turretAim ?? unit.heading;
+        const curAng = Math.atan2(curTh[1], curTh[0]);
+        const tgtAng = Math.atan2(tgtTh[1], tgtTh[0]);
+        let dAng = tgtAng - curAng;
+        while (dAng > Math.PI) dAng -= Math.PI * 2;
+        while (dAng < -Math.PI) dAng += Math.PI * 2;
+        const maxTurretStep = 2.8 * dt;
+        const nextAng = curAng + Math.max(-maxTurretStep, Math.min(maxTurretStep, dAng));
+        unit.turretHeading = [Math.cos(nextAng), Math.sin(nextAng)];
+      }
+
       if (isTruck) {
         // Real Ackermann / bicycle-model wheeled kinematics: trucks CANNOT rotate in place!
         const hAng = Math.atan2(unit.heading[1], unit.heading[0]);
@@ -1918,14 +2213,23 @@ export class BattleSimulation {
         const baseAlt = st.baseAlt ?? 0;
         if (st.kind === "building") {
           if (isVehicle) {
-            // Tanks & trucks cannot enter buildings; hard impacts recoil and damage the vehicle!
+            // Tanks & trucks use exact 2D OBB footprints (including tank cannon muzzle!) so nothing clips inside buildings!
             const preVx = unit.vel[0];
             const preVy = unit.vel[1];
             const bounce = isTank ? 0.28 : 0.42;
-            const hit = resolveCircleRect2DCollision(
-              unit.pos,
+            const vHalfLen = isTank ? TANK_HALF_LEN : TRUCK_HALF_LEN;
+            const vHalfW = isTank ? TANK_HALF_W : TRUCK_HALF_W;
+            const fwdOff = isTank ? TANK_FWD_OFFSET : 0;
+            const obbPos: Vec2 = [
+              unit.pos[0] + unit.heading[0] * fwdOff,
+              unit.pos[1] + unit.heading[1] * fwdOff,
+            ];
+            const hit = resolveObbRect2DCollision(
+              obbPos,
               unit.vel,
-              unit.radius,
+              unit.heading,
+              vHalfLen,
+              vHalfW,
               {
                 cx: st.pos[0],
                 cy: st.pos[1],
@@ -1935,6 +2239,8 @@ export class BattleSimulation {
               bounce,
             );
             if (hit) {
+              unit.pos[0] = obbPos[0] - unit.heading[0] * fwdOff;
+              unit.pos[1] = obbPos[1] - unit.heading[1] * fwdOff;
               const dv = Math.hypot(unit.vel[0] - preVx, unit.vel[1] - preVy);
               const impactSpd = dv / (1 + bounce);
               this.applyVehicleImpact(unit, impactSpd, unit.pos);
@@ -1973,18 +2279,45 @@ export class BattleSimulation {
           const preVx = unit.vel[0];
           const preVy = unit.vel[1];
           const bounce = isVehicle ? (isTank ? 0.28 : 0.42) : 0;
-          const hit = resolveCircleRect2DCollision(
-            unit.pos,
-            unit.vel,
-            unit.radius,
-            {
-              cx: st.pos[0],
-              cy: st.pos[1],
-              w: st.w,
-              h: st.h,
-            },
-            bounce,
-          );
+          let hit = false;
+          if (isVehicle) {
+            const fwdOff = isTank ? TANK_FWD_OFFSET : 0;
+            const obbPos: Vec2 = [
+              unit.pos[0] + unit.heading[0] * fwdOff,
+              unit.pos[1] + unit.heading[1] * fwdOff,
+            ];
+            hit = resolveObbRect2DCollision(
+              obbPos,
+              unit.vel,
+              unit.heading,
+              isTank ? TANK_HALF_LEN : TRUCK_HALF_LEN,
+              isTank ? TANK_HALF_W : TRUCK_HALF_W,
+              {
+                cx: st.pos[0],
+                cy: st.pos[1],
+                w: st.w,
+                h: st.h,
+              },
+              bounce,
+            );
+            if (hit) {
+              unit.pos[0] = obbPos[0] - unit.heading[0] * fwdOff;
+              unit.pos[1] = obbPos[1] - unit.heading[1] * fwdOff;
+            }
+          } else {
+            hit = resolveCircleRect2DCollision(
+              unit.pos,
+              unit.vel,
+              unit.radius,
+              {
+                cx: st.pos[0],
+                cy: st.pos[1],
+                w: st.w,
+                h: st.h,
+              },
+              bounce,
+            );
+          }
           if (hit && isVehicle) {
             const dv = Math.hypot(unit.vel[0] - preVx, unit.vel[1] - preVy);
             this.applyVehicleImpact(unit, dv / (1 + bounce), unit.pos);
@@ -1992,40 +2325,70 @@ export class BattleSimulation {
         }
       }
 
-      // Solid collision with tree trunks so trucks, tanks & soldiers never drive through trees!
+      // Solid collision with tree trunks & streetlight poles so trucks, tanks & soldiers never pass through them!
       if (!isDrone) {
-        for (const tree of this.trees) {
-          const minDist = unit.radius + tree.radius;
-          const dx = unit.pos[0] - tree.pos[0];
-          const dy = unit.pos[1] - tree.pos[1];
-          const distSq = dx * dx + dy * dy;
-          if (distSq >= minDist * minDist) continue;
-          const dist = distSq > 1e-5 ? Math.sqrt(distSq) : 1;
-          const nx = distSq > 1e-5 ? dx / dist : 1;
-          const ny = distSq > 1e-5 ? dy / dist : 0;
-          const overlap = minDist - dist;
-          unit.pos[0] += nx * overlap;
-          unit.pos[1] += ny * overlap;
-          const vn = unit.vel[0] * nx + unit.vel[1] * ny;
-          if (vn < 0) {
-            const bounce = isVehicle ? (isTank ? 0.28 : 0.42) : 0;
-            unit.vel[0] -= (1 + bounce) * vn * nx;
-            unit.vel[1] -= (1 + bounce) * vn * ny;
+        const vHalfLen = isTank ? TANK_HALF_LEN : TRUCK_HALF_LEN;
+        const vHalfW = isTank ? TANK_HALF_W : TRUCK_HALF_W;
+        const fwdOff = isTank ? TANK_FWD_OFFSET : 0;
+        const checkSolidCylinders = (
+          items: ReadonlyArray<{ pos: Vec2; radius: number }>,
+          dmgMult: number,
+        ) => {
+          for (const obj of items) {
             if (isVehicle) {
-              this.applyVehicleImpact(unit, -vn, tree.pos, 0.85);
+              const bounce = isTank ? 0.28 : 0.42;
+              const obbPos: Vec2 = [
+                unit.pos[0] + unit.heading[0] * fwdOff,
+                unit.pos[1] + unit.heading[1] * fwdOff,
+              ];
+              const res = resolveObbCircle2DCollision(
+                obbPos,
+                unit.vel,
+                unit.heading,
+                vHalfLen,
+                vHalfW,
+                obj.pos[0],
+                obj.pos[1],
+                obj.radius,
+                bounce,
+              );
+              if (!res.hit) continue;
+              unit.pos[0] = obbPos[0] - unit.heading[0] * fwdOff;
+              unit.pos[1] = obbPos[1] - unit.heading[1] * fwdOff;
+              if (res.impactSpeed > 0) {
+                this.applyVehicleImpact(unit, res.impactSpeed, obj.pos, dmgMult);
+              }
+              if (!unit.mountMode && vecLen(unit.thrust) > 0.2 && vecLen(unit.vel) < 45) {
+                const tangA: Vec2 = [-res.ny, res.nx];
+                const tangB: Vec2 = [res.ny, -res.nx];
+                const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
+                const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
+                const slide = dotA >= dotB ? tangA : tangB;
+                unit.vel[0] += slide[0] * maxAccel * 0.45 * dt;
+                unit.vel[1] += slide[1] * maxAccel * 0.45 * dt;
+              }
+            } else {
+              const minDist = unit.radius + obj.radius;
+              const dx = unit.pos[0] - obj.pos[0];
+              const dy = unit.pos[1] - obj.pos[1];
+              const distSq = dx * dx + dy * dy;
+              if (distSq >= minDist * minDist) continue;
+              const dist = distSq > 1e-5 ? Math.sqrt(distSq) : 1;
+              const nx = distSq > 1e-5 ? dx / dist : 1;
+              const ny = distSq > 1e-5 ? dy / dist : 0;
+              const overlap = minDist - dist;
+              unit.pos[0] += nx * overlap;
+              unit.pos[1] += ny * overlap;
+              const vn = unit.vel[0] * nx + unit.vel[1] * ny;
+              if (vn < 0) {
+                unit.vel[0] -= vn * nx;
+                unit.vel[1] -= vn * ny;
+              }
             }
           }
-          // Gentle tangential slide for vehicles so they glide around tree trunks
-          if (isVehicle && !unit.mountMode && vecLen(unit.thrust) > 0.2 && vecLen(unit.vel) < 45) {
-            const tangA: Vec2 = [-ny, nx];
-            const tangB: Vec2 = [ny, -nx];
-            const dotA = tangA[0] * unit.thrust[0] + tangA[1] * unit.thrust[1];
-            const dotB = tangB[0] * unit.thrust[0] + tangB[1] * unit.thrust[1];
-            const slide = dotA >= dotB ? tangA : tangB;
-            unit.vel[0] += slide[0] * maxAccel * 0.45 * dt;
-            unit.vel[1] += slide[1] * maxAccel * 0.45 * dt;
-          }
-        }
+        };
+        checkSolidCylinders(this.trees, 0.85);
+        checkSolidCylinders(this.streetlights, 0.75);
       }
 
       // Track current building & smoothly follow ground terrain or building floor elevation
@@ -2110,7 +2473,7 @@ export class BattleSimulation {
       }
     }
 
-    // 1b. Vehicle crush: moving tanks & trucks driving over enemy soldiers crush them!
+    // 1b. Vehicle crush: moving tanks & trucks driving over any unmounted soldier (enemy OR friendly!) crush them!
     for (const vehicle of this.ships) {
       if (
         !vehicle.alive ||
@@ -2123,7 +2486,6 @@ export class BattleSimulation {
         if (
           !victim.alive ||
           victim.role !== "combatant" ||
-          victim.team === vehicle.team ||
           victim.mountedInId
         ) {
           continue;
@@ -2136,7 +2498,9 @@ export class BattleSimulation {
         if (d <= vehicle.radius + victim.radius - 4) {
           const prevHp = victim.hp;
           victim.hp = 0;
-          vehicle.damageDealt += prevHp;
+          if (victim.team !== vehicle.team) {
+            vehicle.damageDealt += prevHp;
+          }
           this.lastActionSec = this.elapsed;
           this.lastDamageSec = this.elapsed;
           this.onUnitKilled(victim, vehicle);
@@ -2166,41 +2530,62 @@ export class BattleSimulation {
         const aAir = a.role === "drone";
         const bAir = b.role === "drone";
         if (aAir !== bAir) continue;
-        // Let moving tanks/trucks drive straight over enemy combatants to crush them instead of pushing them aside
+        // Let moving tanks/trucks drive straight over any unmounted soldier (enemy or friendly) to crush them
         if (
-          a.team !== b.team &&
-          (((a.role === "tank" || a.role === "truck") &&
+          ((a.role === "tank" || a.role === "truck") &&
             b.role === "combatant" &&
             vecLen(a.vel) >= VEHICLE_CRUSH_MIN_SPEED) ||
-            ((b.role === "tank" || b.role === "truck") &&
-              a.role === "combatant" &&
-              vecLen(b.vel) >= VEHICLE_CRUSH_MIN_SPEED))
+          ((b.role === "tank" || b.role === "truck") &&
+            a.role === "combatant" &&
+            vecLen(b.vel) >= VEHICLE_CRUSH_MIN_SPEED)
         ) {
           continue;
         }
         const vertTol = aAir ? 24 : 34;
         if (Math.abs(a.altitude - b.altitude) >= vertTol) continue;
 
-        const minDist = a.radius + b.radius + 2;
-        let dx = b.pos[0] - a.pos[0];
-        let dy = b.pos[1] - a.pos[1];
-        let distSq = dx * dx + dy * dy;
-        if (distSq >= minDist * minDist) continue;
-
+        const aVeh = a.role === "tank" || a.role === "truck";
+        const bVeh = b.role === "tank" || b.role === "truck";
         let nx = 1;
         let ny = 0;
-        let dist = 0;
-        if (distSq > 1e-5) {
-          dist = Math.sqrt(distSq);
-          nx = dx / dist;
-          ny = dy / dist;
+        let overlap = 0;
+
+        if (aVeh && bVeh) {
+          // Exact 2D OBB-vs-OBB separation for vehicle-to-vehicle collisions
+          const obbRes = testObbObb2D(
+            a.pos,
+            a.heading,
+            a.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN,
+            a.role === "tank" ? TANK_HALF_W : TRUCK_HALF_W,
+            b.pos,
+            b.heading,
+            b.role === "tank" ? TANK_HALF_LEN : TRUCK_HALF_LEN,
+            b.role === "tank" ? TANK_HALF_W : TRUCK_HALF_W,
+          );
+          if (!obbRes.hit) continue;
+          nx = obbRes.nx;
+          ny = obbRes.ny;
+          overlap = obbRes.overlap;
         } else {
-          const fallbackAng = (a.index * 1.7 + b.index * 2.3) % (Math.PI * 2);
-          nx = Math.cos(fallbackAng);
-          ny = Math.sin(fallbackAng);
+          const minDist = a.radius + b.radius + 2;
+          const dx = b.pos[0] - a.pos[0];
+          const dy = b.pos[1] - a.pos[1];
+          const distSq = dx * dx + dy * dy;
+          if (distSq >= minDist * minDist) continue;
+
+          let dist = 0;
+          if (distSq > 1e-5) {
+            dist = Math.sqrt(distSq);
+            nx = dx / dist;
+            ny = dy / dist;
+          } else {
+            const fallbackAng = (a.index * 1.7 + b.index * 2.3) % (Math.PI * 2);
+            nx = Math.cos(fallbackAng);
+            ny = Math.sin(fallbackAng);
+          }
+          overlap = minDist - dist;
         }
 
-        const overlap = minDist - dist;
         const invMa = 1 / getUnitMass(a);
         const invMb = 1 / getUnitMass(b);
         const invSum = invMa + invMb;
@@ -2213,8 +2598,6 @@ export class BattleSimulation {
         b.pos[1] += ny * pushB;
 
         // Vehicle-vs-vehicle collision recoil & ramming damage!
-        const aVeh = a.role === "tank" || a.role === "truck";
-        const bVeh = b.role === "tank" || b.role === "truck";
         if (aVeh && bVeh) {
           const rvx = b.vel[0] - a.vel[0];
           const rvy = b.vel[1] - a.vel[1];
@@ -2305,7 +2688,7 @@ export class BattleSimulation {
 
       let hit = false;
       for (const unit of this.ships) {
-        if (!unit.alive || unit.team === p.team || unit.mountedInId) continue;
+        if (!unit.alive || unit.id === p.ownerId || unit.mountedInId) continue;
         const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
         const unitCenterAlt =
           unit.role === "drone"
@@ -2335,7 +2718,7 @@ export class BattleSimulation {
             this.lastActionSec = this.elapsed;
             this.lastDamageSec = this.elapsed;
             const owner = this.ships.find((s) => s.id === p.ownerId);
-            if (owner) {
+            if (owner && unit.team !== p.team) {
               owner.shotsHit += 1;
               owner.damageDealt += dmg;
             }
@@ -2690,7 +3073,7 @@ export class BattleSimulation {
             }))
             .filter((st) => st.dist <= SENSOR_RANGE);
 
-          // Expose nearby trees as obstacles so vehicle & infantry brains steer cleanly around them
+          // Expose nearby trees & streetlights as obstacles so vehicle & infantry brains steer cleanly around them
           for (const tree of this.trees) {
             if (isDrone && tree.baseAlt + tree.height < unit.altitude - 6) continue;
             const d = Math.max(0, Math.hypot(unit.pos[0] - tree.pos[0], unit.pos[1] - tree.pos[1]) - tree.radius);
@@ -2707,6 +3090,27 @@ export class BattleSimulation {
               radius: tree.radius,
               floors: 1,
               floorHeight: tree.height,
+              doors: [],
+              stairs: [],
+              dist: d,
+            });
+          }
+          for (const pole of this.streetlights) {
+            if (isDrone && pole.baseAlt + pole.height < unit.altitude - 6) continue;
+            const d = Math.max(0, Math.hypot(unit.pos[0] - pole.pos[0], unit.pos[1] - pole.pos[1]) - pole.radius);
+            if (d > SENSOR_RANGE) continue;
+            sensedStructures.push({
+              id: pole.id,
+              name: "Streetlight",
+              kind: "crate" as ArenaStructure["kind"],
+              pos: [pole.pos[0], pole.pos[1]],
+              w: pole.radius * 2,
+              h: pole.radius * 2,
+              height: pole.height,
+              baseAlt: pole.baseAlt,
+              radius: pole.radius,
+              floors: 1,
+              floorHeight: pole.height,
               doors: [],
               stairs: [],
               dist: d,
@@ -3107,6 +3511,15 @@ export class BattleSimulation {
             }
           }
 
+          // Tanks always track their requested fire.aim with their turret even while reloading/cooling down
+          if (isTank && cmd.fire && typeof cmd.fire === "object" && cmd.fire !== null) {
+            const fireObj = cmd.fire as Record<string, unknown>;
+            const customAim = sanitizeVec2(fireObj.aim);
+            if (customAim && vecLen(customAim) > 0.001) {
+              unit.turretAim = vecNorm(customAim);
+            }
+          }
+
           // Combatants (unmounted only) fire rifles; Tanks fire 120mm HE/AP shells; Trucks are unarmed transports
           if (
             ((isCombatant && !unit.mountedInId) || isTank) &&
@@ -3116,7 +3529,7 @@ export class BattleSimulation {
             unit.cooldown <= 0 &&
             unit.energy >= FIRE_ENERGY_COST
           ) {
-            let aimDir: Vec2 = unit.heading;
+            let aimDir: Vec2 = isTank ? (unit.turretHeading ?? unit.heading) : unit.heading;
             let aimTargetAlt: number | null = null;
             if (typeof cmd.fire === "object" && cmd.fire !== null) {
               const fireObj = cmd.fire as Record<string, unknown>;
@@ -3132,6 +3545,20 @@ export class BattleSimulation {
               }
             }
 
+            // Tank firing must turn the cannon onto the target before launching the 120mm shell!
+            let tankCannonAligned = true;
+            if (isTank) {
+              unit.turretAim = aimDir;
+              const th = unit.turretHeading ?? unit.heading;
+              const dotAlign = th[0] * aimDir[0] + th[1] * aimDir[1];
+              if (dotAlign < Math.cos(0.24)) {
+                tankCannonAligned = false;
+              } else {
+                aimDir = th;
+              }
+            }
+
+            if (tankCannonAligned) {
             const projSpeed = isTank ? TANK_SHELL_SPEED : BULLET_SPEED;
 
             // Compute accurate 3D vertical pitch using true horizontal distance to the aligned target
@@ -3203,7 +3630,9 @@ export class BattleSimulation {
             unit.energy -= FIRE_ENERGY_COST;
             unit.cooldown = isTank ? TANK_FIRE_COOLDOWN : FIRE_COOLDOWN;
             unit.shotsFired += 1;
-            unit.heading = aimDir;
+            if (!isTank) {
+              unit.heading = aimDir;
+            }
             this.lastActionSec = this.elapsed;
 
             const muzzleX = unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 28 : 8));
@@ -3241,6 +3670,7 @@ export class BattleSimulation {
               age: 0,
               maxAge: isTank ? TANK_SHELL_MAX_AGE : BULLET_MAX_AGE,
             });
+            }
           }
 
           // Squad radio transmissions (both combatants and scout drones can transmit!)
@@ -3367,6 +3797,7 @@ export class BattleSimulation {
       terrainFeatures: this.terrainFeatures,
       structures: this.structures,
       trees: this.trees,
+      streetlights: this.streetlights,
       ships: this.ships,
       projectiles: this.projectiles,
       grenades: this.grenades,

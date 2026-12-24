@@ -238,6 +238,7 @@ export function App() {
   const [mobileView, setMobileView] = useState<"game" | "chat">("game");
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const fpsBadgeRef = useRef<HTMLSpanElement>(null);
 
   const navigateTo = useCallback((next: "arena" | "about") => {
     setPage(next);
@@ -1538,12 +1539,16 @@ export function App() {
                 onFrameUiSync={handleFrameUiSync}
                 speedMultiplier={speedMultiplier}
                 fpvMode={fpvMode}
+                fpsRef={fpsBadgeRef}
               />
 
               <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
                 <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 text-[11px] font-mono-code text-neutral-200">
                   {score.blue}–{score.red}
                   {score.draws > 0 ? ` (${score.draws}D)` : ""}
+                </div>
+                <div className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 text-[11px] font-mono-code text-emerald-400">
+                  <span ref={fpsBadgeRef}>-- FPS</span>
                 </div>
                 {!fpvMode && (
                   <>

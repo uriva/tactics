@@ -50,6 +50,15 @@ export interface ArenaTree {
   readonly scale: number;
 }
 
+export interface ArenaStreetlight {
+  readonly id: string;
+  readonly pos: Vec2;
+  readonly radius: number;
+  readonly height: number;
+  readonly baseAlt: number;
+  readonly rotY: number;
+}
+
 export interface ArenaStructure {
   readonly id: string;
   readonly name: string;
@@ -122,6 +131,8 @@ export interface ShipState {
   shotsHit: number;
   grenadesThrown: number;
   transmissionsSent: number;
+  turretHeading?: Vec2; // tanks only: independent world-space turret & 120mm cannon heading
+  turretAim?: Vec2; // tanks only: target aim vector the turret is slewing toward
 }
 
 export interface ProjectileState {
@@ -217,6 +228,7 @@ export interface BattleSnapshot {
   terrainFeatures: TerrainFeature[];
   structures: ArenaStructure[];
   trees: ArenaTree[];
+  streetlights: ArenaStreetlight[];
   ships: ShipState[];
   projectiles: ProjectileState[];
   grenades: GrenadeState[];

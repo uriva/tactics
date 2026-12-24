@@ -561,14 +561,15 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(rider.mountedInId).toBeNull();
     expect(truck.passengers?.length ?? 0).toBe(0);
 
-    // High-speed vehicle collision into a wall causes recoil & HP damage
+    // High-speed vehicle collision into a wall causes OBB nose-flush stop, recoil & HP damage
     const hpBeforeCrash = truck.hp;
+    const wallX = truck.pos[0] + 92;
     simM.structures = [
       {
         id: "crash-wall",
         name: "Crash Wall",
         kind: "wall",
-        pos: [truck.pos[0] + 55, truck.pos[1]],
+        pos: [wallX, truck.pos[1]],
         w: 40,
         h: 200,
         height: 40,
@@ -581,5 +582,38 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     simM.stepFrame(0.025, false);
     expect(truck.hp).toBeLessThan(hpBeforeCrash);
     expect(truck.vel[0]).toBeLessThan(0); // recoiled backward off the wall!
+    expect(truck.pos[0]).toBeLessThanOrEqual(wallX - 20 - 79.5); // front bumper flush, never inside wall!
+
+    // Friendly vehicle crush: fast-moving friendly truck squashes an unmounted teammate
+    simM.structures = [];
+    const friendlyVictim = simM.ships.find((s) => s.id === "blue-c3")!;
+    truck.vel = [220, 0];
+    truck.heading = [1, 0];
+    friendlyVictim.pos = [truck.pos[0] + 18, truck.pos[1]];
+    friendlyVictim.altitude = simM.getGroundHeight(friendlyVictim.pos[0], friendlyVictim.pos[1]);
+    simM.stepFrame(0.025, false);
+    expect(friendlyVictim.alive).toBe(false);
+
+    // Friendly fire: a blue bullet hitting a blue teammate damages them
+    const shooter = simM.ships.find((s) => s.id === "blue-c4")!;
+    const friendlyTarget = simM.ships.find((s) => s.id === "blue-c5")!;
+    friendlyTarget.pos = [shooter.pos[0] + 45, shooter.pos[1]];
+    friendlyTarget.altitude = simM.getGroundHeight(friendlyTarget.pos[0], friendlyTarget.pos[1]);
+    const ffHpBefore = friendlyTarget.hp;
+    simM.projectiles.push({
+      id: "ff-test-bullet",
+      team: "blue",
+      ownerId: shooter.id,
+      pos: [shooter.pos[0] + 30, shooter.pos[1]],
+      vel: [1200, 0],
+      altitude: friendlyTarget.altitude + 18,
+      vz: 0,
+      age: 0,
+      maxAge: 1,
+      kind: "bullet",
+      damage: 25,
+    });
+    simM.stepFrame(0.025, false);
+    expect(friendlyTarget.hp).toBeLessThan(ffHpBefore);
   });
 });
