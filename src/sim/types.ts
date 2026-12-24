@@ -95,6 +95,8 @@ export interface ShipState {
   cooldown: number;
   alive: boolean;
   detonated?: boolean;
+  mountedInId?: string | null;
+  passengers?: string[];
   radius: number;
   memory: Record<string, unknown>;
   trail: Vec2[];

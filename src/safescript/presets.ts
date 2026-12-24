@@ -141,13 +141,21 @@ step = (state) => {
     canFire = target != null && !target.occluded && target.role != "tank" && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && dAim < 1450
     wantReload = !me.reloading && me.ammo <= 12 && me.reserveAmmo > 0 && (target == null || target.occluded || dAim > 850)
 
+    // Brief boarding pause on early ticks if friendly flank infantry are running up to mount
+    boardingInf = state.tick < 22 && me.passengerCount < me.capacity
+      ? filter((a) => a.role == "combatant" && !a.mounted && a.dist < 280, allies)
+      : []
+    driveMove = boardingInf.length > 0 ? vecScale(moveVec, 0.25) : moveVec
+    wantUnload = me.passengerCount > 0 && ((target != null && dAim < 880) || me.hp < 120)
+
     txTruck = target != null && (state.tick % 9 == 0)
       ? { channel: target.role == "tank" ? "armor" : "contact", payload: { id: target.id, role: target.role, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
       : null
 
     return {
-      move: vecAdd(vecAdd(moveVec, tankAvoid), safety),
+      move: vecAdd(vecAdd(driveMove, tankAvoid), safety),
       fire: canFire ? { aim: aimDir, targetAltitude: tAlt + (target.role == "drone" ? 0 : 18) } : false,
+      unload: wantUnload,
       reload: wantReload,
       transmit: txTruck
     }
@@ -218,9 +226,30 @@ step = (state) => {
     }
   }
 
-  // ── 15 GROUND COMBATANTS (3 AT Rocket Specialists + 12 Riflemen): Armor Hunt + Crouch-Aim + Flanks ──
+  // ── 15 GROUND COMBATANTS (3 AT Rocket Specialists + 12 Riflemen): Truck Mounting + Armor Hunt + Crouch-Aim ──
   roleGroup = me.index % 3
   flankSide = roleGroup == 0 ? -1 : (roleGroup == 1 ? 1 : ((me.index % 2) == 0 ? -1 : 1))
+
+  // If mounted inside a fast transport truck, dismount when reaching combat range or if carrier is damaged
+  if me.mounted {
+    nearFoe = sortBy((e) => e.dist, enemies)[0] ?? null
+    carrier = find((a) => a.id == me.mountedInId, allies)
+    shouldDismount = (nearFoe != null && nearFoe.dist < 850) || (carrier != null && carrier.hp < 130)
+    return { dismount: shouldDismount }
+  }
+
+  // Board nearby friendly transport truck early when far from enemies for high-speed mechanized flanking
+  openTrucks = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.passengerCount < a.capacity && a.hp > 150 && a.dist < 420, allies))
+  rideTruck = (roleGroup != 2 && state.tick < 45 && enemies.length == 0) ? (openTrucks[0] ?? null) : null
+  if rideTruck != null {
+    if rideTruck.dist <= 118 {
+      return { mount: rideTruck.id }
+    }
+    return {
+      move: vecAdd(vecNorm(vecSub(rideTruck.pos, me.pos)), safety),
+      sprint: me.stamina > 30
+    }
+  }
 
   // Anti-Tank Rocket targeting (1 in 5 soldiers carries 3 AT rockets!)
   clearArmor = sortBy((e) => [e.role == "tank" ? 0 : 1, e.dist], filter((e) => (e.role == "tank" || e.role == "truck") && !e.occluded && e.dist < 1750, enemies))

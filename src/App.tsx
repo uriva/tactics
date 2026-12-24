@@ -1683,8 +1683,21 @@ export function App() {
                                 : `${selectedShip.ammo}/${selectedShip.reserveAmmo}`}
                           </span>
                         </div>
+                        {selectedShip.role === "truck" && (
+                          <div className="text-neutral-500">
+                            Crew:{" "}
+                            <span className="text-neutral-900 dark:text-neutral-100">
+                              {selectedShip.passengers?.length ?? 0}/5
+                            </span>
+                          </div>
+                        )}
                         {selectedShip.role === "combatant" && (
                           <>
+                            {selectedShip.mountedInId && (
+                              <div className="col-span-2 text-emerald-600 dark:text-emerald-400 font-semibold">
+                                Mounted in truck
+                              </div>
+                            )}
                             <div className="text-neutral-500">
                               Frags:{" "}
                               <span className="text-neutral-900 dark:text-neutral-100">

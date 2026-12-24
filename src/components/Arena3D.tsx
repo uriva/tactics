@@ -3228,6 +3228,8 @@ export function Arena3D({
         crouchBlend: number;
         deathProgress: number;
         wasAlive: boolean;
+        wreckSmokeAccum: number;
+        wreckFire: THREE.Sprite | null;
       }
     >();
 
@@ -3844,23 +3846,40 @@ export function Arena3D({
       group.userData.unitId = unit.id;
       scene.add(group);
 
-      // Subtle ground decal for fallen combatants (crimson)
+      // Ground decal: crimson for fallen infantry, charred dark oil/soot for destroyed drones, tanks & trucks
+      const isVehicleUnit = unit.role === "tank" || unit.role === "truck";
       const decalGeo = new THREE.CircleGeometry(
-        unit.role === "drone" ? 16 : 14,
+        unit.role === "drone" ? 16 : isVehicleUnit ? 26 : 14,
         14,
       );
       decalGeo.rotateX(-Math.PI / 2);
       const corpseDecal = new THREE.Mesh(
         decalGeo,
         new THREE.MeshBasicMaterial({
-          color: unit.role === "drone" ? 0x18181b : 0x5c1118,
+          color: unit.role === "combatant" ? 0x5c1118 : 0x161412,
           transparent: true,
-          opacity: unit.role === "drone" ? 0.55 : 0.65,
+          opacity: unit.role === "combatant" ? 0.65 : 0.72,
           depthWrite: false,
         }),
       );
       corpseDecal.visible = false;
       scene.add(corpseDecal);
+
+      // Flickering engine/turret fire sprite for burning tank & truck wrecks
+      let wreckFire: THREE.Sprite | null = null;
+      if (isVehicleUnit) {
+        const wfMat = new THREE.SpriteMaterial({
+          map: fireballSpriteTex,
+          color: 0xff8c2b,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        wreckFire = new THREE.Sprite(wfMat);
+        wreckFire.visible = false;
+        scene.add(wreckFire);
+      }
 
       // Selection halo
       const selGeo = new THREE.RingGeometry(22, 26, 28);
@@ -3929,6 +3948,8 @@ export function Arena3D({
         crouchBlend: 0,
         deathProgress: 0,
         wasAlive: unit.alive,
+        wreckSmokeAccum: 0,
+        wreckFire,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -4093,15 +4114,86 @@ export function Arena3D({
                 entry.corpseDecal.visible = false;
               }
             } else if (unit.role === "tank" || unit.role === "truck") {
-              // Destroyed armored vehicle rests tilted on terrain with dark scorch decal
-              entry.group.visible = true;
+              // Destroyed armored vehicle: cook-off shudder -> tilted charred wreck + dark oil/soot crater + rising fire & black smoke (NO blood!)
+              if (entry.wasAlive) {
+                entry.wasAlive = false;
+                entry.deathProgress = 0;
+                entry.wreckSmokeAccum = 0.25;
+              }
+              entry.deathProgress = Math.min(1, entry.deathProgress + dt / 0.55);
+              const dp = entry.deathProgress;
               const groundZ = sim.getGroundHeight(unit.pos[0], unit.pos[1]);
-              entry.group.position.set(unit.pos[0], groundZ + 0.5, unit.pos[1]);
               const vYaw = Math.atan2(-unit.heading[1], unit.heading[0]);
-              entry.group.rotation.set(0.12, vYaw, -0.09);
+
+              // Animated cook-off jolt then settle tilted onto blown tracks/tires
+              const jolt = dp < 0.45 ? Math.sin((dp / 0.45) * Math.PI) * 7.5 : 0;
+              const settleEase = 1 - (1 - dp) * (1 - dp);
+              entry.group.visible = true;
+              entry.group.position.set(
+                unit.pos[0],
+                groundZ - 2.5 * settleEase + jolt,
+                unit.pos[1],
+              );
+              entry.group.rotation.set(
+                0.15 * settleEase,
+                vYaw + 0.08 * settleEase,
+                -0.11 * settleEase,
+              );
+
+              // Dark charred oil/soot scorch stain underneath wreck
               entry.corpseDecal.visible = true;
-              entry.corpseDecal.scale.setScalar(unit.role === "tank" ? 4.2 : 3.2);
+              entry.corpseDecal.scale.setScalar(
+                (unit.role === "tank" ? 3.2 : 2.5) * (0.4 + 0.6 * settleEase),
+              );
               entry.corpseDecal.position.set(unit.pos[0], groundZ + 1.4, unit.pos[1]);
+
+              // Flickering fire glow on engine deck / turret
+              if (entry.wreckFire) {
+                entry.wreckFire.visible = true;
+                const flick = 0.78 + Math.sin(now * 0.018 + unit.index * 3.1) * 0.22;
+                const fireSc = (unit.role === "tank" ? 56 : 44) * flick;
+                entry.wreckFire.scale.set(fireSc, fireSc * 1.15, 1);
+                entry.wreckFire.position.set(
+                  unit.pos[0],
+                  groundZ + (unit.role === "tank" ? 42 : 38),
+                  unit.pos[1],
+                );
+                entry.wreckFire.material.opacity = 0.55 + flick * 0.35;
+              }
+
+              // Continuous billowing black smoke column rising from burning wreck
+              entry.wreckSmokeAccum += dt;
+              if (entry.wreckSmokeAccum >= 0.32 && envParticles.length < 130) {
+                entry.wreckSmokeAccum = 0;
+                const sMat = new THREE.SpriteMaterial({
+                  map: smokeSpriteTex,
+                  color: 0x171513,
+                  transparent: true,
+                  opacity: 0.62,
+                  depthWrite: false,
+                });
+                const sp = new THREE.Sprite(sMat);
+                const sc = (unit.role === "tank" ? 44 : 34) + Math.random() * 18;
+                sp.scale.set(sc, sc, 1);
+                sp.position.set(
+                  unit.pos[0] + (Math.random() - 0.5) * 20,
+                  groundZ + 38,
+                  unit.pos[1] + (Math.random() - 0.5) * 20,
+                );
+                debrisGroup.add(sp);
+                envParticles.push({
+                  mesh: sp,
+                  vx: 14 + (Math.random() - 0.5) * 16,
+                  vy: 48 + Math.random() * 28,
+                  vz: (Math.random() - 0.5) * 16,
+                  age: 0,
+                  maxAge: 2.2 + Math.random() * 1.0,
+                  kind: "smoke",
+                  baseScale: sc,
+                  spinX: 0,
+                  spinZ: 0,
+                });
+              }
             } else if (unit.detonated) {
               // Suicide drone detonated its warhead — vaporized, no corpse left behind
               entry.group.visible = false;
@@ -4135,6 +4227,19 @@ export function Arena3D({
 
           entry.wasAlive = true;
           entry.deathProgress = 0;
+          if (entry.wreckFire) entry.wreckFire.visible = false;
+
+          // Mounted infantry are tucked safely inside their friendly truck (hidden until dismount)
+          if (unit.mountedInId) {
+            entry.group.visible = false;
+            entry.selectRing.visible = false;
+            entry.hpBarBg.visible = false;
+            entry.hpBarFill.visible = false;
+            entry.reloadBar.visible = false;
+            entry.corpseDecal.visible = false;
+            continue;
+          }
+
           entry.group.visible = true;
           if (entry.xrayGroup && frameCount % 4 === 0) {
             const cam2d: [number, number] = [camera.position.x, camera.position.z];

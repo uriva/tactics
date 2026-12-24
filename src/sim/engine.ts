@@ -76,8 +76,8 @@ export const GRENADES_PER_COMBATANT = 2;
 export const ROCKETS_PER_AT_SOLDIER = 3;
 const ROCKET_COOLDOWN = 2.8;
 const ROCKET_SPEED = 780;
-const ROCKET_DAMAGE = 240;
-const ROCKET_BLAST_RADIUS = 110;
+const ROCKET_DAMAGE = 260;
+const ROCKET_BLAST_RADIUS = 115;
 const ROCKET_MAX_AGE = 3.8;
 const GRENADE_COOLDOWN = 2.0;
 const GRENADE_MAX_RANGE = 440;
@@ -86,25 +86,27 @@ const GRENADE_GRAVITY = 380;
 const GRENADE_BLAST_RADIUS = 115;
 const GRENADE_BLAST_DAMAGE = 68;
 
-// Main Battle Tank constants (1 per side — heavy armor + 120mm cannon)
+// Main Battle Tank constants (1 per side — heavy armor almost impervious to rifle fire + 120mm cannon)
 const TANK_MAX_SPEED = 112;
 const TANK_MAX_ACCEL = 225;
 const TANK_DRAG = 2.6;
 const TANK_RADIUS = 58;
-const TANK_MAX_HP = 650;
+const TANK_MAX_HP = 800;
 const TANK_AMMO = 24;
 const TANK_FIRE_COOLDOWN = 2.2;
-const TANK_SHELL_SPEED = 1350;
-const TANK_SHELL_DAMAGE = 145;
-const TANK_SHELL_BLAST_RADIUS = 120;
+const TANK_SHELL_SPEED = 1380;
+const TANK_SHELL_DAMAGE = 175;
+const TANK_SHELL_BLAST_RADIUS = 135;
 const TANK_SHELL_MAX_AGE = 3.8;
 
-// Military Gun-Truck constants (2 per side — fast wheeled flanker + roof MG)
-const TRUCK_MAX_SPEED = 220;
-const TRUCK_MAX_ACCEL = 350;
-const TRUCK_DRAG = 2.2;
+// Fast Military Transport / Gun-Truck constants (2 per side — fast wheeled transport + mounting + roof MG)
+const TRUCK_MAX_SPEED = 320;
+const TRUCK_MAX_ACCEL = 720;
+const TRUCK_DRAG = 1.9;
 const TRUCK_RADIUS = 44;
 const TRUCK_MAX_HP = 280;
+export const TRUCK_CAPACITY = 5;
+const TRUCK_MOUNT_RANGE = 125;
 const TRUCK_AMMO = 60;
 const TRUCK_RESERVE_AMMO = 120;
 const TRUCK_FIRE_COOLDOWN = 0.22;
@@ -1181,6 +1183,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     rocketCooldown: 0,
     cooldown: 0.25 + i * 0.1,
     alive: true,
+    passengers: [],
     radius: TRUCK_RADIUS,
     memory: {},
     trail: [pos],
@@ -1332,6 +1335,68 @@ export class BattleSimulation {
     );
   }
 
+  private dismountUnit(unit: ShipState, truck: ShipState, slotIdx = 0, crashDamage = 0): void {
+    unit.mountedInId = null;
+    if (truck.passengers) {
+      truck.passengers = truck.passengers.filter((id) => id !== unit.id);
+    }
+    const ang =
+      Math.atan2(truck.heading[1], truck.heading[0]) +
+      Math.PI * 0.5 * (slotIdx % 2 === 0 ? 1 : -1) +
+      slotIdx * 0.35;
+    const dist = truck.radius + unit.radius + 12;
+    unit.pos = [
+      truck.pos[0] + Math.cos(ang) * dist,
+      truck.pos[1] + Math.sin(ang) * dist,
+    ];
+    const r = vecLen(unit.pos);
+    const maxR = ARENA_RADIUS - unit.radius;
+    if (r > maxR) {
+      unit.pos[0] = (unit.pos[0] / r) * maxR;
+      unit.pos[1] = (unit.pos[1] / r) * maxR;
+    }
+    unit.vel = [truck.vel[0] * 0.35, truck.vel[1] * 0.35];
+    unit.altitude = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+    unit.floor = 0;
+    unit.buildingId = null;
+    if (crashDamage > 0 && unit.alive) {
+      unit.hp = Math.max(0, unit.hp - crashDamage);
+      if (unit.hp <= 0) unit.alive = false;
+    }
+  }
+
+  private ejectAllPassengers(truck: ShipState, crashDamage = 0): void {
+    const ids = [...(truck.passengers ?? [])];
+    ids.forEach((pid, idx) => {
+      const passenger = this.ships.find((s) => s.id === pid);
+      if (passenger && passenger.mountedInId === truck.id) {
+        this.dismountUnit(passenger, truck, idx, crashDamage);
+      }
+    });
+    truck.passengers = [];
+  }
+
+  private onUnitKilled(unit: ShipState, killer?: ShipState): void {
+    unit.alive = false;
+    if (killer) killer.kills += 1;
+    if (unit.role === "truck" && (unit.passengers?.length ?? 0) > 0) {
+      this.ejectAllPassengers(unit, 35);
+    }
+    if (unit.role === "tank" || unit.role === "truck") {
+      // Dramatic fiery vehicle kill detonation
+      this.explosions.push({
+        id: `vkill-${this.nextId++}`,
+        pos: [unit.pos[0], unit.pos[1]],
+        altitude: unit.altitude + 26,
+        team: unit.team,
+        age: 0,
+        maxAge: 0.95,
+        scale: unit.role === "tank" ? 130 : 95,
+        isBlast: true,
+      });
+    }
+  }
+
   private detonateDrone(drone: ShipState): void {
     if (!drone.alive || drone.role !== "drone") return;
     drone.alive = false;
@@ -1350,7 +1415,7 @@ export class BattleSimulation {
     });
 
     for (const target of this.ships) {
-      if (!target.alive || target.team === drone.team) continue;
+      if (!target.alive || target.team === drone.team || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - drone.pos[0],
         target.pos[1] - drone.pos[1],
@@ -1362,7 +1427,7 @@ export class BattleSimulation {
       if (d <= DRONE_BLAST_RADIUS) {
         if (this.isBlastBlocked(drone.pos, drone.altitude, target)) continue;
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
-        const armorMult = target.role === "tank" ? 0.65 : 1.0;
+        const armorMult = target.role === "tank" ? 0.55 : 1.0;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         drone.damageDealt += dmg;
@@ -1370,8 +1435,7 @@ export class BattleSimulation {
         this.lastActionSec = this.elapsed;
         this.lastDamageSec = this.elapsed;
         if (target.hp <= 0) {
-          target.alive = false;
-          drone.kills += 1;
+          this.onUnitKilled(target, drone);
         }
       }
     }
@@ -1391,7 +1455,7 @@ export class BattleSimulation {
 
     const owner = this.ships.find((s) => s.id === g.ownerId);
     for (const target of this.ships) {
-      if (!target.alive || target.team === g.team) continue;
+      if (!target.alive || target.team === g.team || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - g.pos[0],
         target.pos[1] - g.pos[1],
@@ -1402,7 +1466,7 @@ export class BattleSimulation {
         if (this.isBlastBlocked(g.pos, g.altitude + 6, target)) continue;
         const falloff = 1 - (d3d / GRENADE_BLAST_RADIUS) * 0.6;
         const armorMult =
-          target.role === "tank" ? 0.35 : target.role === "truck" ? 0.65 : 1.0;
+          target.role === "tank" ? 0.15 : target.role === "truck" ? 0.6 : 1.0;
         const dmg = Math.round(GRENADE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         this.lastActionSec = this.elapsed;
@@ -1412,8 +1476,7 @@ export class BattleSimulation {
           owner.shotsHit += 1;
         }
         if (target.hp <= 0) {
-          target.alive = false;
-          if (owner) owner.kills += 1;
+          this.onUnitKilled(target, owner);
         }
       }
     }
@@ -1439,7 +1502,7 @@ export class BattleSimulation {
 
     const owner = this.ships.find((s) => s.id === p.ownerId);
     for (const target of this.ships) {
-      if (!target.alive || target.team === p.team) continue;
+      if (!target.alive || target.team === p.team || target.mountedInId) continue;
       const d2d = Math.hypot(
         target.pos[0] - hitPos[0],
         target.pos[1] - hitPos[1],
@@ -1464,8 +1527,7 @@ export class BattleSimulation {
           owner.shotsHit += 1;
         }
         if (target.hp <= 0) {
-          target.alive = false;
-          if (owner) owner.kills += 1;
+          this.onUnitKilled(target, owner);
         }
       }
     }
@@ -1507,6 +1569,25 @@ export class BattleSimulation {
           }
         }
         continue;
+      }
+
+      // Mounted infantry ride inside their friendly transport truck
+      if (unit.mountedInId) {
+        const carrier = this.ships.find((s) => s.id === unit.mountedInId);
+        if (!carrier || !carrier.alive) {
+          unit.mountedInId = null;
+        } else {
+          unit.pos = [carrier.pos[0], carrier.pos[1]];
+          unit.vel = [carrier.vel[0], carrier.vel[1]];
+          unit.altitude = carrier.altitude + 22;
+          unit.heading = [carrier.heading[0], carrier.heading[1]];
+          unit.cooldown = Math.max(0, unit.cooldown - dt);
+          unit.grenadeCooldown = Math.max(0, unit.grenadeCooldown - dt);
+          unit.rocketCooldown = Math.max(0, unit.rocketCooldown - dt);
+          unit.stamina = Math.min(unit.maxStamina, unit.stamina + STAMINA_REGEN_RATE * 1.5 * dt);
+          unit.energy = Math.min(unit.maxEnergy, unit.energy + ENERGY_REGEN * dt);
+          continue;
+        }
       }
 
       const isDrone = unit.role === "drone";
@@ -1765,8 +1846,20 @@ export class BattleSimulation {
       }
     }
 
+    // 1a. Keep mounted passengers strictly synced to their carrier's post-movement position
+    for (const unit of this.ships) {
+      if (!unit.alive || !unit.mountedInId) continue;
+      const carrier = this.ships.find((s) => s.id === unit.mountedInId);
+      if (carrier && carrier.alive) {
+        unit.pos = [carrier.pos[0], carrier.pos[1]];
+        unit.vel = [carrier.vel[0], carrier.vel[1]];
+        unit.altitude = carrier.altitude + 22;
+        unit.heading = [carrier.heading[0], carrier.heading[1]];
+      }
+    }
+
     // 1b. Unit-to-unit solid separation collision so characters & vehicles never stack on top of each other
-    const aliveForSep = this.ships.filter((s) => s.alive);
+    const aliveForSep = this.ships.filter((s) => s.alive && !s.mountedInId);
     const getUnitMass = (u: ShipState): number =>
       u.role === "tank" ? 12 : u.role === "truck" ? 5 : 1;
 
@@ -1881,7 +1974,7 @@ export class BattleSimulation {
 
       let hit = false;
       for (const unit of this.ships) {
-        if (!unit.alive || unit.team === p.team) continue;
+        if (!unit.alive || unit.team === p.team || unit.mountedInId) continue;
         const d = Math.hypot(unit.pos[0] - p.pos[0], unit.pos[1] - p.pos[1]);
         const unitCenterAlt =
           unit.role === "drone"
@@ -1903,8 +1996,9 @@ export class BattleSimulation {
             this.detonateExplosiveProjectile(p, p.pos, unitCenterAlt);
           } else {
             const rawDmg = p.damage ?? BULLET_DAMAGE;
+            // Heavy tank armor deflects regular small-arms fire (5% glancing damage); trucks take 45%
             const armorMult =
-              unit.role === "tank" ? 0.2 : unit.role === "truck" ? 0.45 : 1.0;
+              unit.role === "tank" ? 0.05 : unit.role === "truck" ? 0.45 : 1.0;
             const dmg = Math.max(1, Math.round(rawDmg * armorMult));
             unit.hp = Math.max(0, unit.hp - dmg);
             this.lastActionSec = this.elapsed;
@@ -1925,8 +2019,7 @@ export class BattleSimulation {
             });
 
             if (unit.hp <= 0) {
-              unit.alive = false;
-              if (owner) owner.kills += 1;
+              this.onUnitKilled(unit, owner);
             }
           }
           break;
@@ -2173,6 +2266,9 @@ export class BattleSimulation {
               hp: other.hp,
               dist,
               occluded,
+              mounted: Boolean(other.mountedInId),
+              passengerCount: other.passengers?.length ?? 0,
+              capacity: other.role === "truck" ? TRUCK_CAPACITY : 0,
             };
             if (other.team === unit.team) allies.push(entry);
             else enemies.push(entry);
@@ -2309,6 +2405,11 @@ export class BattleSimulation {
               rockets: unit.rockets,
               rocketCooldown: Math.round(unit.rocketCooldown * 100) / 100,
               hasRocketLauncher: unit.role === "combatant" && unit.index % 5 === 0,
+              mounted: Boolean(unit.mountedInId),
+              mountedInId: unit.mountedInId ?? null,
+              passengers: unit.passengers ?? [],
+              passengerCount: unit.passengers?.length ?? 0,
+              capacity: unit.role === "truck" ? TRUCK_CAPACITY : 0,
               cooldown: unit.cooldown,
               radius: unit.radius,
               arenaRadius: ARENA_RADIUS,
@@ -2336,6 +2437,56 @@ export class BattleSimulation {
             return;
           }
           const cmd = output as Record<string, unknown>;
+
+          // Truck mounting / dismounting / unloading
+          if (isTruck && cmd.unload === true && (unit.passengers?.length ?? 0) > 0) {
+            this.ejectAllPassengers(unit, 0);
+          }
+
+          if (isCombatant && unit.mountedInId) {
+            if (cmd.dismount === true) {
+              const carrier = this.ships.find((s) => s.id === unit.mountedInId);
+              if (carrier) {
+                this.dismountUnit(unit, carrier, unit.index % 5, 0);
+              } else {
+                unit.mountedInId = null;
+              }
+            }
+            if (unit.mountedInId) {
+              if (cmd.memory !== undefined) {
+                unit.memory = sanitizeMemory(cmd.memory);
+              }
+              return;
+            }
+          } else if (isCombatant && cmd.mount) {
+            const reqId = typeof cmd.mount === "string" ? cmd.mount : null;
+            const candidate = livingUnits
+              .filter(
+                (s) =>
+                  s.team === unit.team &&
+                  s.role === "truck" &&
+                  (!reqId || s.id === reqId) &&
+                  (s.passengers?.length ?? 0) < TRUCK_CAPACITY &&
+                  Math.hypot(s.pos[0] - unit.pos[0], s.pos[1] - unit.pos[1]) <=
+                    TRUCK_MOUNT_RANGE,
+              )
+              .sort(
+                (a, b) =>
+                  Math.hypot(a.pos[0] - unit.pos[0], a.pos[1] - unit.pos[1]) -
+                  Math.hypot(b.pos[0] - unit.pos[0], b.pos[1] - unit.pos[1]),
+              )[0];
+            if (candidate) {
+              unit.mountedInId = candidate.id;
+              if (!candidate.passengers) candidate.passengers = [];
+              if (!candidate.passengers.includes(unit.id)) {
+                candidate.passengers.push(unit.id);
+              }
+              unit.pos = [candidate.pos[0], candidate.pos[1]];
+              unit.vel = [candidate.vel[0], candidate.vel[1]];
+              unit.altitude = candidate.altitude + 22;
+              return;
+            }
+          }
 
           const rawMove = cmd.move ?? cmd.thrust;
           const moveVec = sanitizeVec2(rawMove);

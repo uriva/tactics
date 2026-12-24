@@ -501,5 +501,40 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(Math.hypot(c1.pos[0] - c2.pos[0], c1.pos[1] - c2.pos[1])).toBeGreaterThanOrEqual(
       c1.radius + c2.radius,
     );
+
+    // Fast truck mounting & dismounting + heavy tank small-arms armor resistance
+    const mountScript = `
+      step = (state) => {
+        me = state.self
+        if me.id == "blue-c2" {
+          if me.mounted { return { dismount: state.tick >= 4 } }
+          return { mount: "blue-v1" }
+        }
+        if me.id == "blue-v1" {
+          return { move: [1, 0] }
+        }
+        return { move: [0, 0] }
+      }
+    `;
+    const simM = new BattleSimulation(mountScript, mountScript);
+    simM.structures = [];
+    simM.start();
+    const rider = simM.ships.find((s) => s.id === "blue-c2")!;
+    const truck = simM.ships.find((s) => s.id === "blue-v1")!;
+    rider.pos = [truck.pos[0] + 60, truck.pos[1]];
+    await simM.runAiTick(); // tick 1: mount
+    expect(rider.mountedInId).toBe(truck.id);
+    expect(truck.passengers).toContain(rider.id);
+
+    // Drive fast for ~1.5s -> truck should exceed 250 u/s and carry rider along
+    for (let i = 0; i < 60; i++) simM.stepFrame(0.025, false);
+    expect(Math.hypot(truck.vel[0], truck.vel[1])).toBeGreaterThan(250);
+    expect(Math.hypot(rider.pos[0] - truck.pos[0], rider.pos[1] - truck.pos[1])).toBeLessThan(1);
+
+    // Tick 4: dismount cleanly beside truck
+    simM.tick = 3;
+    await simM.runAiTick();
+    expect(rider.mountedInId).toBeNull();
+    expect(truck.passengers?.length ?? 0).toBe(0);
   });
 });
