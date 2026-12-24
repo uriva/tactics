@@ -174,10 +174,15 @@ step = (state) => {
       : null
 
     nav = steerVehicle(me, moveVec, structures, wallPull, state.memory)
-    // Tank friendly-safety: brake/yield if an unmounted friendly soldier is directly in front of the tracks
-    tankAllies = filter((a) => a.role == "combatant" && !a.mounted && a.dist < 170, allies)
-    allyInFrontTank = find((a) => vecDot(vecNorm(vecSub(a.pos, me.pos)), me.heading) > 0.55, tankAllies)
-    tankMove = allyInFrontTank != null ? [0, 0] : nav.move
+    // Tank friendly-safety: wide 280u forward cone + lateral avoidance so 60-ton tanks NEVER squash teammates!
+    tankAllies = filter((a) => a.role == "combatant" && !a.mounted && a.dist < 300, allies)
+    tankAllyAvoid = reduce((acc, a) => {
+      away = vecNorm(vecSub(me.pos, a.pos))
+      w = mathClamp({ value: (300 - a.dist) / 140, min: 0.4, max: 2.6 })
+      return vecAdd(acc, vecScale(away, w))
+    }, [0, 0], tankAllies)
+    allyInFrontTank = find((a) => a.dist < 250 && vecDot(vecNorm(vecSub(a.pos, me.pos)), me.heading) > 0.35, tankAllies)
+    tankMove = allyInFrontTank != null ? [0, 0] : vecAdd(nav.move, tankAllyAvoid)
     return {
       move: tankMove,
       memory: nav.memory,
@@ -186,7 +191,7 @@ step = (state) => {
     }
   }
 
-  // ── 2 FAST TROOP TRANSPORT TRUCKS: Radio-Coordinated Safe Pickup -> Flank Drop-Off -> Anti-Friendly-Crush ──
+  // ── 2 FAST TROOP TRANSPORT TRUCKS: Radio-Coordinated Safe Pickup -> Flank Drop-Off -> Strict Anti-Friendly-Crush ──
   if me.role == "truck" {
     flankDir = (me.index % 2 == 0) ? -1 : 1
     mySpd = vecLen(me.vel)
@@ -204,17 +209,27 @@ step = (state) => {
     distToContact = contactPos != null ? vecLen(vecSub(contactPos, me.pos)) : 9999
 
     unmountedAllies = sortBy((a) => a.dist, filter((a) => a.role == "combatant" && !a.mounted, allies))
-    nearbyBoarders = filter((a) => a.dist < 320, unmountedAllies)
-    closeBoarders = filter((a) => a.dist < 130, unmountedAllies)
+    nearbyBoarders = filter((a) => a.dist < 340, unmountedAllies)
+    closeBoarders = filter((a) => a.dist < 145, unmountedAllies)
 
-    // Friendly collision avoidance: compute lateral dodge + emergency brake if a teammate is right in front!
-    closeFriendlies = filter((a) => a.dist < 220, unmountedAllies)
+    // Wide-range friendly collision avoidance (accounts for full braking distance + 82u truck nose!)
+    safeBrakeRange = mathClamp({ value: 160 + mySpd * 0.95, min: 160, max: 430 })
+    closeFriendlies = filter((a) => a.dist < 420, unmountedAllies)
     allyAvoid = reduce((acc, a) => {
+      toA = vecSub(a.pos, me.pos)
       away = vecNorm(vecSub(me.pos, a.pos))
-      w = mathClamp({ value: (220 - a.dist) / 140, min: 0.2, max: 1.8 })
-      return vecAdd(acc, vecScale(away, w))
+      // Lateral swerve perpendicular to heading + radial push away from teammate
+      latSign = (toA[0] * (-me.heading[1]) + toA[1] * me.heading[0]) >= 0 ? -1 : 1
+      swerve = [-me.heading[1] * latSign, me.heading[0] * latSign]
+      w = mathClamp({ value: (420 - a.dist) / 180, min: 0.35, max: 2.8 })
+      return vecAdd(acc, vecAdd(vecScale(away, w), vecScale(swerve, w * 1.15)))
     }, [0, 0], closeFriendlies)
-    allyDirectlyAhead = find((a) => a.dist < (mySpd > 110 ? 195 : 135) && vecDot(vecNorm(vecSub(a.pos, me.pos)), me.heading) > 0.45, closeFriendlies)
+    allyDirectlyAhead = find((a) => {
+      toA = vecSub(a.pos, me.pos)
+      fwd = vecDot(toA, me.heading)
+      lat = mathAbs(toA[0] * (-me.heading[1]) + toA[1] * me.heading[0])
+      return fwd > -15 && fwd < safeBrakeRange && lat < 115
+    }, closeFriendlies)
 
     wantMountMode = false
     wantUnload = false
@@ -223,12 +238,11 @@ step = (state) => {
     if me.passengerCount > 0 {
       // MISSION 2: Loaded with troops -> race to a flanking drop-off point, brake safely, and deploy!
       if me.passengerCount < 4 && state.tick < 36 && closeBoarders.length > 0 && distToContact > 1200 {
-        // Hold stationary in mountMode while final nearby squadmates hop aboard
         wantMountMode = true
         driveMove = [0, 0]
       } else if (nearestFoe != null && nearestFoe.dist < 780) || distToContact < 740 || me.hp < 125 {
-        // Brake to a safe speed BEFORE unloading so troops don't get run over!
-        if mySpd > 50 {
+        // Brake completely to < 30 u/s BEFORE unloading so troops NEVER get bumped on dismount!
+        if mySpd > 30 {
           wantMountMode = true
           driveMove = [0, 0]
         } else {
@@ -236,43 +250,39 @@ step = (state) => {
           driveMove = vecNorm(vecSub(me.pos, contactPos ?? [0, 0]))
         }
       } else {
-        // High-speed flanking insertion toward enemy flank
         dropTarget = contactPos != null
           ? vecAdd(contactPos, [forwardX * -520, flankDir * 680])
           : [forwardX * 1450, flankDir * 1400]
         driveMove = vecNorm(vecSub(dropTarget, me.pos))
       }
     } else if distToContact > 900 && (unmountedAllies.length > 0 || pickupCall != null) && (state.tick < 70 || (unmountedAllies[0] != null && unmountedAllies[0].dist < 750) || pickupCall != null) {
-      // MISSION 1: Empty & far from combat -> answer #pickup_req or shuttle friendly infantry forward safely!
+      // MISSION 1: Empty & far from combat -> stop early & BESIDE the squad so we never plow into boarders!
       pickupTarget = unmountedAllies[0] != null ? unmountedAllies[0].pos : pickupCall.payload.pos
       dPick = vecLen(vecSub(pickupTarget, me.pos))
-      // Start braking early (220u when moving fast) so we stop BESIDE the squad, never plowing through them!
-      brakeDist = mySpd > 120 ? 230 : 135
-      if dPick <= brakeDist || (nearbyBoarders.length >= 2 && dPick <= 165) {
+      brakeDist = mathClamp({ value: 165 + mySpd * 0.85, min: 165, max: 360 })
+      if dPick <= brakeDist || (nearbyBoarders.length >= 2 && dPick <= 210) {
         wantMountMode = true
         driveMove = [0, 0]
       } else {
-        // Aim slightly offset beside the squad so the truck pulls up alongside them
         toPick = vecNorm(vecSub(pickupTarget, me.pos))
-        pullUpSpot = vecAdd(pickupTarget, vecScale([-toPick[1], toPick[0]], flankDir * 65))
+        pullUpSpot = vecAdd(pickupTarget, vecScale([-toPick[1], toPick[0]], flankDir * 135))
         driveMove = vecNorm(vecSub(pullUpSpot, me.pos))
       }
-    } else if enemyInf[0] != null && enemyInf[0].dist < 1100 && (nearTank == null || nearTank.dist > 700) && allyDirectlyAhead == null {
-      // MISSION 3: Empty in combat -> charge exposed enemy infantry (only if no friendly is in the way!)
+    } else if enemyInf[0] != null && enemyInf[0].dist < 1100 && (nearTank == null || nearTank.dist > 700) && closeFriendlies.length == 0 {
+      // MISSION 3: Empty in combat -> charge exposed enemy infantry ONLY when completely clear of friendlies!
       prey = enemyInf[0]
       leadPt = vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 320, min: 0.05, max: 0.7 })))
       driveMove = vecNorm(vecSub(leadPt, me.pos))
     } else if contactPos != null {
-      // Recon & flank pressure while staying clear of enemy tank
-      flankGoal = vecAdd(contactPos, [forwardX * -350, flankDir * 850])
+      flankGoal = vecAdd(contactPos, [forwardX * -350, flankDir * 950])
       driveMove = vecNorm(vecSub(flankGoal, me.pos))
     } else {
-      // Sweep toward midfield flank to spot enemies
-      driveMove = vecNorm(vecSub([forwardX * 1350, flankDir * 1250], me.pos))
+      // Sweep wide along outer flank clear of friendly infantry spawn lanes
+      driveMove = vecNorm(vecSub([forwardX * 1350, flankDir * 1550], me.pos))
     }
 
-    // Emergency brake if a friendly soldier is directly ahead of our bumper!
-    if !wantMountMode && allyDirectlyAhead != null && mySpd > 35 {
+    // Strict emergency brake whenever ANY friendly soldier is inside our braking corridor!
+    if !wantMountMode && allyDirectlyAhead != null {
       wantMountMode = true
       driveMove = [0, 0]
     }
@@ -547,15 +557,20 @@ step = (state) => {
       }
     : null
 
-  // Radio-coordinated truck boarding + dodging moving friendly vehicles!
-  movingFriendlyVeh = sortBy((a) => a.dist, filter((a) => (a.role == "truck" || a.role == "tank") && a.dist < 240 && vecLen(a.vel) > 38, allies))[0] ?? null
+  // Radio-coordinated truck boarding + proactive sprinting dodge away from moving friendly vehicles!
+  movingFriendlyVeh = sortBy((a) => a.dist, filter((a) => (a.role == "truck" || a.role == "tank") && a.dist < 390 && vecLen(a.vel) > 28, allies))[0] ?? null
   vehDodge = [0, 0]
+  inVehDanger = false
   if movingFriendlyVeh != null {
     vDir = vecNorm(movingFriendlyVeh.vel)
     toMe = vecSub(me.pos, movingFriendlyVeh.pos)
-    // Sidestep perpendicular to the oncoming vehicle's path
-    sideSign = (toMe[0] * -vDir[1] + toMe[1] * vDir[0]) >= 0 ? 1 : -1
-    vehDodge = vecAdd(vecScale([-vDir[1] * sideSign, vDir[0] * sideSign], 2.2), vecScale(vecNorm(toMe), 1.0))
+    fwdDist = vecDot(toMe, vDir)
+    latDist = mathAbs(toMe[0] * (-vDir[1]) + toMe[1] * vDir[0])
+    if (fwdDist > -30 && fwdDist < 360 && latDist < 140) || movingFriendlyVeh.dist < 165 {
+      inVehDanger = true
+      sideSign = (toMe[0] * (-vDir[1]) + toMe[1] * vDir[0]) >= 0 ? 1 : -1
+      vehDodge = vecAdd(vecScale([-vDir[1] * sideSign, vDir[0] * sideSign], 3.2), vecScale(vecNorm(toMe), 1.4))
+    }
   }
 
   readyTruck = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.mountMode && a.passengerCount < 5 && a.dist < 380 && vecLen(a.vel) < 28, allies))[0] ?? null
@@ -576,14 +591,16 @@ step = (state) => {
       ? { channel: "pickup_req", payload: { pos: me.pos } }
       : null
 
-  finalInfMove = rideMove != null
-    ? vecAdd(vecAdd(rideMove, vehDodge), safety)
-    : vecAdd(vecAdd(vecAdd(baseMove, sep), vehDodge), safety)
+  finalInfMove = inVehDanger
+    ? vecAdd(vehDodge, safety)
+    : rideMove != null
+      ? vecAdd(vecAdd(rideMove, vehDodge), safety)
+      : vecAdd(vecAdd(vecAdd(baseMove, sep), vehDodge), safety)
 
   return {
     move: finalInfMove,
-    sprint: wantSprint || (rideMove != null && me.stamina > 25),
-    crouch: rideMove != null ? false : wantCrouch,
+    sprint: inVehDanger || wantSprint || (rideMove != null && me.stamina > 25),
+    crouch: (inVehDanger || rideMove != null) ? false : wantCrouch,
     mount: mountTargetId,
     fire: shouldFire ? { aim: aimDir, targetAltitude: targetAlt + 18 } : false,
     rocket: rocketCmd,
