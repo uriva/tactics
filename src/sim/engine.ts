@@ -105,8 +105,10 @@ const TRUCK_MAX_ACCEL = 720;
 const TRUCK_DRAG = 1.9;
 const TRUCK_RADIUS = 44;
 const TRUCK_MAX_HP = 280;
-export const TRUCK_CAPACITY = 5;
+const TRUCK_CAPACITY = 5;
 const TRUCK_MOUNT_RANGE = 125;
+const TRUCK_MOUNT_MAX_SPEED = 22;
+const VEHICLE_CRUSH_MIN_SPEED = 45;
 const TRUCK_AMMO = 60;
 const TRUCK_RESERVE_AMMO = 120;
 const TRUCK_FIRE_COOLDOWN = 0.22;
@@ -1184,6 +1186,7 @@ function spawnTeamUnits(team: TeamId): ShipState[] {
     cooldown: 0.25 + i * 0.1,
     alive: true,
     passengers: [],
+    mountMode: false,
     radius: TRUCK_RADIUS,
     memory: {},
     trail: [pos],
@@ -1675,11 +1678,12 @@ export class BattleSimulation {
         }
       }
 
-      const accel = clampVec(unit.thrust, 1);
+      const accel = isTruck && unit.mountMode ? ([0, 0] as Vec2) : clampVec(unit.thrust, 1);
       unit.vel[0] += accel[0] * maxAccel * dt;
       unit.vel[1] += accel[1] * maxAccel * dt;
 
-      const damping = Math.exp(-drag * dt);
+      const effectiveDrag = isTruck && unit.mountMode ? drag * 4.5 : drag;
+      const damping = Math.exp(-effectiveDrag * dt);
       unit.vel[0] *= damping;
       unit.vel[1] *= damping;
 
@@ -1858,7 +1862,50 @@ export class BattleSimulation {
       }
     }
 
-    // 1b. Unit-to-unit solid separation collision so characters & vehicles never stack on top of each other
+    // 1b. Vehicle crush: moving tanks & trucks driving over enemy soldiers crush them!
+    for (const vehicle of this.ships) {
+      if (
+        !vehicle.alive ||
+        (vehicle.role !== "tank" && vehicle.role !== "truck")
+      ) {
+        continue;
+      }
+      if (vecLen(vehicle.vel) < VEHICLE_CRUSH_MIN_SPEED) continue;
+      for (const victim of this.ships) {
+        if (
+          !victim.alive ||
+          victim.role !== "combatant" ||
+          victim.team === vehicle.team ||
+          victim.mountedInId
+        ) {
+          continue;
+        }
+        if (Math.abs(vehicle.altitude - victim.altitude) > 26) continue;
+        const d = Math.hypot(
+          victim.pos[0] - vehicle.pos[0],
+          victim.pos[1] - vehicle.pos[1],
+        );
+        if (d <= vehicle.radius + victim.radius - 4) {
+          const prevHp = victim.hp;
+          victim.hp = 0;
+          vehicle.damageDealt += prevHp;
+          this.lastActionSec = this.elapsed;
+          this.lastDamageSec = this.elapsed;
+          this.onUnitKilled(victim, vehicle);
+          this.explosions.push({
+            id: `crush-${this.nextId++}`,
+            pos: [victim.pos[0], victim.pos[1]],
+            altitude: victim.altitude + 10,
+            team: vehicle.team,
+            age: 0,
+            maxAge: 0.28,
+            scale: 24,
+          });
+        }
+      }
+    }
+
+    // 1c. Unit-to-unit solid separation collision so characters & vehicles never stack on top of each other
     const aliveForSep = this.ships.filter((s) => s.alive && !s.mountedInId);
     const getUnitMass = (u: ShipState): number =>
       u.role === "tank" ? 12 : u.role === "truck" ? 5 : 1;
@@ -1871,6 +1918,18 @@ export class BattleSimulation {
         const aAir = a.role === "drone";
         const bAir = b.role === "drone";
         if (aAir !== bAir) continue;
+        // Let moving tanks/trucks drive straight over enemy combatants to crush them instead of pushing them aside
+        if (
+          a.team !== b.team &&
+          (((a.role === "tank" || a.role === "truck") &&
+            b.role === "combatant" &&
+            vecLen(a.vel) >= VEHICLE_CRUSH_MIN_SPEED) ||
+            ((b.role === "tank" || b.role === "truck") &&
+              a.role === "combatant" &&
+              vecLen(b.vel) >= VEHICLE_CRUSH_MIN_SPEED))
+        ) {
+          continue;
+        }
         const vertTol = aAir ? 24 : 34;
         if (Math.abs(a.altitude - b.altitude) >= vertTol) continue;
 
@@ -2267,6 +2326,7 @@ export class BattleSimulation {
               dist,
               occluded,
               mounted: Boolean(other.mountedInId),
+              mountMode: Boolean(other.mountMode),
               passengerCount: other.passengers?.length ?? 0,
               capacity: other.role === "truck" ? TRUCK_CAPACITY : 0,
             };
@@ -2407,6 +2467,7 @@ export class BattleSimulation {
               hasRocketLauncher: unit.role === "combatant" && unit.index % 5 === 0,
               mounted: Boolean(unit.mountedInId),
               mountedInId: unit.mountedInId ?? null,
+              mountMode: Boolean(unit.mountMode),
               passengers: unit.passengers ?? [],
               passengerCount: unit.passengers?.length ?? 0,
               capacity: unit.role === "truck" ? TRUCK_CAPACITY : 0,
@@ -2438,9 +2499,15 @@ export class BattleSimulation {
           }
           const cmd = output as Record<string, unknown>;
 
-          // Truck mounting / dismounting / unloading
-          if (isTruck && cmd.unload === true && (unit.passengers?.length ?? 0) > 0) {
-            this.ejectAllPassengers(unit, 0);
+          // Truck mount mode, mounting, dismounting & unloading
+          if (isTruck) {
+            unit.mountMode = cmd.mountMode === true || cmd.boarding === true;
+            if (unit.mountMode) {
+              unit.thrust = [0, 0];
+            }
+            if (cmd.unload === true && (unit.passengers?.length ?? 0) > 0) {
+              this.ejectAllPassengers(unit, 0);
+            }
           }
 
           if (isCombatant && unit.mountedInId) {
@@ -2465,6 +2532,8 @@ export class BattleSimulation {
                 (s) =>
                   s.team === unit.team &&
                   s.role === "truck" &&
+                  s.mountMode === true &&
+                  vecLen(s.vel) <= TRUCK_MOUNT_MAX_SPEED &&
                   (!reqId || s.id === reqId) &&
                   (s.passengers?.length ?? 0) < TRUCK_CAPACITY &&
                   Math.hypot(s.pos[0] - unit.pos[0], s.pos[1] - unit.pos[1]) <=

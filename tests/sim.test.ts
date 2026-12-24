@@ -279,7 +279,7 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       step = (state) => {
         me = state.self
         if me.role != "drone" { return { move: [0, 0] } }
-        targetAlt = state.tick <= 15 ? 210 : 22
+        targetAlt = state.tick <= 15 ? me.groundAlt + 210 : me.groundAlt + 22
         return { move: [1, 0], targetAltitude: targetAlt }
       }
     `;
@@ -502,16 +502,18 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
       c1.radius + c2.radius,
     );
 
-    // Fast truck mounting & dismounting + heavy tank small-arms armor resistance
+    // Fast truck mountMode (only when stopped & in mountMode), dismounting, and vehicle crushing enemy soldiers
     const mountScript = `
       step = (state) => {
         me = state.self
         if me.id == "blue-c2" {
-          if me.mounted { return { dismount: state.tick >= 4 } }
+          if me.mounted { return { dismount: state.tick >= 6 } }
           return { mount: "blue-v1" }
         }
         if me.id == "blue-v1" {
-          return { move: [1, 0] }
+          if state.tick == 1 { return { move: [1, 0], mountMode: false } }
+          if state.tick <= 3 { return { move: [0, 0], mountMode: true } }
+          return { move: [1, 0], mountMode: false }
         }
         return { move: [0, 0] }
       }
@@ -522,17 +524,34 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     const rider = simM.ships.find((s) => s.id === "blue-c2")!;
     const truck = simM.ships.find((s) => s.id === "blue-v1")!;
     rider.pos = [truck.pos[0] + 60, truck.pos[1]];
-    await simM.runAiTick(); // tick 1: mount
+
+    // Tick 1: truck is NOT in mountMode -> mount must be rejected
+    await simM.runAiTick();
+    expect(rider.mountedInId ?? null).toBeNull();
+
+    // Tick 2: truck enters stationary mountMode; Tick 3: rider boards!
+    truck.vel = [0, 0];
+    await simM.runAiTick();
+    expect(truck.mountMode).toBe(true);
+    await simM.runAiTick();
     expect(rider.mountedInId).toBe(truck.id);
     expect(truck.passengers).toContain(rider.id);
 
-    // Drive fast for ~1.5s -> truck should exceed 250 u/s and carry rider along
+    // Tick 4: exit mountMode and drive fast for ~1.5s -> truck exceeds 250 u/s and carries rider along
+    await simM.runAiTick();
     for (let i = 0; i < 60; i++) simM.stepFrame(0.025, false);
     expect(Math.hypot(truck.vel[0], truck.vel[1])).toBeGreaterThan(250);
     expect(Math.hypot(rider.pos[0] - truck.pos[0], rider.pos[1] - truck.pos[1])).toBeLessThan(1);
 
-    // Tick 4: dismount cleanly beside truck
-    simM.tick = 3;
+    // Enemy soldier directly in front of fast-moving truck gets crushed!
+    const victim = simM.ships.find((s) => s.id === "red-c1")!;
+    victim.pos = [truck.pos[0] + 20, truck.pos[1]];
+    victim.altitude = simM.getGroundHeight(victim.pos[0], victim.pos[1]);
+    simM.stepFrame(0.025, false);
+    expect(victim.alive).toBe(false);
+
+    // Tick 6: dismount cleanly beside truck
+    simM.tick = 5;
     await simM.runAiTick();
     expect(rider.mountedInId).toBeNull();
     expect(truck.passengers?.length ?? 0).toBe(0);

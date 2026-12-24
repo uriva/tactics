@@ -97,6 +97,7 @@ export interface ShipState {
   detonated?: boolean;
   mountedInId?: string | null;
   passengers?: string[];
+  mountMode?: boolean;
   radius: number;
   memory: Record<string, unknown>;
   trail: Vec2[];

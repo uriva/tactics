@@ -1688,6 +1688,7 @@ export function App() {
                             Crew:{" "}
                             <span className="text-neutral-900 dark:text-neutral-100">
                               {selectedShip.passengers?.length ?? 0}/5
+                              {selectedShip.mountMode ? " (LOAD)" : ""}
                             </span>
                           </div>
                         )}

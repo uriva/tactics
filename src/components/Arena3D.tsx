@@ -3230,6 +3230,12 @@ export function Arena3D({
         wasAlive: boolean;
         wreckSmokeAccum: number;
         wreckFire: THREE.Sprite | null;
+        prevAlt: number;
+        wasMountedInId: string | null;
+        mountAnim: number;
+        mountFrom: [number, number, number];
+        mountTo: [number, number, number];
+        mountEntering: boolean;
       }
     >();
 
@@ -3950,6 +3956,12 @@ export function Arena3D({
         wasAlive: unit.alive,
         wreckSmokeAccum: 0,
         wreckFire,
+        prevAlt: unit.altitude,
+        wasMountedInId: unit.mountedInId ?? null,
+        mountAnim: 0,
+        mountFrom: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
+        mountTo: [unit.pos[0], unit.altitude, unit.pos[1]] as [number, number, number],
+        mountEntering: false,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -4229,17 +4241,71 @@ export function Arena3D({
           entry.deathProgress = 0;
           if (entry.wreckFire) entry.wreckFire.visible = false;
 
-          // Mounted infantry are tucked safely inside their friendly truck (hidden until dismount)
+          // Detect truck boarding / dismounting transitions for hop-in & jump-out animations
+          const curMounted = unit.mountedInId ?? null;
+          if (unit.role === "combatant" && curMounted !== entry.wasMountedInId) {
+            if (curMounted) {
+              const carrier = sim.ships.find((s) => s.id === curMounted);
+              entry.mountEntering = true;
+              entry.mountAnim = 0.001;
+              entry.mountFrom = [
+                entry.group.position.x,
+                entry.group.position.y,
+                entry.group.position.z,
+              ];
+              entry.mountTo = carrier
+                ? [carrier.pos[0], carrier.altitude + 24, carrier.pos[1]]
+                : [unit.pos[0], unit.altitude + 20, unit.pos[1]];
+            } else if (entry.wasMountedInId) {
+              const oldCarrier = sim.ships.find((s) => s.id === entry.wasMountedInId);
+              entry.mountEntering = false;
+              entry.mountAnim = 0.001;
+              entry.mountFrom = oldCarrier
+                ? [oldCarrier.pos[0], oldCarrier.altitude + 22, oldCarrier.pos[1]]
+                : [unit.pos[0], unit.altitude + 20, unit.pos[1]];
+              entry.mountTo = [unit.pos[0], unit.altitude + 0.6, unit.pos[1]];
+            }
+            entry.wasMountedInId = curMounted;
+          }
+
+          // Animate combatant hopping into a truck tailgate before disappearing inside
           if (unit.mountedInId) {
-            entry.group.visible = false;
+            if (entry.mountEntering && entry.mountAnim > 0 && entry.mountAnim < 1) {
+              entry.mountAnim = Math.min(1, entry.mountAnim + dt / 0.34);
+              const t = entry.mountAnim;
+              const carrier = sim.ships.find((s) => s.id === unit.mountedInId);
+              const tx = carrier ? carrier.pos[0] : entry.mountTo[0];
+              const ty = carrier ? carrier.altitude + 24 : entry.mountTo[1];
+              const tz = carrier ? carrier.pos[1] : entry.mountTo[2];
+              const arcY = Math.sin(t * Math.PI) * 14;
+              entry.group.visible = true;
+              entry.group.position.set(
+                entry.mountFrom[0] + (tx - entry.mountFrom[0]) * t,
+                entry.mountFrom[1] + (ty - entry.mountFrom[1]) * t + arcY,
+                entry.mountFrom[2] + (tz - entry.mountFrom[2]) * t,
+              );
+              const shrink = 1 - t * 0.45;
+              entry.group.scale.set(shrink, shrink, shrink);
+              entry.group.rotation.x = 0.32 * t;
+              if (entry.leftLeg && entry.rightLeg) {
+                entry.leftLeg.rotation.x = -0.85 * Math.sin(t * Math.PI);
+                entry.rightLeg.rotation.x = -0.55 * Math.sin(t * Math.PI);
+              }
+            } else {
+              entry.group.visible = false;
+              entry.group.scale.set(1, 1, 1);
+            }
             entry.selectRing.visible = false;
             entry.hpBarBg.visible = false;
             entry.hpBarFill.visible = false;
             entry.reloadBar.visible = false;
             entry.corpseDecal.visible = false;
+            entry.prevAlt = unit.altitude;
             continue;
           }
 
+          entry.group.scale.x = 1;
+          entry.group.scale.z = 1;
           entry.group.visible = true;
           if (entry.xrayGroup && frameCount % 4 === 0) {
             const cam2d: [number, number] = [camera.position.x, camera.position.z];
@@ -4294,17 +4360,44 @@ export function Arena3D({
               r.rotation.y += dt * 28;
             }
           } else if (entry.leftLeg && entry.rightLeg) {
-            // Smooth articulated crouch transition (no abrupt squashing!)
+            // Smooth articulated crouch transition + high-knee stair climbing + truck jump-out hop
             const targetCrouch = unit.crouching ? 1 : 0;
             entry.crouchBlend += (targetCrouch - entry.crouchBlend) * (1 - Math.exp(-11 * dt));
             const cb = entry.crouchBlend;
 
             const speed = Math.hypot(unit.vel[0], unit.vel[1]);
-            // Keep natural proportions (tiny 6% compression + real vertical stance drop & bent tactical knees)
+            const altVel = (unit.altitude - entry.prevAlt) / Math.max(0.001, dt);
+            const isClimbingStairs = unit.buildingId !== null && Math.abs(altVel) > 22;
+
             entry.group.scale.y = 1 - cb * 0.06;
             const crouchDrop = cb * 5.0;
 
-            if (speed > 10) {
+            if (!entry.mountEntering && entry.mountAnim > 0 && entry.mountAnim < 1) {
+              // Dismount jump-out hop arc from truck tailgate to ground
+              entry.mountAnim = Math.min(1, entry.mountAnim + dt / 0.3);
+              const t = entry.mountAnim;
+              const hopY = Math.sin(t * Math.PI) * 14;
+              entry.group.position.set(
+                entry.mountFrom[0] + (unit.pos[0] - entry.mountFrom[0]) * t,
+                entry.mountFrom[1] + (y + 0.6 - entry.mountFrom[1]) * t + hopY,
+                entry.mountFrom[2] + (unit.pos[1] - entry.mountFrom[2]) * t,
+              );
+              entry.leftLeg.rotation.x = -0.65 * Math.sin(t * Math.PI);
+              entry.rightLeg.rotation.x = 0.45 * Math.sin(t * Math.PI);
+              entry.group.rotation.x = 0.25 * Math.sin(t * Math.PI);
+            } else if (isClimbingStairs) {
+              // High-knee stair stepping cadence (lean forward climbing up, brace back descending)
+              const goingUp = altVel > 0;
+              entry.stridePhase += dt * 16;
+              const stepSwing = Math.sin(entry.stridePhase) * 0.78;
+              entry.leftLeg.rotation.x = (goingUp ? -0.35 : -0.1) + stepSwing;
+              entry.rightLeg.rotation.x = (goingUp ? -0.35 : -0.1) - stepSwing;
+              entry.group.position.y = y + Math.abs(Math.sin(entry.stridePhase)) * 2.2;
+              entry.group.rotation.x = goingUp ? 0.26 : -0.14;
+              if (entry.weaponGroup) {
+                entry.weaponGroup.rotation.x = goingUp ? -0.22 : 0.16;
+              }
+            } else if (speed > 10) {
               entry.stridePhase += dt * (speed * 0.085);
               const swing =
                 Math.sin(entry.stridePhase) *
@@ -4327,12 +4420,13 @@ export function Arena3D({
               entry.group.position.y = y + 0.6 - crouchDrop;
               entry.group.rotation.x = cb * 0.2;
             }
-            if (entry.weaponGroup) {
+            if (entry.weaponGroup && !isClimbingStairs) {
               const targetWepX = isReloading ? 0.45 : -cb * 0.1;
               entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * dt));
               entry.weaponGroup.rotation.z *= 0.85;
             }
           }
+          entry.prevAlt = unit.altitude;
 
           const markerY =
             unit.role === "drone"

@@ -141,11 +141,12 @@ step = (state) => {
     canFire = target != null && !target.occluded && target.role != "tank" && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && dAim < 1450
     wantReload = !me.reloading && me.ammo <= 12 && me.reserveAmmo > 0 && (target == null || target.occluded || dAim > 850)
 
-    // Brief boarding pause on early ticks if friendly flank infantry are running up to mount
-    boardingInf = state.tick < 22 && me.passengerCount < me.capacity
-      ? filter((a) => a.role == "combatant" && !a.mounted && a.dist < 280, allies)
+    // Enter stationary mount mode on early ticks so nearby flank infantry can safely board
+    boardingInf = state.tick < 28 && me.passengerCount < me.capacity && enemies.length == 0
+      ? filter((a) => a.role == "combatant" && !a.mounted && a.dist < 360, allies)
       : []
-    driveMove = boardingInf.length > 0 ? vecScale(moveVec, 0.25) : moveVec
+    wantMountMode = boardingInf.length > 0
+    driveMove = wantMountMode ? [0, 0] : moveVec
     wantUnload = me.passengerCount > 0 && ((target != null && dAim < 880) || me.hp < 120)
 
     txTruck = target != null && (state.tick % 9 == 0)
@@ -153,7 +154,8 @@ step = (state) => {
       : null
 
     return {
-      move: vecAdd(vecAdd(driveMove, tankAvoid), safety),
+      move: wantMountMode ? [0, 0] : vecAdd(vecAdd(driveMove, tankAvoid), safety),
+      mountMode: wantMountMode,
       fire: canFire ? { aim: aimDir, targetAltitude: tAlt + (target.role == "drone" ? 0 : 18) } : false,
       unload: wantUnload,
       reload: wantReload,
@@ -238,8 +240,8 @@ step = (state) => {
     return { dismount: shouldDismount }
   }
 
-  // Board nearby friendly transport truck early when far from enemies for high-speed mechanized flanking
-  openTrucks = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.passengerCount < a.capacity && a.hp > 150 && a.dist < 420, allies))
+  // Board nearby friendly transport truck when it is in stationary mount mode
+  openTrucks = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.mountMode && a.passengerCount < a.capacity && a.hp > 150 && a.dist < 400, allies))
   rideTruck = (roleGroup != 2 && state.tick < 45 && enemies.length == 0) ? (openTrucks[0] ?? null) : null
   if rideTruck != null {
     if rideTruck.dist <= 118 {
