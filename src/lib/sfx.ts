@@ -408,6 +408,56 @@ class CombatSfxEngine {
     }
   }
 
+  private playBoulderImpact(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    // Heavy stone-crushing thud + fiery timber smash
+    const osc = this.ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.74, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    osc.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.6);
+
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(620, now);
+    filter.frequency.exponentialRampToValueAtTime(95, now + 0.68);
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(0.55, now);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    rumble.connect(filter);
+    filter.connect(rGain);
+    rGain.connect(this.master);
+    rumble.start(now, 0.05, 0.72);
+  }
+
+  private playArrowHit(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastImpactAt < 0.09) return;
+    this.lastImpactAt = now;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(170, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.065);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.075);
+  }
+
   // ── SPACE 3D ERA SFX ──
   private playLaserPew(isBlue: boolean): void {
     if (!this.enabled || !this.ctx || !this.master) return;
@@ -566,6 +616,12 @@ class CombatSfxEngine {
         }
         if (exp.id.startsWith("melee-")) {
           this.playSwordClash();
+        } else if (era === "medieval") {
+          if (exp.id.startsWith("boulder-") || exp.isBlast) {
+            this.playBoulderImpact();
+          } else {
+            this.playArrowHit();
+          }
         } else if (era === "space") {
           if (exp.id.startsWith("torpedo-") || exp.id.startsWith("vkill-")) {
             this.playSpaceExplosion(true);

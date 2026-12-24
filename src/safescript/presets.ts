@@ -1214,7 +1214,7 @@ step = (state) => {
     }
   }
 
-  // ── LONGBOW ARCHERS: Parabolic Arrow Volleys from Mid-Range ──
+  // ── LONGBOW ARCHERS: Plant feet to draw & loose limited parabolic arrows, kite if rushed! ──
   if me.unitClass == "archer" {
     nearFoes = sortBy((e) => e.dist, filter((e) => !e.occluded, enemies))
     target = nearFoes[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
@@ -1222,14 +1222,19 @@ step = (state) => {
       return { move: vecAdd(vecNorm(vecSub([forwardX * 1100, (me.index % 4 - 1.5) * 420], me.pos)), safety) }
     }
     dir = vecNorm(vecSub(target.pos, me.pos))
-    kiting = target.dist < 420 ? vecScale(dir, -1.25) : (target.dist > 1180 ? vecScale(dir, 0.85) : [-dir[1] * 0.35, dir[0] * 0.35])
+    inVolleyBand = !target.occluded && target.dist >= 380 && target.dist <= 1650 && me.ammo > 0 && boulderThreat == null
+    // Archers cannot shoot while walking: halt & plant feet when ready to draw/loose an arrow!
+    readyToLoose = inVolleyBand && !me.reloading && me.cooldown <= 0
+    kiting = (me.ammo == 0 || target.dist < 380)
+      ? vecScale(dir, -1.25)
+      : (target.dist > 1500 ? vecScale(dir, 0.85) : (readyToLoose ? [0, 0] : [-dir[1] * 0.35, dir[0] * 0.35]))
     leadT = mathClamp({ value: target.dist / 780, min: 0.04, max: 2.0 })
     aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
     dAim = vecLen(vecSub(aimPt, me.pos))
     return {
-      move: vecAdd(kiting, safety),
+      move: readyToLoose ? [0, 0] : vecAdd(kiting, safety),
       sprint: (target.dist < 320 || boulderThreat != null) && me.stamina > 20,
-      fire: !target.occluded && dAim < 1750 && me.ammo > 0 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude + 18, targetDist: dAim } : false
+      fire: readyToLoose && vecLen(me.vel) <= 24 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude + 18, targetDist: dAim } : false
     }
   }
 

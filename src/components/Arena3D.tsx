@@ -158,56 +158,61 @@ function createCombatantMesh(
     thighGear.position.set(isRight ? 2.15 : -2.15, -3.5, 0.2);
     leg.add(thighGear);
 
-    // Sculpted tactical knee pad
+    // Sculpted tactical knee pad + articulated lower leg (knee joint bends during stride, sprint & crouch!)
+    const knee = new THREE.Group();
+    knee.position.set(0, -6.9, 0);
+    knee.name = "knee";
+
     const kneePad = new THREE.Mesh(
       new THREE.SphereGeometry(1.85, 8, 6),
       vestMat,
     );
     kneePad.scale.set(1.05, 1.1, 0.72);
-    kneePad.position.set(0, -6.9, 1.45);
-    leg.add(kneePad);
+    kneePad.position.set(0, 0, 1.45);
+    knee.add(kneePad);
 
     // Tapered calf / shin
     const shin = new THREE.Mesh(
       new THREE.CylinderGeometry(1.8, 1.42, 5.4, 8),
       pantMat,
     );
-    shin.position.set(0, -9.5, -0.15);
+    shin.position.set(0, -2.6, -0.15);
     shin.castShadow = true;
-    leg.add(shin);
+    knee.add(shin);
 
     // Tactical combat boot (ankle shaft + foot + rounded toe cap + treaded sole)
     const bootAnkle = new THREE.Mesh(
       new THREE.CylinderGeometry(1.52, 1.62, 2.2, 8),
       bootMat,
     );
-    bootAnkle.position.set(0, -11.4, 0.0);
+    bootAnkle.position.set(0, -4.5, 0.0);
     bootAnkle.castShadow = true;
-    leg.add(bootAnkle);
+    knee.add(bootAnkle);
 
     const bootFoot = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 1.8, 4.4),
       bootMat,
     );
-    bootFoot.position.set(0, -12.4, 1.2);
+    bootFoot.position.set(0, -5.5, 1.2);
     bootFoot.castShadow = true;
-    leg.add(bootFoot);
+    knee.add(bootFoot);
 
     const bootToe = new THREE.Mesh(
       new THREE.SphereGeometry(1.48, 8, 6),
       bootMat,
     );
     bootToe.scale.set(1.0, 0.65, 1.2);
-    bootToe.position.set(0, -12.5, 3.3);
-    leg.add(bootToe);
+    bootToe.position.set(0, -5.6, 3.3);
+    knee.add(bootToe);
 
     const bootSole = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 0.65, 6.2),
       soleMat,
     );
-    bootSole.position.set(0, -13.28, 1.5);
-    leg.add(bootSole);
+    bootSole.position.set(0, -6.38, 1.5);
+    knee.add(bootSole);
 
+    leg.add(knee);
     return leg;
   };
 
@@ -2568,6 +2573,7 @@ function pointInsideAnyBuilding(
 }
 
 function buildStreetscape(
+  era: EraId,
   mapId: MapId,
   terrainFeatures: readonly TerrainFeature[],
   structures: readonly ArenaStructure[],
@@ -2576,6 +2582,34 @@ function buildStreetscape(
   mats: StreetscapeMaterials,
 ): THREE.Group {
   const group = new THREE.Group();
+  if (era === "medieval") {
+    // Medieval Castle wilderness: lush oak/pine/cypress trees ONLY — ZERO modern asphalt roads, curbs, streetlights, or cars!
+    let seed = 48271;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (const t of trees) {
+      const tree = createTreeMesh(t.style, t.scale, mats);
+      tree.position.set(t.pos[0], t.baseAlt - 1, t.pos[1]);
+      tree.rotation.y = rand() * Math.PI * 2;
+      group.add(tree);
+    }
+    const medStyles: TreeStyle[] = ["oak", "pine", "oak", "cypress"];
+    for (let i = 0; i < 64; i++) {
+      const a = (i / 64) * Math.PI * 2 + (rand() - 0.5) * 0.08;
+      const dist = ARENA_RADIUS + 85 + (i % 4) * 165 + rand() * 70;
+      const tx = Math.cos(a) * dist;
+      const tz = Math.sin(a) * dist;
+      const style = medStyles[i % medStyles.length];
+      const tree = createTreeMesh(style, 0.9 + rand() * 0.65, mats);
+      tree.position.set(tx, -1, tz);
+      tree.rotation.y = rand() * Math.PI * 2;
+      group.add(tree);
+    }
+    mergeGroupInPlace(group);
+    return group;
+  }
   const buildings = structures.filter((s) => s.kind === "building");
   const roadHalfW = 92; // 184u wide two-lane urban avenues
   const ringMidR = ARENA_RADIUS - 135;
@@ -2969,6 +3003,29 @@ function buildCompoundMeshes(
     // Collapsed building, blown-up civilian car, or demolished wall!
     if (st.collapsed) {
       const lowerN = st.name.toLowerCase();
+      if (lowerN.startsWith("asteroid")) {
+        // Shattered floating 3D asteroid fragments in Space 3D (NO flat concrete slab!)
+        const shardMat = new THREE.MeshStandardMaterial({
+          color: 0x4b4a54,
+          roughness: 0.94,
+          flatShading: true,
+        });
+        for (let s = 0; s < 4; s++) {
+          const ang = (s / 4) * Math.PI * 2 + idx * 0.9;
+          const shard = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(18 + (s % 2) * 10, 0),
+            shardMat,
+          );
+          shard.position.set(
+            st.pos[0] + Math.cos(ang) * 48,
+            baseY0 + st.height * 0.5 + (s - 1.5) * 26,
+            st.pos[1] + Math.sin(ang) * 48,
+          );
+          shard.rotation.set(s * 0.8, ang, s * 0.5);
+          group.add(shard);
+        }
+        return;
+      }
       const isCarWreck =
         st.kind === "crate" &&
         (lowerN.includes("car") || lowerN.includes("van") || lowerN.includes("truck"));
@@ -3083,6 +3140,27 @@ function buildCompoundMeshes(
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
+
+      // Add crenellated castle stone battlements along Medieval curtain walls!
+      if (st.kind === "wall" && lowerName.includes("wall")) {
+        const horizWall = st.w >= st.h;
+        const span = horizWall ? st.w : st.h;
+        const count = Math.max(2, Math.floor(span / 42));
+        for (let m = 0; m < count; m++) {
+          const offset = -span * 0.5 + (m + 0.5) * (span / count);
+          const merlon = new THREE.Mesh(
+            new THREE.BoxGeometry(horizWall ? 20 : st.w + 2, 12, horizWall ? st.h + 2 : 20),
+            mats.wallMat,
+          );
+          merlon.position.set(
+            st.pos[0] + (horizWall ? offset : 0),
+            baseY0 + st.height + 6,
+            st.pos[1] + (horizWall ? 0 : offset),
+          );
+          merlon.castShadow = true;
+          group.add(merlon);
+        }
+      }
       return;
     }
 
@@ -3259,46 +3337,78 @@ function buildCompoundMeshes(
         pE.position.x = cx + st.w / 2 - t / 2;
         group.add(pN, pS, pW, pE);
 
-        // Rooftop HVAC + comms mast tucked near edge
-        const hvac = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 24), mats.wallMat);
-        hvac.position.set(cx, baseY + 7, cy - st.h / 2 + 28);
-        hvac.castShadow = true;
-        group.add(hvac);
+        const isCastleTower =
+          st.name.includes("Keep") || st.name.includes("Bastion");
+        if (isCastleTower) {
+          // Crenellated medieval stone battlements around the castle keep & bastion tower parapets!
+          const stepX = Math.max(3, Math.floor(st.w / 46));
+          for (let m = 0; m < stepX; m++) {
+            const ox = -st.w * 0.5 + (m + 0.5) * (st.w / stepX);
+            for (const sz of [-1, 1]) {
+              const merlon = new THREE.Mesh(
+                new THREE.BoxGeometry(20, 11, t + 2),
+                mats.parapetMat,
+              );
+              merlon.position.set(cx + ox, baseY + pH + 5.5, cy + sz * (st.h * 0.5 - t * 0.5));
+              merlon.castShadow = true;
+              group.add(merlon);
+            }
+          }
+          const stepZ = Math.max(3, Math.floor(st.h / 46));
+          for (let m = 0; m < stepZ; m++) {
+            const oz = -st.h * 0.5 + (m + 0.5) * (st.h / stepZ);
+            for (const sx of [-1, 1]) {
+              const merlon = new THREE.Mesh(
+                new THREE.BoxGeometry(t + 2, 11, 20),
+                mats.parapetMat,
+              );
+              merlon.position.set(cx + sx * (st.w * 0.5 - t * 0.5), baseY + pH + 5.5, cy + oz);
+              merlon.castShadow = true;
+              group.add(merlon);
+            }
+          }
+        } else {
+          // Rooftop HVAC + comms mast tucked near edge (Modern buildings only!)
+          const hvac = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 24), mats.wallMat);
+          hvac.position.set(cx, baseY + 7, cy - st.h / 2 + 28);
+          hvac.castShadow = true;
+          group.add(hvac);
 
-        const mast = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.1, 1.7, 36, 6),
-          mats.wallMat,
-        );
-        mast.position.set(cx + st.w * 0.34, baseY + 18, cy + st.h * 0.32);
-        group.add(mast);
-
-        // Parabolic satellite dish & twin cooling fan housings on taller rooftops
-        if (floors >= 3 || idx % 2 === 0) {
-          const dishBase = new THREE.Mesh(
-            new THREE.CylinderGeometry(4.5, 6.5, 10, 8),
-            mats.railMat,
+          const mast = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.1, 1.7, 36, 6),
+            mats.wallMat,
           );
-          dishBase.position.set(cx - st.w * 0.28, baseY + 5, cy + st.h * 0.24);
-          group.add(dishBase);
+          mast.position.set(cx + st.w * 0.34, baseY + 18, cy + st.h * 0.32);
+          group.add(mast);
 
-          const dish = new THREE.Mesh(
-            new THREE.SphereGeometry(14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42),
-            mats.stairMat,
-          );
-          dish.position.set(cx - st.w * 0.28, baseY + 15, cy + st.h * 0.24);
-          dish.rotation.x = 0.72;
-          dish.rotation.z = -0.35;
-          dish.castShadow = true;
-          group.add(dish);
-        }
+          // Parabolic satellite dish & twin cooling fan housings on taller rooftops
+          if (floors >= 3 || idx % 2 === 0) {
+            const dishBase = new THREE.Mesh(
+              new THREE.CylinderGeometry(4.5, 6.5, 10, 8),
+              mats.railMat,
+            );
+            dishBase.position.set(cx - st.w * 0.28, baseY + 5, cy + st.h * 0.24);
+            group.add(dishBase);
 
-        for (const fOff of [-10, 10]) {
-          const fanRim = new THREE.Mesh(
-            new THREE.CylinderGeometry(6.5, 6.5, 4.5, 10),
-            mats.railMat,
-          );
-          fanRim.position.set(cx + fOff, baseY + 15.5, cy - st.h / 2 + 28);
-          group.add(fanRim);
+            const dish = new THREE.Mesh(
+              new THREE.SphereGeometry(14, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.42),
+              mats.stairMat,
+            );
+            dish.position.set(cx - st.w * 0.28, baseY + 15, cy + st.h * 0.24);
+            dish.rotation.x = 0.72;
+            dish.rotation.z = -0.35;
+            dish.castShadow = true;
+            group.add(dish);
+          }
+
+          for (const fOff of [-10, 10]) {
+            const fanRim = new THREE.Mesh(
+              new THREE.CylinderGeometry(6.5, 6.5, 4.5, 10),
+              mats.railMat,
+            );
+            fanRim.position.set(cx + fOff, baseY + 15.5, cy - st.h / 2 + 28);
+            group.add(fanRim);
+          }
         }
       }
     }
@@ -3350,229 +3460,483 @@ function buildCompoundMeshes(
   return group;
 }
 
-function createKnightMesh(teamColor: number): THREE.Group {
+function createKnightMesh(teamColor: number): {
+  group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  weaponGroup: THREE.Group;
+} {
   const g = new THREE.Group();
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.35, metalness: 0.78 });
-  const tabardMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65, metalness: 0.1 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.7, metalness: 0.4 });
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xaab4c2, roughness: 0.28, metalness: 0.84 });
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x3a414d, roughness: 0.45, metalness: 0.72 });
+  const tabardMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.62, metalness: 0.12 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.3, metalness: 0.85 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.16, metalness: 0.94 });
 
-  // Armored boots & legs
-  for (const s of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.3, 14, 7), steelMat);
-    leg.position.set(s * 3.1, 7, 0);
-    g.add(leg);
-  }
-  // Plate cuirass & team tabard
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 4.6, 13, 8), tabardMat);
-  torso.position.set(0, 19.5, 0);
+  // Articulated armored legs (thigh + bending knee joint + greaves + sabatons)
+  const makeLeg = (side: number) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(side * 3.4, 14.5, 0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.5, 7.2, 8), steelMat);
+    thigh.position.set(0, -3.5, 0);
+    legPivot.add(thigh);
+    mergeGroupInPlace(legPivot);
+
+    const knee = new THREE.Group();
+    knee.name = "knee";
+    knee.position.set(0, -7.2, 0);
+    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(2.6, 8, 6), goldMat);
+    kneeCap.position.set(0, 0, 0.8);
+    knee.add(kneeCap);
+    const greave = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.0, 7.2, 8), steelMat);
+    greave.position.set(0, -3.6, 0);
+    knee.add(greave);
+    const sabaton = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.4, 6.2), darkSteelMat);
+    sabaton.position.set(0, -6.4, 1.4);
+    knee.add(sabaton);
+    mergeGroupInPlace(knee);
+
+    legPivot.add(knee);
+    return legPivot;
+  };
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+
+  // Sculpted plate torso, surcoat skirt, brass belt & layered pauldrons
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 4.9, 13.5, 10), tabardMat);
+  torso.position.set(0, 21.0, 0);
   g.add(torso);
-  const pauldrons = new THREE.Mesh(new THREE.BoxGeometry(14.5, 4.5, 7.2), steelMat);
-  pauldrons.position.set(0, 24.5, 0);
-  g.add(pauldrons);
-  // Great helm + visor + team plume
-  const helm = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.4, 7.5, 8), steelMat);
-  helm.position.set(0, 30.2, 0);
-  g.add(helm);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.3, 1.2), darkMat);
-  visor.position.set(0, 30.6, 4.1);
-  g.add(visor);
-  const plume = new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.2, 7.5), tabardMat);
-  plume.position.set(0, 35.5, -1);
-  g.add(plume);
-  // Kite shield on left arm
-  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.0, 15.5, 10.5), tabardMat);
-  shield.position.set(-7.6, 19, 3.2);
-  shield.rotation.y = 0.22;
-  g.add(shield);
-  // Steel broadsword in right hand
-  const sword = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 22), bladeMat);
-  sword.position.set(7.2, 20, 11.5);
-  g.add(sword);
-  const guard = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.8, 1.6), darkMat);
-  guard.position.set(7.2, 20, 2.5);
-  g.add(guard);
-
-  mergeGroupInPlace(g);
-  return g;
-}
-
-function createArcherMesh(teamColor: number): THREE.Group {
-  const g = new THREE.Group();
-  const cloakMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.82 });
-  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.88 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.8 });
-
+  const breastplate = new THREE.Mesh(new THREE.BoxGeometry(9.6, 8.8, 6.4), steelMat);
+  breastplate.position.set(0, 22.5, 0.4);
+  g.add(breastplate);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(5.3, 5.4, 2.2, 10), goldMat);
+  belt.position.set(0, 15.8, 0);
+  g.add(belt);
   for (const s of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.9, 13.5, 6), leatherMat);
-    leg.position.set(s * 2.8, 6.8, 0);
-    g.add(leg);
+    const pauldron = new THREE.Mesh(new THREE.SphereGeometry(3.8, 8, 6), steelMat);
+    pauldron.scale.set(1.15, 0.95, 1.1);
+    pauldron.position.set(s * 7.2, 26.2, 0);
+    g.add(pauldron);
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.0, 5.2), goldMat);
+    trim.position.set(s * 7.2, 24.4, 0);
+    g.add(trim);
   }
-  const tunic = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5.4, 13.5, 8), cloakMat);
-  tunic.position.set(0, 19, 0);
-  g.add(tunic);
-  const hood = new THREE.Mesh(new THREE.ConeGeometry(4.6, 7.5, 8), cloakMat);
-  hood.position.set(0, 29.8, 0);
-  g.add(hood);
-  const quiver = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.6, 10.5, 6), leatherMat);
-  quiver.position.set(-2.5, 22, -4.5);
-  quiver.rotation.z = 0.32;
-  g.add(quiver);
-  // Tall wooden longbow held forward
-  const bowTop = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 13, 6), woodMat);
-  bowTop.position.set(4.8, 25.5, 6.5);
-  bowTop.rotation.x = 0.35;
-  g.add(bowTop);
-  const bowBot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.7, 13, 6), woodMat);
-  bowBot.position.set(4.8, 15.5, 6.5);
-  bowBot.rotation.x = -0.35;
-  g.add(bowBot);
+  // Great helm + brass cross visor + flowing crest plume
+  const helm = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.6, 8.2, 10), steelMat);
+  helm.position.set(0, 31.8, 0);
+  g.add(helm);
+  const helmCrown = new THREE.Mesh(new THREE.SphereGeometry(4.4, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5), steelMat);
+  helmCrown.position.set(0, 35.8, 0);
+  g.add(helmCrown);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.3, 1.4), darkSteelMat);
+  visor.position.set(0, 32.2, 4.3);
+  g.add(visor);
+  const helmCross = new THREE.Mesh(new THREE.BoxGeometry(1.4, 6.4, 1.2), goldMat);
+  helmCross.position.set(0, 32.0, 4.4);
+  g.add(helmCross);
+  const plume = new THREE.Mesh(new THREE.BoxGeometry(1.8, 6.2, 9.5), tabardMat);
+  plume.position.set(0, 38.2, -1.5);
+  plume.rotation.x = -0.25;
+  g.add(plume);
+
+  // Heraldic kite shield on left arm with gold trim & cross
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.2, 17.5, 11.5), tabardMat);
+  shield.position.set(-8.2, 20.5, 3.8);
+  shield.rotation.y = 0.28;
+  g.add(shield);
+  const shieldCrossV = new THREE.Mesh(new THREE.BoxGeometry(2.5, 15.0, 2.0), goldMat);
+  shieldCrossV.position.set(-8.4, 20.5, 4.0);
+  shieldCrossV.rotation.y = 0.28;
+  g.add(shieldCrossV);
+  const shieldCrossH = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.0, 9.5), goldMat);
+  shieldCrossH.position.set(-8.4, 22.0, 4.0);
+  shieldCrossH.rotation.y = 0.28;
+  g.add(shieldCrossH);
 
   mergeGroupInPlace(g);
-  return g;
+
+  // Articulated sword arm + steel broadsword (pivots at right shoulder for slash animation!)
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(7.6, 25.0, 0.8);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 1.8, 10.5, 7), steelMat);
+  arm.rotation.x = Math.PI * 0.35;
+  arm.position.set(0, -3.0, 4.2);
+  weaponGroup.add(arm);
+  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 5.2, 6), darkSteelMat);
+  hilt.rotation.x = Math.PI / 2;
+  hilt.position.set(0, -4.6, 8.2);
+  weaponGroup.add(hilt);
+  const pommel = new THREE.Mesh(new THREE.SphereGeometry(1.5, 6, 5), goldMat);
+  pommel.position.set(0, -4.6, 5.2);
+  weaponGroup.add(pommel);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.8, 1.8), goldMat);
+  guard.position.set(0, -4.6, 10.8);
+  weaponGroup.add(guard);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 24), bladeMat);
+  blade.position.set(0, -4.6, 23.0);
+  weaponGroup.add(blade);
+  mergeGroupInPlace(weaponGroup);
+
+  g.add(leftLeg);
+  g.add(rightLeg);
+  g.add(weaponGroup);
+  return { group: g, leftLeg, rightLeg, weaponGroup };
 }
 
-function createCavalryMesh(teamColor: number): THREE.Group {
+function createArcherMesh(teamColor: number): {
+  group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  weaponGroup: THREE.Group;
+} {
   const g = new THREE.Group();
-  const horseMat = new THREE.MeshStandardMaterial({ color: 0x5e3b24, roughness: 0.85 });
-  const armorMat = new THREE.MeshStandardMaterial({ color: 0xa0abb8, roughness: 0.35, metalness: 0.78 });
-  const clothMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65 });
-  const lanceMat = new THREE.MeshStandardMaterial({ color: 0x9c7248, roughness: 0.7 });
+  const cloakMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.78 });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x5c3d24, roughness: 0.86 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd8a882, roughness: 0.75 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x926032, roughness: 0.72 });
+  const stringMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+  const featherMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
 
-  // Horse aligned along +X (truck/vehicle heading convention)
-  const body = new THREE.Mesh(new THREE.BoxGeometry(42, 16, 16), horseMat);
-  body.position.set(0, 22, 0);
+  const makeLeg = (side: number) => {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(side * 2.9, 14.0, 0);
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.0, 6.8, 7), leatherMat);
+    thigh.position.set(0, -3.4, 0);
+    legPivot.add(thigh);
+    mergeGroupInPlace(legPivot);
+
+    const knee = new THREE.Group();
+    knee.name = "knee";
+    knee.position.set(0, -6.8, 0);
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 1.7, 6.6, 7), leatherMat);
+    shin.position.set(0, -3.3, 0);
+    knee.add(shin);
+    const boot = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 5.4), leatherMat);
+    boot.position.set(0, -6.2, 1.2);
+    knee.add(boot);
+    mergeGroupInPlace(knee);
+
+    legPivot.add(knee);
+    return legPivot;
+  };
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+
+  // Belted ranger tunic + flowing shoulder cape + hood & face
+  const tunic = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 5.8, 14.0, 9), cloakMat);
+  tunic.position.set(0, 20.5, 0);
+  g.add(tunic);
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.2, 2.0, 8), leatherMat);
+  belt.position.set(0, 16.5, 0);
+  g.add(belt);
+  const cape = new THREE.Mesh(new THREE.BoxGeometry(10.5, 16.5, 2.2), cloakMat);
+  cape.position.set(0, 19.5, -4.4);
+  cape.rotation.x = 0.16;
+  g.add(cape);
+  const face = new THREE.Mesh(new THREE.SphereGeometry(3.4, 8, 6), skinMat);
+  face.position.set(0, 29.8, 0.8);
+  g.add(face);
+  const hood = new THREE.Mesh(new THREE.ConeGeometry(4.8, 8.5, 9), cloakMat);
+  hood.position.set(0, 32.0, -0.4);
+  hood.rotation.x = -0.18;
+  g.add(hood);
+  // Leather quiver packed with feathered arrows on the back
+  const quiver = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.8, 12.0, 7), leatherMat);
+  quiver.position.set(-2.8, 23.0, -5.6);
+  quiver.rotation.z = 0.34;
+  g.add(quiver);
+  for (let f = -1; f <= 1; f++) {
+    const fletch = new THREE.Mesh(new THREE.BoxGeometry(1.1, 3.2, 1.1), featherMat);
+    fletch.position.set(-4.6 + f * 1.1, 29.5, -5.6 + f * 0.4);
+    fletch.rotation.z = 0.34;
+    g.add(fletch);
+  }
+  mergeGroupInPlace(g);
+
+  // Articulated laminated longbow + bowstring + nocked arrow (animates draw & release!)
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(4.6, 22.5, 4.5);
+  const bowMid = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 7.5, 6), woodMat);
+  bowMid.position.set(0, 0, 5.2);
+  weaponGroup.add(bowMid);
+  const bowTop = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.9, 12.5, 6), woodMat);
+  bowTop.position.set(0, 9.2, 3.0);
+  bowTop.rotation.x = 0.38;
+  weaponGroup.add(bowTop);
+  const bowBot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.65, 12.5, 6), woodMat);
+  bowBot.position.set(0, -9.2, 3.0);
+  bowBot.rotation.x = -0.38;
+  weaponGroup.add(bowBot);
+  const bowStr = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 28, 4), stringMat);
+  bowStr.position.set(0, 0, 0.2);
+  weaponGroup.add(bowStr);
+  const arrow = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 19, 5), woodMat);
+  arrow.rotation.x = Math.PI / 2;
+  arrow.position.set(0, 0.5, 7.5);
+  weaponGroup.add(arrow);
+  mergeGroupInPlace(weaponGroup);
+
+  g.add(leftLeg);
+  g.add(rightLeg);
+  g.add(weaponGroup);
+  return { group: g, leftLeg, rightLeg, weaponGroup };
+}
+
+function createCavalryMesh(teamColor: number): {
+  group: THREE.Group;
+  weaponGroup: THREE.Group;
+} {
+  const g = new THREE.Group();
+  const horseMat = new THREE.MeshStandardMaterial({ color: 0x5c361e, roughness: 0.82 });
+  const maneMat = new THREE.MeshStandardMaterial({ color: 0x1e1612, roughness: 0.9 });
+  const armorMat = new THREE.MeshStandardMaterial({ color: 0xb0bac8, roughness: 0.28, metalness: 0.82 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.6 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.3, metalness: 0.85 });
+  const lanceMat = new THREE.MeshStandardMaterial({ color: 0x9c7042, roughness: 0.68 });
+
+  // Sculpted warhorse aligned along +X (vehicle heading convention)
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.0, 44, 10), horseMat);
+  body.rotation.z = Math.PI / 2;
+  body.position.set(0, 23, 0);
   g.add(body);
-  const barding = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 17.5), clothMat);
-  barding.position.set(0, 21, 0);
+  const barding = new THREE.Mesh(new THREE.BoxGeometry(38, 17, 19.5), clothMat);
+  barding.position.set(0, 21.5, 0);
   g.add(barding);
-  const neck = new THREE.Mesh(new THREE.BoxGeometry(10, 16, 10), horseMat);
-  neck.position.set(20, 31, 0);
-  neck.rotation.z = -0.45;
+  const bardingTrim = new THREE.Mesh(new THREE.BoxGeometry(39, 2.2, 20.2), goldMat);
+  bardingTrim.position.set(0, 14.0, 0);
+  g.add(bardingTrim);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 6.8, 18, 8), horseMat);
+  neck.position.set(21, 32, 0);
+  neck.rotation.z = -0.48;
   g.add(neck);
-  const head = new THREE.Mesh(new THREE.BoxGeometry(13, 7.5, 7.5), horseMat);
-  head.position.set(27, 36, 0);
-  head.rotation.z = -0.25;
+  const mane = new THREE.Mesh(new THREE.BoxGeometry(5, 16, 2.5), maneMat);
+  mane.position.set(17, 34, 0);
+  mane.rotation.z = -0.48;
+  g.add(mane);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(14.5, 7.8, 7.6), horseMat);
+  head.position.set(29, 38, 0);
+  head.rotation.z = -0.28;
   g.add(head);
-  for (const sx of [-14, 14]) {
-    for (const sz of [-5.5, 5.5]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.8, 16, 6), horseMat);
-      leg.position.set(sx, 8, sz);
+  const chanfron = new THREE.Mesh(new THREE.BoxGeometry(11.5, 2.2, 6.4), armorMat);
+  chanfron.position.set(30, 41.5, 0);
+  chanfron.rotation.z = -0.28;
+  g.add(chanfron);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.4, 15, 6), maneMat);
+  tail.position.set(-24, 19, 0);
+  tail.rotation.z = 0.38;
+  g.add(tail);
+  for (const sx of [-15, 15]) {
+    for (const sz of [-6.0, 6.0]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 1.7, 17.5, 7), horseMat);
+      leg.position.set(sx, 8.8, sz);
       g.add(leg);
+      const hoof = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 2.5, 6), maneMat);
+      hoof.position.set(sx, 1.2, sz);
+      g.add(hoof);
     }
   }
-  // Armored rider + lance + pennant
-  const rider = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 14, 8), armorMat);
-  rider.position.set(-2, 36, 0);
+  // Armored knight rider + tilted jousting shield + plumed helm
+  const rider = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 4.6, 15, 8), armorMat);
+  rider.position.set(-1, 37.5, 0);
   g.add(rider);
-  const helm = new THREE.Mesh(new THREE.SphereGeometry(4.2, 8, 6), armorMat);
-  helm.position.set(-2, 46, 0);
+  const helm = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.2, 7.2, 8), armorMat);
+  helm.position.set(-1, 48.0, 0);
   g.add(helm);
-  const lance = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 58, 6), lanceMat);
-  lance.rotation.z = -Math.PI / 2;
-  lance.position.set(22, 36, 7.5);
-  g.add(lance);
-  const pennant = new THREE.Mesh(new THREE.BoxGeometry(12, 5.5, 0.8), clothMat);
-  pennant.position.set(42, 39, 7.5);
-  g.add(pennant);
-
+  const plume = new THREE.Mesh(new THREE.BoxGeometry(8.5, 5.2, 1.8), clothMat);
+  plume.position.set(-4, 53.2, 0);
+  g.add(plume);
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(10.5, 13.5, 2.0), clothMat);
+  shield.position.set(2, 37.5, -8.5);
+  shield.rotation.y = 0.2;
+  g.add(shield);
   mergeGroupInPlace(g);
-  return g;
+
+  // Articulated couched steel-tipped lance + fluttering team pennant (thrusts on melee strike!)
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(2, 36.5, 8.5);
+  const lance = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.8, 66, 7), lanceMat);
+  lance.rotation.z = -Math.PI / 2;
+  lance.position.set(24, 0, 0);
+  weaponGroup.add(lance);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(1.9, 10, 6), armorMat);
+  tip.rotation.z = -Math.PI / 2;
+  tip.position.set(61, 0, 0);
+  weaponGroup.add(tip);
+  const pennant = new THREE.Mesh(new THREE.BoxGeometry(15, 6.2, 0.9), clothMat);
+  pennant.position.set(46, 3.8, 0);
+  weaponGroup.add(pennant);
+  mergeGroupInPlace(weaponGroup);
+
+  g.add(weaponGroup);
+  return { group: g, weaponGroup };
 }
 
-function createCatapultMesh(teamColor: number): { group: THREE.Group; turret: THREE.Group } {
+function createCatapultMesh(teamColor: number): {
+  group: THREE.Group;
+  turret: THREE.Group;
+  weaponGroup: THREE.Group;
+} {
   const group = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x333942, roughness: 0.5, metalness: 0.7 });
-  const bannerMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.7 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.88 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4a2e16, roughness: 0.92 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x333942, roughness: 0.45, metalness: 0.78 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc2a678, roughness: 0.95 });
+  const bannerMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65 });
   const fireMat = new THREE.MeshBasicMaterial({ color: 0xff6b1a });
 
-  // Heavy wheeled siege chassis
-  const base = new THREE.Mesh(new THREE.BoxGeometry(78, 12, 48), woodMat);
-  base.position.set(0, 15, 0);
+  // Reinforced timber siege chassis + spoked iron-rimmed wheels
+  const base = new THREE.Mesh(new THREE.BoxGeometry(84, 13, 52), woodMat);
+  base.position.set(0, 16, 0);
   group.add(base);
-  for (const sx of [-28, 28]) {
-    for (const sz of [-27, 27]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 6, 12), woodMat);
+  for (const sz of [-22, 22]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(90, 8, 7), darkWoodMat);
+    rail.position.set(0, 21, sz);
+    group.add(rail);
+  }
+  for (const sx of [-30, 30]) {
+    for (const sz of [-29, 29]) {
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(14.5, 14.5, 6.5, 14), ironMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(sx, 14.5, sz);
+      group.add(rim);
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(12.2, 12.2, 7.0, 12), woodMat);
       wheel.rotation.x = Math.PI / 2;
-      wheel.position.set(sx, 13, sz);
+      wheel.position.set(sx, 14.5, sz);
       group.add(wheel);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 7, 8), ironMat);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 8.2, 8), ironMat);
       hub.rotation.x = Math.PI / 2;
-      hub.position.set(sx, 13, sz);
+      hub.position.set(sx, 14.5, sz);
       group.add(hub);
     }
   }
-  const turret = new THREE.Group();
-  turret.position.set(0, 20, 0);
-  for (const sz of [-18, 18]) {
-    const upright = new THREE.Mesh(new THREE.BoxGeometry(10, 34, 6), woodMat);
-    upright.position.set(6, 17, sz);
-    turret.add(upright);
-  }
-  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(10, 7, 42), woodMat);
-  crossbar.position.set(6, 33, 0);
-  turret.add(crossbar);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(58, 5, 5), woodMat);
-  arm.position.set(-10, 26, 0);
-  arm.rotation.z = 0.55;
-  turret.add(arm);
-  const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(8.5, 0), fireMat);
-  boulder.position.set(-32, 39, 0);
-  turret.add(boulder);
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(14, 10, 1.5), bannerMat);
-  banner.position.set(6, 40, 20);
-  turret.add(banner);
-
   mergeGroupInPlace(group);
+
+  const turret = new THREE.Group();
+  turret.position.set(0, 22, 0);
+  for (const sz of [-19, 19]) {
+    const upright = new THREE.Mesh(new THREE.BoxGeometry(11, 38, 7), woodMat);
+    upright.position.set(10, 19, sz);
+    turret.add(upright);
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(30, 6, 6), darkWoodMat);
+    brace.position.set(-4, 15, sz);
+    brace.rotation.z = 0.72;
+    turret.add(brace);
+  }
+  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(12, 8, 46), darkWoodMat);
+  crossbar.position.set(10, 36, 0);
+  turret.add(crossbar);
+  const torsionCoil = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 36, 10), ropeMat);
+  torsionCoil.rotation.x = Math.PI / 2;
+  torsionCoil.position.set(14, 7, 0);
+  turret.add(torsionCoil);
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 1.6), bannerMat);
+  banner.position.set(10, 44, 21);
+  turret.add(banner);
   mergeGroupInPlace(turret);
+
+  // Articulated throwing arm + flaming boulder sling cup (whips forward on launch!)
+  const weaponGroup = new THREE.Group();
+  weaponGroup.position.set(14, 7, 0);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(64, 5.5, 5.5), woodMat);
+  arm.position.set(-28, 16, 0);
+  arm.rotation.z = -0.45;
+  weaponGroup.add(arm);
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 5.5, 7, 8), ironMat);
+  cup.position.set(-54, 29, 0);
+  weaponGroup.add(cup);
+  const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(9.2, 0), fireMat);
+  boulder.position.set(-54, 34, 0);
+  weaponGroup.add(boulder);
+  mergeGroupInPlace(weaponGroup);
+
+  turret.add(weaponGroup);
   group.add(turret);
-  return { group, turret };
+  return { group, turret, weaponGroup };
 }
 
-function createHawkMesh(teamColor: number): THREE.Group {
+function createHawkMesh(teamColor: number): {
+  group: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+} {
   const g = new THREE.Group();
-  const featherMat = new THREE.MeshStandardMaterial({ color: 0x543a24, roughness: 0.85 });
-  const tipMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.5 });
-  const body = new THREE.Mesh(new THREE.ConeGeometry(4.2, 22, 6), featherMat);
+  const featherMat = new THREE.MeshStandardMaterial({ color: 0x4e3520, roughness: 0.82 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.45 });
+  const beakMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 });
+
+  const body = new THREE.Mesh(new THREE.ConeGeometry(4.5, 24, 7), featherMat);
   body.rotation.x = Math.PI / 2;
   g.add(body);
-  for (const s of [-1, 1]) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 9), featherMat);
-    wing.position.set(s * 12, 1.5, 0);
-    wing.rotation.y = s * -0.22;
-    g.add(wing);
-    const tip = new THREE.Mesh(new THREE.BoxGeometry(8, 1.5, 6), tipMat);
-    tip.position.set(s * 24, 2.2, -2);
-    g.add(tip);
-  }
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5.5, 5), beakMat);
+  beak.rotation.x = Math.PI / 2;
+  beak.position.set(0, -0.5, 13.5);
+  g.add(beak);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(10, 1.2, 8), tipMat);
+  tail.position.set(0, 0.5, -13);
+  g.add(tail);
   mergeGroupInPlace(g);
-  return g;
+
+  const makeWing = (side: number) => {
+    const w = new THREE.Group();
+    w.position.set(side * 3.5, 1.0, 1.0);
+    const inner = new THREE.Mesh(new THREE.BoxGeometry(18, 1.5, 10), featherMat);
+    inner.position.set(side * 9, 0.5, -1);
+    inner.rotation.y = side * -0.18;
+    w.add(inner);
+    const outer = new THREE.Mesh(new THREE.BoxGeometry(12, 1.3, 7), tipMat);
+    outer.position.set(side * 22, 1.2, -3.5);
+    outer.rotation.y = side * -0.34;
+    w.add(outer);
+    mergeGroupInPlace(w);
+    return w;
+  };
+  const leftLeg = makeWing(-1);
+  const rightLeg = makeWing(1);
+  g.add(leftLeg);
+  g.add(rightLeg);
+  return { group: g, leftLeg, rightLeg };
 }
 
 function createSpaceFighterMesh(teamColor: number): THREE.Group {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.3, metalness: 0.72 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.4 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.9 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.82 });
+  const darkHullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.78 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.32, metalness: 0.45 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.08, metalness: 0.92, emissive: 0x0369a1, emissiveIntensity: 0.35 });
   const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
 
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(7.5, 42, 6), hullMat);
+  // Sculpted interceptor fuselage + armored spine
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(7.2, 46, 6), hullMat);
   nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 0, 4);
+  nose.position.set(0, 0, 6);
   g.add(nose);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 14), glassMat);
-  canopy.position.set(0, 4.2, 2);
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(8.5, 5.2, 26), darkHullMat);
+  spine.position.set(0, 1.5, -6);
+  g.add(spine);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.8, 4.6, 15), glassMat);
+  canopy.position.set(0, 4.6, 3);
   g.add(canopy);
-  // Swept delta wings
+  // Swept delta wings + vertical tail fins + wingtip laser cannons + glowing twin ion thrusters
   for (const s of [-1, 1]) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(28, 2.2, 16), accentMat);
-    wing.position.set(s * 14, -0.5, -5);
-    wing.rotation.y = s * -0.42;
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(30, 2.0, 16), accentMat);
+    wing.position.set(s * 15, -0.5, -6);
+    wing.rotation.y = s * -0.44;
     g.add(wing);
-    const thruster = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.2, 6, 8), glowMat);
-    thruster.rotation.x = Math.PI / 2;
-    thruster.position.set(s * 5.2, 0, -17);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 10.5, 11), hullMat);
+    fin.position.set(s * 12, 5.0, -13);
+    fin.rotation.z = s * -0.22;
+    g.add(fin);
+    const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 18, 6), darkHullMat);
+    cannon.rotation.x = Math.PI / 2;
+    cannon.position.set(s * 24, -0.5, 2);
+    g.add(cannon);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 7, 8), darkHullMat);
+    nozzle.rotation.x = Math.PI / 2;
+    nozzle.position.set(s * 5.6, 0, -19);
+    g.add(nozzle);
+    const thruster = new THREE.Mesh(new THREE.ConeGeometry(2.8, 12, 8), glowMat);
+    thruster.rotation.x = -Math.PI / 2;
+    thruster.position.set(s * 5.6, 0, -27);
     g.add(thruster);
   }
   mergeGroupInPlace(g);
@@ -3581,20 +3945,29 @@ function createSpaceFighterMesh(teamColor: number): THREE.Group {
 
 function createSpaceBomberMesh(teamColor: number): THREE.Group {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.75 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.5 });
-  const coreMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.82 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.32, metalness: 0.5 });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xff6b1a });
+  const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
 
   for (const s of [-1, 1]) {
-    const pod = new THREE.Mesh(new THREE.BoxGeometry(8, 7, 30), hullMat);
-    pod.position.set(s * 11, 0, 0);
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(9.5, 8.2, 34), hullMat);
+    pod.position.set(s * 12.5, 0, 0);
     g.add(pod);
+    const wingTip = new THREE.Mesh(new THREE.BoxGeometry(14, 2.2, 12), accentMat);
+    wingTip.position.set(s * 23, 0, -5);
+    wingTip.rotation.z = s * -0.25;
+    g.add(wingTip);
+    const eng = new THREE.Mesh(new THREE.ConeGeometry(3.2, 11, 8), glowMat);
+    eng.rotation.x = -Math.PI / 2;
+    eng.position.set(s * 12.5, 0, -22);
+    g.add(eng);
   }
-  const wing = new THREE.Mesh(new THREE.BoxGeometry(36, 3.2, 14), accentMat);
-  wing.position.set(0, 0, -2);
-  g.add(wing);
-  const core = new THREE.Mesh(new THREE.SphereGeometry(5.5, 10, 8), coreMat);
-  core.position.set(0, 1, 5);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(24, 5.0, 15), accentMat);
+  bridge.position.set(0, 1.0, -2);
+  g.add(bridge);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(6.5, 10, 8), coreMat);
+  core.position.set(0, 0.5, 7);
   g.add(core);
 
   mergeGroupInPlace(g);
@@ -3603,40 +3976,70 @@ function createSpaceBomberMesh(teamColor: number): THREE.Group {
 
 function createSpaceCruiserMesh(teamColor: number): { group: THREE.Group; turret: THREE.Group } {
   const group = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.78 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.32, metalness: 0.84 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.8 });
   const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.5 });
   const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
+  const windowMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
 
-  // Capital ship aligned along +X (tank heading convention)
-  const mainHull = new THREE.Mesh(new THREE.BoxGeometry(155, 28, 56), hullMat);
+  // Multi-tiered capital warship hull aligned along +X (tank heading convention)
+  const mainHull = new THREE.Mesh(new THREE.BoxGeometry(165, 28, 60), hullMat);
   group.add(mainHull);
-  const prow = new THREE.Mesh(new THREE.ConeGeometry(34, 65, 4), hullMat);
+  const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(118, 14, 42), darkMat);
+  upperDeck.position.set(-10, 18, 0);
+  group.add(upperDeck);
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(36, 72, 4), hullMat);
   prow.rotation.z = -Math.PI / 2;
   prow.rotation.x = Math.PI / 4;
-  prow.position.set(105, 0, 0);
+  prow.position.set(112, 0, 0);
   group.add(prow);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(120, 30, 18), accentMat);
-  stripe.position.set(10, 0.5, 0);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(128, 30, 16), accentMat);
+  stripe.position.set(12, 0.5, 0);
   group.add(stripe);
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(32, 26, 26), hullMat);
-  bridge.position.set(-42, 24, 0);
-  group.add(bridge);
-  for (const sz of [-18, 0, 18]) {
-    const eng = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 10, 12, 8), glowMat);
-    eng.rotation.z = Math.PI / 2;
-    eng.position.set(-82, 0, sz);
-    group.add(eng);
+  // Glowing flank viewport strips & recessed hangar bays
+  for (const sz of [-30.5, 30.5]) {
+    const winStrip = new THREE.Mesh(new THREE.BoxGeometry(92, 3.2, 1.2), windowMat);
+    winStrip.position.set(10, 4, sz);
+    group.add(winStrip);
+    const sideFin = new THREE.Mesh(new THREE.BoxGeometry(62, 6, 18), darkMat);
+    sideFin.position.set(-28, -4, sz * 1.18);
+    group.add(sideFin);
+  }
+  // Tiered command bridge tower + sensor mast
+  const bridgeBase = new THREE.Mesh(new THREE.BoxGeometry(36, 22, 30), hullMat);
+  bridgeBase.position.set(-46, 30, 0);
+  group.add(bridgeBase);
+  const bridgeTop = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 42), accentMat);
+  bridgeTop.position.set(-46, 44, 0);
+  group.add(bridgeTop);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.5, 22, 6), darkMat);
+  mast.position.set(-46, 58, 0);
+  group.add(mast);
+  // 5-nozzle main ion engine bank with glowing exhaust cones
+  for (const sz of [-22, -11, 0, 11, 22]) {
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.0, 14, 8), darkMat);
+    nozzle.rotation.z = Math.PI / 2;
+    nozzle.position.set(-86, 0, sz);
+    group.add(nozzle);
+    const flame = new THREE.Mesh(new THREE.ConeGeometry(6.0, 26, 8), glowMat);
+    flame.rotation.z = Math.PI / 2;
+    flame.position.set(-104, 0, sz);
+    group.add(flame);
   }
 
+  // Rotating twin-barrel dorsal plasma cannon turret
   const turret = new THREE.Group();
-  turret.position.set(18, 18, 0);
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 12, 10), accentMat);
+  turret.position.set(22, 26, 0);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(18, 20, 14, 10), accentMat);
   turret.add(base);
-  for (const sz of [-5, 5]) {
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 68, 8), hullMat);
+  for (const sz of [-5.5, 5.5]) {
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.4, 72, 8), hullMat);
     barrel.rotation.z = -Math.PI / 2;
-    barrel.position.set(36, 2, sz);
+    barrel.position.set(38, 2, sz);
     turret.add(barrel);
+    const muzzleGlow = new THREE.Mesh(new THREE.SphereGeometry(3.4, 6, 6), glowMat);
+    muzzleGlow.position.set(74, 2, sz);
+    turret.add(muzzleGlow);
   }
 
   mergeGroupInPlace(group);
@@ -3647,27 +4050,36 @@ function createSpaceCruiserMesh(teamColor: number): { group: THREE.Group; turret
 
 function createSpaceFrigateMesh(teamColor: number): THREE.Group {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.76 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.38, metalness: 0.45 });
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.28, metalness: 0.82 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.78 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.45 });
   const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
 
-  const core = new THREE.Mesh(new THREE.BoxGeometry(88, 16, 24), hullMat);
+  const core = new THREE.Mesh(new THREE.BoxGeometry(92, 16, 26), hullMat);
   g.add(core);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(16, 36, 4), accentMat);
+  const dorsal = new THREE.Mesh(new THREE.BoxGeometry(44, 12, 14), darkMat);
+  dorsal.position.set(-12, 12, 0);
+  g.add(dorsal);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(17, 42, 4), accentMat);
   nose.rotation.z = -Math.PI / 2;
   nose.rotation.x = Math.PI / 4;
-  nose.position.set(60, 0, 0);
+  nose.position.set(66, 0, 0);
   g.add(nose);
-  for (const sz of [-24, 24]) {
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(16, 5, 22), hullMat);
-    strut.position.set(-8, 0, sz * 0.55);
+  for (const sz of [-25, 25]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(20, 5, 24), darkMat);
+    strut.position.set(-6, 0, sz * 0.55);
     g.add(strut);
-    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.5, 54, 8), accentMat);
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 6.8, 58, 8), accentMat);
     nacelle.rotation.z = Math.PI / 2;
-    nacelle.position.set(-6, 0, sz);
+    nacelle.position.set(-4, 0, sz);
     g.add(nacelle);
-    const eng = new THREE.Mesh(new THREE.SphereGeometry(5.5, 8, 6), glowMat);
-    eng.position.set(-34, 0, sz);
+    const gun = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.8, 22, 6), hullMat);
+    gun.rotation.z = -Math.PI / 2;
+    gun.position.set(32, 0, sz);
+    g.add(gun);
+    const eng = new THREE.Mesh(new THREE.ConeGeometry(5.5, 20, 8), glowMat);
+    eng.rotation.z = Math.PI / 2;
+    eng.position.set(-42, 0, sz);
     g.add(eng);
   }
   mergeGroupInPlace(g);
@@ -4013,6 +4425,7 @@ export function Arena3D({
         }
         if (!isSpaceEra) {
           streetscapeGroup = buildStreetscape(
+            era,
             isMedievalEra ? "forest" : mapId,
             terrainFeatures,
             structures,
@@ -4113,6 +4526,8 @@ export function Arena3D({
         tankTreads: Array<{ mesh: THREE.Mesh; u: number; side: number }>;
         treadPhase: number;
         lastTrackPos: [number, number];
+        prevShotsFired: number;
+        attackAnim: number;
       }
     >();
 
@@ -4490,7 +4905,38 @@ export function Arena3D({
       const isCollapse = exp.id.startsWith("collapse-");
       const nearGround = exp.altitude <= groundZ + (isShellBlast || isCollapse ? 56 : 28);
 
+      const isSpaceNow = simRef.current?.era === "space";
       if (exp.isBlast) {
+        if (isSpaceNow) {
+          // Zero-G space explosion: expanding sparks & hull fragments ONLY (no craters, no scorch, no rising fire/smoke!)
+          blastFlashLight.position.set(ex, exp.altitude, ez);
+          blastFlashIntensity = 3.5;
+          const fragCount = Math.min(10, Math.max(0, 120 - envParticles.length));
+          for (let i = 0; i < fragCount; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const elev = (Math.random() - 0.5) * Math.PI;
+            const spd = 80 + Math.random() * 190;
+            const isSpark = i % 2 === 0;
+            const m = new THREE.Mesh(debrisGeo, isSpark ? sparkMat : debrisMat);
+            const sc = isSpark ? 0.65 : 1.1 + Math.random() * 1.2;
+            m.scale.setScalar(sc);
+            m.position.set(ex, exp.altitude, ez);
+            debrisGroup.add(m);
+            envParticles.push({
+              mesh: m,
+              vx: Math.cos(ang) * Math.cos(elev) * spd,
+              vy: Math.sin(elev) * spd,
+              vz: Math.sin(ang) * Math.cos(elev) * spd,
+              age: 0,
+              maxAge: 0.7 + Math.random() * 0.45,
+              kind: "spark",
+              baseScale: sc,
+              spinX: (Math.random() - 0.5) * 14,
+              spinZ: (Math.random() - 0.5) * 14,
+            });
+          }
+          return;
+        }
         // Real 3D concave dent carved directly into BOTH terrain sand AND asphalt roads!
         if (nearGround) {
           const craterR = isShellBlast
@@ -4954,19 +5400,33 @@ export function Arena3D({
       let tankTurret: THREE.Group | null = null;
       const uClass = unit.unitClass;
       if (uClass === "knight") {
-        group = createKnightMesh(color);
+        const built = createKnightMesh(color);
+        group = built.group;
+        leftLeg = built.leftLeg;
+        rightLeg = built.rightLeg;
+        weaponGroup = built.weaponGroup;
       } else if (uClass === "archer") {
-        group = createArcherMesh(color);
+        const built = createArcherMesh(color);
+        group = built.group;
+        leftLeg = built.leftLeg;
+        rightLeg = built.rightLeg;
+        weaponGroup = built.weaponGroup;
       } else if (uClass === "cavalry") {
-        group = createCavalryMesh(color);
+        const built = createCavalryMesh(color);
+        group = built.group;
+        weaponGroup = built.weaponGroup;
         group.rotation.order = "YXZ";
       } else if (uClass === "catapult") {
         const built = createCatapultMesh(color);
         group = built.group;
         tankTurret = built.turret;
+        weaponGroup = built.weaponGroup;
         group.rotation.order = "YXZ";
       } else if (uClass === "hawk") {
-        group = createHawkMesh(color);
+        const built = createHawkMesh(color);
+        group = built.group;
+        leftLeg = built.leftLeg;
+        rightLeg = built.rightLeg;
       } else if (uClass === "fighter") {
         group = createSpaceFighterMesh(color);
       } else if (uClass === "bomber") {
@@ -5167,6 +5627,8 @@ export function Arena3D({
         tankTreads,
         treadPhase: 0,
         lastTrackPos: [unit.pos[0], unit.pos[1]] as [number, number],
+        prevShotsFired: unit.shotsFired,
+        attackAnim: 0,
       };
       unitEntries.set(unit.id, entry);
       return entry;
@@ -5236,6 +5698,7 @@ export function Arena3D({
           sim.structureVersion,
         );
         birdGroup.visible = sim.era !== "space";
+        trackMarksMesh.visible = sim.era !== "space";
 
         sensorRing.visible = false;
         unitById.clear();
@@ -5258,6 +5721,26 @@ export function Arena3D({
 
           if (!unit.alive) {
             if (entry.xrayGroup) entry.xrayGroup.visible = false;
+            if (sim.era === "space") {
+              // Zero-G space: destroyed starships slowly drift & tumble in vacuum (NO ground fall, NO fire, NO smoke!)
+              if (entry.wasAlive) {
+                entry.wasAlive = false;
+                entry.deathProgress = 0;
+              }
+              entry.deathProgress = Math.min(1, entry.deathProgress + simDt * 0.45);
+              entry.corpseDecal.visible = false;
+              if (entry.wreckFire) entry.wreckFire.visible = false;
+              if (entry.deathProgress >= 1) {
+                entry.group.visible = false;
+              } else {
+                entry.group.visible = true;
+                entry.group.position.set(unit.pos[0], unit.altitude, unit.pos[1]);
+                entry.group.rotation.x += simDt * 1.4;
+                entry.group.rotation.z += simDt * 1.1;
+                entry.group.scale.setScalar(Math.max(0.05, 1 - entry.deathProgress * 0.85));
+              }
+              continue;
+            }
             if (unit.role === "combatant") {
               // Animated multi-phase dying collapse OR explosive obliteration / ragdoll blast launch!
               if (entry.wasAlive) {
@@ -5797,7 +6280,33 @@ export function Arena3D({
           entry.renderYaw += Math.max(-maxTurnStep, Math.min(maxTurnStep, dYaw));
           entry.group.rotation.y = entry.renderYaw;
 
-          if (unit.role === "tank" || unit.role === "truck") {
+          if (unit.shotsFired > entry.prevShotsFired) {
+            entry.prevShotsFired = unit.shotsFired;
+            entry.attackAnim = 1.0;
+          } else if (entry.attackAnim > 0) {
+            entry.attackAnim = Math.max(0, entry.attackAnim - simDt * 2.5);
+          }
+
+          if (sim.era === "space") {
+            // Pure zero-G 3D starship flight (NO ground height clamping, NO sand tracks!)
+            entry.group.position.set(unit.pos[0], unit.altitude, unit.pos[1]);
+            const pitch3d = Math.max(-0.55, Math.min(0.55, unit.vz * 0.0022));
+            const bankRoll = Math.max(-0.55, Math.min(0.55, -dYaw * 0.65));
+            if (unit.role === "tank" || unit.role === "truck") {
+              entry.group.rotation.set(bankRoll, entry.renderYaw, pitch3d);
+              if (entry.tankTurret) {
+                const th = unit.turretHeading ?? unit.heading;
+                const targetTurretYaw = Math.atan2(-th[1], th[0]);
+                let dTur = targetTurretYaw - entry.renderTurretYaw;
+                while (dTur > Math.PI) dTur -= Math.PI * 2;
+                while (dTur < -Math.PI) dTur += Math.PI * 2;
+                entry.renderTurretYaw += Math.max(-3.2 * simDt, Math.min(3.2 * simDt, dTur));
+                entry.tankTurret.rotation.y = entry.renderTurretYaw - entry.renderYaw;
+              }
+            } else {
+              entry.group.rotation.set(-pitch3d, entry.renderYaw, bankRoll);
+            }
+          } else if (unit.role === "tank" || unit.role === "truck") {
             // 4-corner wheel/track sampling for true 3D pitch + roll + crest clearance on uneven terrain
             const hx = Math.cos(entry.renderYaw);
             const hz = -Math.sin(entry.renderYaw);
@@ -5823,12 +6332,36 @@ export function Arena3D({
             );
             entry.group.rotation.set(slopeRoll, entry.renderYaw, slopePitch);
 
+            // Cavalry gallop bounce + lance thrust animation, Catapult throwing-arm whip & crank!
+            if (unit.unitClass === "cavalry") {
+              const spd = Math.hypot(unit.vel[0], unit.vel[1]);
+              if (spd > 18) {
+                entry.stridePhase += simDt * (spd * 0.045);
+                entry.group.position.y += Math.abs(Math.sin(entry.stridePhase)) * 4.5;
+                entry.group.rotation.z += Math.sin(entry.stridePhase) * 0.06;
+              }
+              if (entry.weaponGroup) {
+                const thrust = Math.sin(entry.attackAnim * Math.PI);
+                entry.weaponGroup.position.x = 2 + thrust * 16;
+                entry.weaponGroup.rotation.z = -thrust * 0.22;
+              }
+            } else if (unit.unitClass === "catapult" && entry.weaponGroup) {
+              if (entry.attackAnim > 0) {
+                entry.weaponGroup.rotation.z = -1.25 * Math.sin(entry.attackAnim * Math.PI * 0.85);
+              } else if (unit.reloadTimer > 0) {
+                const crankFrac = Math.min(1, unit.reloadTimer / 5.0);
+                entry.weaponGroup.rotation.z = -0.75 * crankFrac;
+              } else {
+                entry.weaponGroup.rotation.z = 0;
+              }
+            }
+
             // Leave twin caterpillar tread / 6x6 tire trails in the sand when driving off-road!
             const trkDist = Math.hypot(
               unit.pos[0] - entry.lastTrackPos[0],
               unit.pos[1] - entry.lastTrackPos[1],
             );
-            if (trkDist >= 20) {
+            if (trkDist >= 20 && unit.unitClass !== "cavalry") {
               entry.lastTrackPos[0] = unit.pos[0];
               entry.lastTrackPos[1] = unit.pos[1];
               if (!isOnAsphaltRoad(unit.pos[0], unit.pos[1])) {
@@ -5909,6 +6442,12 @@ export function Arena3D({
             for (const r of entry.rotors) {
               r.rotation.y += simDt * 28;
             }
+            // Flapping wings for Medieval War Hawks!
+            if (unit.unitClass === "hawk" && entry.leftLeg && entry.rightLeg) {
+              const flap = Math.sin(simTimeSec * 14 + unit.index * 2.1) * 0.55;
+              entry.leftLeg.rotation.z = flap;
+              entry.rightLeg.rotation.z = -flap;
+            }
           } else if (entry.leftLeg && entry.rightLeg) {
             // Smooth articulated crouch transition + high-knee stair climbing + truck jump-out hop
             const targetCrouch = unit.crouching ? 1 : 0;
@@ -5954,6 +6493,16 @@ export function Arena3D({
                 (unit.sprinting ? 0.78 : 0.55 - cb * 0.2);
               entry.leftLeg.rotation.x = -cb * 0.35 + swing;
               entry.rightLeg.rotation.x = cb * 0.32 - swing;
+              // Natural knee bend during stride & sprint (trailing/lifting leg bends cleanly at the knee!)
+              const leftKnee = entry.leftLeg.getObjectByName("knee");
+              const rightKnee = entry.rightLeg.getObjectByName("knee");
+              const bendAmp = unit.sprinting ? 1.05 : 0.72;
+              if (leftKnee) {
+                leftKnee.rotation.x = Math.max(0, -Math.sin(entry.stridePhase - 0.55)) * bendAmp + cb * 0.45;
+              }
+              if (rightKnee) {
+                rightKnee.rotation.x = Math.max(0, Math.sin(entry.stridePhase - 0.55)) * bendAmp + cb * 0.45;
+              }
               entry.group.position.y =
                 y -
                 crouchDrop +
@@ -5967,13 +6516,42 @@ export function Arena3D({
               const idleRight = cb * 0.54;
               entry.leftLeg.rotation.x += (idleLeft - entry.leftLeg.rotation.x) * (1 - Math.exp(-12 * simDt));
               entry.rightLeg.rotation.x += (idleRight - entry.rightLeg.rotation.x) * (1 - Math.exp(-12 * simDt));
+              const leftKnee = entry.leftLeg.getObjectByName("knee");
+              const rightKnee = entry.rightLeg.getObjectByName("knee");
+              if (leftKnee) {
+                leftKnee.rotation.x += (cb * 1.05 - leftKnee.rotation.x) * (1 - Math.exp(-12 * simDt));
+              }
+              if (rightKnee) {
+                rightKnee.rotation.x += (cb * 0.95 - rightKnee.rotation.x) * (1 - Math.exp(-12 * simDt));
+              }
               entry.group.position.y = y + 0.6 - crouchDrop;
               entry.group.rotation.x = cb * 0.2;
             }
             if (entry.weaponGroup && !isClimbingStairs) {
-              const targetWepX = isReloading ? 0.45 : -cb * 0.1;
-              entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * simDt));
-              if (isSimRunning) entry.weaponGroup.rotation.z *= 0.85;
+              if (unit.unitClass === "knight") {
+                // Dramatic overhead-to-diagonal broadsword slash animation!
+                const slash = Math.sin(entry.attackAnim * Math.PI);
+                entry.weaponGroup.rotation.x = -1.45 * slash;
+                entry.weaponGroup.rotation.z = -0.55 * slash;
+              } else if (unit.unitClass === "archer") {
+                // Visible longbow draw-back during 1.45s arrow reload + release snap!
+                if (entry.attackAnim > 0) {
+                  const recoil = Math.sin(entry.attackAnim * Math.PI);
+                  entry.weaponGroup.rotation.x = -0.28 * recoil;
+                  entry.weaponGroup.position.z = 4.5 + 2.2 * recoil;
+                } else if (unit.reloadTimer > 0) {
+                  const drawFrac = Math.min(1, 1 - unit.reloadTimer / 1.45);
+                  entry.weaponGroup.rotation.x = -0.18 * drawFrac;
+                  entry.weaponGroup.position.z = 4.5 - 2.6 * drawFrac;
+                } else {
+                  entry.weaponGroup.rotation.x = 0;
+                  entry.weaponGroup.position.z = 4.5;
+                }
+              } else {
+                const targetWepX = isReloading ? 0.45 : -cb * 0.1;
+                entry.weaponGroup.rotation.x += (targetWepX - entry.weaponGroup.rotation.x) * (1 - Math.exp(-12 * simDt));
+                if (isSimRunning) entry.weaponGroup.rotation.z *= 0.85;
+              }
             }
           }
           entry.prevAlt = unit.altitude;
@@ -6213,15 +6791,18 @@ export function Arena3D({
             fireSp.position.set(exp.pos[0], exp.altitude + 10 + t * 22, exp.pos[1]);
             fireSp.scale.set(coreScale, coreScale * 0.85, 1);
 
-            const cloudScale = 44 + t * exp.scale * 2.7;
-            const cloudSp = acquireFxSprite(
-              smokeSpriteTex,
-              t < 0.35 ? 0xd97706 : 0x3f3a36,
-              Math.max(0, (1 - t * 0.85) * 0.65),
-              false,
-            );
-            cloudSp.position.set(exp.pos[0], exp.altitude + 16 + t * 34, exp.pos[1]);
-            cloudSp.scale.set(cloudScale, cloudScale * 0.9, 1);
+            // In Space 3D vacuum, skip dark atmospheric smoke clouds — render clean plasma shockwave glow only!
+            if (sim.era !== "space") {
+              const cloudScale = 44 + t * exp.scale * 2.7;
+              const cloudSp = acquireFxSprite(
+                smokeSpriteTex,
+                t < 0.35 ? 0xd97706 : 0x3f3a36,
+                Math.max(0, (1 - t * 0.85) * 0.65),
+                false,
+              );
+              cloudSp.position.set(exp.pos[0], exp.altitude + 16 + t * 34, exp.pos[1]);
+              cloudSp.scale.set(cloudScale, cloudScale * 0.9, 1);
+            }
           } else {
             const s = 10 + t * exp.scale * 1.4;
             const sp = acquireFxSprite(
@@ -6763,12 +7344,12 @@ export function Arena3D({
         className="w-full h-full cursor-grab active:cursor-grabbing select-none touch-none"
         aria-label="Tilted 3D tactical combat arena"
       />
-      {/* Live 3D Camera Compass (clickable to snap North-up) */}
+      {/* Live 3D Camera Compass (top-right, clear of map pills & bottom-left event log) */}
       <button
         type="button"
         onClick={() => snapNorthRef.current?.()}
         title="Click to snap North-up"
-        className="absolute bottom-3 left-3 z-20 flex flex-col items-center gap-0.5 select-none group cursor-pointer"
+        className="absolute top-14 right-3 z-20 flex flex-col items-center gap-0.5 select-none group cursor-pointer"
       >
         <div className="relative w-12 h-12 rounded-full bg-slate-950/75 border border-slate-700/80 backdrop-blur-sm shadow-lg flex items-center justify-center group-hover:border-sky-400/80 transition-colors">
           {/* Fixed top lubber triangle */}

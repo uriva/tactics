@@ -1240,6 +1240,173 @@ const TORPEDO_SPEED = 1140;
 const TORPEDO_DAMAGE = 440;
 const TORPEDO_BLAST_RADIUS = 195;
 
+function createMedievalCastleTerrain(): TerrainFeature[] {
+  return [
+    {
+      id: "castle-hill",
+      cx: 0,
+      cy: 0,
+      w: 2100,
+      h: 2100,
+      elevation: 54,
+      blend: 520,
+    },
+    {
+      id: "west-ridge",
+      cx: -2350,
+      cy: -980,
+      w: 880,
+      h: 720,
+      elevation: 38,
+      blend: 360,
+    },
+    {
+      id: "east-ridge",
+      cx: 2350,
+      cy: 980,
+      w: 880,
+      h: 720,
+      elevation: 38,
+      blend: 360,
+    },
+    {
+      id: "north-knoll",
+      cx: 0,
+      cy: -2250,
+      w: 820,
+      h: 640,
+      elevation: 44,
+      blend: 340,
+    },
+    {
+      id: "south-knoll",
+      cx: 0,
+      cy: 2250,
+      w: 820,
+      h: 640,
+      elevation: 44,
+      blend: 340,
+    },
+  ];
+}
+
+function createMedievalCastleStructures(
+  terrainFeatures: readonly TerrainFeature[],
+): ArenaStructure[] {
+  const structures: ArenaStructure[] = [];
+  const gAlt = (x: number, y: number) =>
+    sampleTerrainHeight(x, y, terrainFeatures, ARENA_RADIUS);
+
+  // 1. Central 3-story Grand Castle Keep (enterable with 4 gates & interior stairs)
+  const keepW = 290;
+  const keepH = 290;
+  structures.push({
+    id: "castle-keep",
+    name: "Grand Castle Keep",
+    pos: [0, 0],
+    w: keepW,
+    h: keepH,
+    height: 3 * FLOOR_HEIGHT,
+    baseAlt: gAlt(0, 0),
+    radius: Math.hypot(keepW, keepH) * 0.5,
+    kind: "building",
+    floors: 3,
+    floorHeight: FLOOR_HEIGHT,
+    wallThickness: BUILDING_WALL_THICKNESS,
+    doors: [
+      { side: "west", offset: 0, width: DOOR_WIDTH + 14 },
+      { side: "east", offset: 0, width: DOOR_WIDTH + 14 },
+      { side: "north", offset: 0, width: DOOR_WIDTH },
+      { side: "south", offset: 0, width: DOOR_WIDTH },
+    ],
+    stairs: [
+      { pos: [-72, -72], fromFloor: 0, toFloor: 1, radius: STAIR_RADIUS },
+      { pos: [72, 72], fromFloor: 1, toFloor: 2, radius: STAIR_RADIUS },
+    ],
+  });
+
+  // 2. 4 Corner Bastion Watchtowers (2-story enterable towers framing the castle courtyard)
+  const bastionCoords: Array<[string, string, number, number]> = [
+    ["bastion-nw", "NW Bastion Tower", -680, -680],
+    ["bastion-ne", "NE Bastion Tower", 680, -680],
+    ["bastion-sw", "SW Bastion Tower", -680, 680],
+    ["bastion-se", "SE Bastion Tower", 680, 680],
+  ];
+  for (const [id, name, bx, by] of bastionCoords) {
+    structures.push({
+      id,
+      name,
+      pos: [bx, by],
+      w: 170,
+      h: 170,
+      height: 2 * FLOOR_HEIGHT,
+      baseAlt: gAlt(bx, by),
+      radius: Math.hypot(170, 170) * 0.5,
+      kind: "building",
+      floors: 2,
+      floorHeight: FLOOR_HEIGHT,
+      wallThickness: BUILDING_WALL_THICKNESS,
+      doors: [
+        { side: bx < 0 ? "east" : "west", offset: 0, width: DOOR_WIDTH },
+        { side: by < 0 ? "south" : "north", offset: 0, width: DOOR_WIDTH },
+      ],
+      stairs: [
+        { pos: [bx, by], fromFloor: 0, toFloor: 1, radius: STAIR_RADIUS },
+      ],
+    });
+  }
+
+  // 3. Stone Curtain Walls with wide East, West, North & South Castle Gates (340u wide!)
+  const curtainWalls: Array<[string, string, number, number, number, number]> = [
+    ["wall-n-w", "North Curtain Wall", -360, -680, 380, 32],
+    ["wall-n-e", "North Curtain Wall", 360, -680, 380, 32],
+    ["wall-s-w", "South Curtain Wall", -360, 680, 380, 32],
+    ["wall-s-e", "South Curtain Wall", 360, 680, 380, 32],
+    ["wall-w-n", "West Gatehouse Wall", -680, -360, 32, 380],
+    ["wall-w-s", "West Gatehouse Wall", -680, 360, 32, 380],
+    ["wall-e-n", "East Gatehouse Wall", 680, -360, 32, 380],
+    ["wall-e-s", "East Gatehouse Wall", 680, 360, 32, 380],
+  ];
+  for (const [id, name, wx, wy, w, h] of curtainWalls) {
+    structures.push({
+      id,
+      name,
+      pos: [wx, wy],
+      w,
+      h,
+      height: 68,
+      baseAlt: gAlt(wx, wy),
+      radius: Math.hypot(w, h) * 0.5,
+      kind: "wall",
+    });
+  }
+
+  // 4. Outer Siege Barricades & Timber Stockades on West & East approaches
+  const barricades: Array<[string, number, number, number, number]> = [
+    ["barricade-w1", -1550, -340, 34, 170],
+    ["barricade-w2", -1550, 340, 34, 170],
+    ["barricade-e1", 1550, -340, 34, 170],
+    ["barricade-e2", 1550, 340, 34, 170],
+    ["barricade-n", 0, -1480, 190, 34],
+    ["barricade-s", 0, 1480, 190, 34],
+  ];
+  for (const [id, bx, by, w, h] of barricades) {
+    structures.push({
+      id,
+      name: "Siege Barricade",
+      pos: [bx, by],
+      w,
+      h,
+      height: 44,
+      baseAlt: gAlt(bx, by),
+      radius: Math.hypot(w, h) * 0.5,
+      kind: "wall",
+    });
+  }
+
+  return structures;
+}
+
 function createSpaceAsteroids(): ArenaStructure[] {
   const specs: Array<[number, number, number, number]> = [
     [0, 0, 80, 290],
@@ -1361,9 +1528,9 @@ function spawnTeamUnits(team: TeamId, era: EraId = "modern"): ShipState[] {
         maxHp: 85,
         energy: UNIT_MAX_ENERGY,
         maxEnergy: UNIT_MAX_ENERGY,
-        ammo: 24,
-        maxAmmo: 24,
-        reserveAmmo: 48,
+        ammo: 18,
+        maxAmmo: 18,
+        reserveAmmo: 0,
         reloadTimer: 0,
         stamina: INFANTRY_MAX_STAMINA,
         maxStamina: INFANTRY_MAX_STAMINA,
@@ -2324,6 +2491,21 @@ export class BattleSimulation {
       this.structures = createSpaceAsteroids();
       this.trees = [];
       this.streetlights = [];
+    } else if (this.era === "medieval") {
+      this.terrainFeatures = createMedievalCastleTerrain();
+      for (const unit of this.ships) {
+        const groundZ = this.getGroundHeight(unit.pos[0], unit.pos[1]);
+        unit.altitude =
+          unit.role === "drone" ? groundZ + DRONE_ALTITUDE : groundZ;
+      }
+      this.structures = createMedievalCastleStructures(this.terrainFeatures);
+      this.trees = createArenaTrees(
+        "forest",
+        this.terrainFeatures,
+        this.structures,
+        this.ships,
+      );
+      this.streetlights = [];
     } else {
       this.terrainFeatures =
         this.mapId === "random"
@@ -2344,14 +2526,11 @@ export class BattleSimulation {
         this.structures,
         this.ships,
       );
-      this.streetlights =
-        this.era === "medieval"
-          ? []
-          : createArenaStreetlights(
-              this.mapId,
-              this.terrainFeatures,
-              this.structures,
-            );
+      this.streetlights = createArenaStreetlights(
+        this.mapId,
+        this.terrainFeatures,
+        this.structures,
+      );
     }
     this.projectiles = [];
     this.grenades = [];
@@ -2499,6 +2678,18 @@ export class BattleSimulation {
     if (unit.role === "tank" || unit.role === "truck") {
       unit.vel = [0, 0];
       const byText = killer ? ` by ${killer.name}` : "";
+      const unitLabel =
+        unit.unitClass === "cruiser"
+          ? "Battlecruiser"
+          : unit.unitClass === "frigate"
+            ? "Frigate"
+            : unit.unitClass === "catapult"
+              ? "Catapult"
+              : unit.unitClass === "cavalry"
+                ? "Cavalry"
+                : unit.role === "tank"
+                  ? "Tank"
+                  : "Truck";
       this.recentTransmissions.push({
         id: `evt-${this.nextId++}`,
         from: unit.name,
@@ -2506,7 +2697,7 @@ export class BattleSimulation {
         channel: "event",
         origin: [unit.pos[0], unit.pos[1]],
         payload: {
-          text: `${unit.role === "tank" ? "Tank" : "Truck"} destroyed${byText}!`,
+          text: `${unitLabel} destroyed${byText}!`,
         },
         tick: this.tick,
         createdAt: this.elapsed,
@@ -4900,11 +5091,14 @@ export class BattleSimulation {
           // Combatants (unmounted), Tanks/Catapults/Cruisers, Space Frigates & Medieval Cavalry fire / melee!
           const isMeleeUnit =
             unit.unitClass === "knight" || unit.unitClass === "cavalry";
+          const isArcherStationary =
+            unit.unitClass !== "archer" || vecLen(unit.vel) <= 24;
           const canFireWeapon =
-            (isCombatant && !unit.mountedInId) ||
-            isTank ||
-            unit.unitClass === "frigate" ||
-            unit.unitClass === "cavalry";
+            ((isCombatant && !unit.mountedInId) ||
+              isTank ||
+              unit.unitClass === "frigate" ||
+              unit.unitClass === "cavalry") &&
+            isArcherStationary;
 
           if (
             canFireWeapon &&
@@ -5128,6 +5322,11 @@ export class BattleSimulation {
                     : unit.unitClass === "catapult"
                       ? 5.0
                       : TANK_RELOAD_TIME;
+              }
+            } else if (unit.unitClass === "archer") {
+              // Nocking & drawing the next longbow arrow takes realistic time!
+              if (unit.ammo > 0) {
+                unit.reloadTimer = 1.45;
               }
             } else if (unit.ammo === 0 && unit.reserveAmmo > 0) {
               unit.reloadTimer = RELOAD_DURATION;

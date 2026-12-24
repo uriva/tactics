@@ -2,12 +2,25 @@ import type { TransmissionMessage } from "../sim/types.ts";
 
 export function formatSpeakerName(from: string, team: "blue" | "red"): string {
   const side = team === "blue" ? "Blue" : "Red";
-  const trk = from.match(/TRK(\d+)/i);
-  if (trk) return `${side} Truck ${trk[1]}`;
-  const tnk = from.match(/TNK(\d+)/i) ?? from.match(/T(\d+)$/i);
-  if (tnk) return `${side} Tank ${tnk[1]}`;
-  const drn = from.match(/-D(\d+)/i);
-  if (drn) return `${side} Drone ${drn[1]}`;
+  const namedPatterns: Array<[RegExp, string]> = [
+    [/TRK(\d+)/i, "Truck"],
+    [/TNK(\d+)/i, "Tank"],
+    [/TANK$/i, "Tank"],
+    [/-D(\d+)/i, "Drone"],
+    [/KNT(\d+)/i, "Knight"],
+    [/ARC(\d+)/i, "Archer"],
+    [/CAV(\d+)/i, "Cavalry"],
+    [/CAT(\d+)/i, "Catapult"],
+    [/HWK(\d+)/i, "War Hawk"],
+    [/FTR(\d+)/i, "Starfighter"],
+    [/BMR(\d+)/i, "Bomber"],
+    [/CRS(\d+)/i, "Battlecruiser"],
+    [/FRG(\d+)/i, "Frigate"],
+  ];
+  for (const [re, label] of namedPatterns) {
+    const m = from.match(re);
+    if (m) return m[1] ? `${side} ${label} ${m[1]}` : `${side} ${label}`;
+  }
   const num = from.match(/(\d+)$/);
   if (num) return `${side} Trooper ${num[1]}`;
   return from;
@@ -46,8 +59,28 @@ export function formatRadioMessageBody(msg: TransmissionMessage): string {
         .replace(/R-TRK(\d+)/g, "Red Truck $1")
         .replace(/B-TNK(\d+)/g, "Blue Tank $1")
         .replace(/R-TNK(\d+)/g, "Red Tank $1")
+        .replace(/B-TANK/g, "Blue Tank")
+        .replace(/R-TANK/g, "Red Tank")
         .replace(/B-D(\d+)/g, "Blue Drone $1")
         .replace(/R-D(\d+)/g, "Red Drone $1")
+        .replace(/B-KNT(\d+)/g, "Blue Knight $1")
+        .replace(/R-KNT(\d+)/g, "Red Knight $1")
+        .replace(/B-ARC(\d+)/g, "Blue Archer $1")
+        .replace(/R-ARC(\d+)/g, "Red Archer $1")
+        .replace(/B-CAV(\d+)/g, "Blue Cavalry $1")
+        .replace(/R-CAV(\d+)/g, "Red Cavalry $1")
+        .replace(/B-CAT(\d+)/g, "Blue Catapult $1")
+        .replace(/R-CAT(\d+)/g, "Red Catapult $1")
+        .replace(/B-HWK(\d+)/g, "Blue War Hawk $1")
+        .replace(/R-HWK(\d+)/g, "Red War Hawk $1")
+        .replace(/B-FTR(\d+)/g, "Blue Starfighter $1")
+        .replace(/R-FTR(\d+)/g, "Red Starfighter $1")
+        .replace(/B-BMR(\d+)/g, "Blue Bomber $1")
+        .replace(/R-BMR(\d+)/g, "Red Bomber $1")
+        .replace(/B-CRS(\d+)/g, "Blue Battlecruiser $1")
+        .replace(/R-CRS(\d+)/g, "Red Battlecruiser $1")
+        .replace(/B-FRG(\d+)/g, "Blue Frigate $1")
+        .replace(/R-FRG(\d+)/g, "Red Frigate $1")
         .replace(/B-(\d+)/g, "Blue Trooper $1")
         .replace(/R-(\d+)/g, "Red Trooper $1");
     }

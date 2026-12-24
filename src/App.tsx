@@ -385,17 +385,23 @@ export function App() {
   const [era, setEra] = useState<EraId>("modern");
   const [mapId, setMapId] = useState<MapId>("random");
 
-  const handleEraChange = useCallback((nextEra: EraId) => {
-    setEra(nextEra);
-    const nextScript = getDefaultScriptForEra(nextEra);
-    setBlueScript(nextScript);
-    setRedScript(nextScript);
-    setSelectedShipId(null);
-    setFpvMode(false);
-    simRef.current.setScripts(nextScript, nextScript);
-    simRef.current.setEra(nextEra);
-    setSnapshot(simRef.current.getSnapshot());
-  }, []);
+  const handleEraChange = useCallback(
+    (nextEra: EraId) => {
+      setEra(nextEra);
+      const nextScript = getDefaultScriptForEra(nextEra);
+      setBlueScript(nextScript);
+      setRedScript(nextScript);
+      setSelectedShipId(null);
+      setFpvMode(false);
+      simRef.current.setScripts(nextScript, nextScript);
+      simRef.current.setEra(nextEra);
+      setSnapshot(simRef.current.getSnapshot());
+      if (page === "about") {
+        navigateTo("arena");
+      }
+    },
+    [page, navigateTo],
+  );
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(true);
