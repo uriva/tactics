@@ -2006,15 +2006,22 @@ function createMilitaryTruckMesh(mats: StreetscapeMaterials): THREE.Group {
   tailgate.rotation.z = 0.25;
   g.add(tailgate);
 
-  // Open-ended hollow arched canvas roof (so you can see straight into the open back!)
-  const canopyRoof = new THREE.Mesh(
-    new THREE.CylinderGeometry(canopyW * 0.5, canopyW * 0.5, 88, 10, 1, true, 0, Math.PI),
-    mats.canvasMat,
+  // Open-ended hollow arched canvas roof covering full width (rotateZ maps +X arch -> +Y upward, Y axis -> X front-to-back!)
+  const roofGeo = new THREE.CylinderGeometry(
+    canopyW * 0.5,
+    canopyW * 0.5,
+    88,
+    12,
+    1,
+    true,
+    0,
+    Math.PI,
   );
-  canopyRoof.rotation.z = Math.PI / 2;
-  canopyRoof.rotation.x = Math.PI / 2;
-  canopyRoof.scale.set(1, 1, 0.34);
+  roofGeo.rotateZ(Math.PI / 2);
+  roofGeo.scale(1, 0.34, 1);
+  const canopyRoof = new THREE.Mesh(roofGeo, mats.canvasMat);
   canopyRoof.position.set(canopyX, wheelR + 51.5, 0);
+  canopyRoof.castShadow = true;
   g.add(canopyRoof);
 
   // 6x6 heavy off-road tires + steel rims (1 front axle, 2 rear tandem axles)

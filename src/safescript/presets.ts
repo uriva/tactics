@@ -159,55 +159,71 @@ step = (state) => {
     }
   }
 
-  // ── 2 MILITARY GUN-TRUCKS: Fast Flankers, Anti-Drone & Infantry Shredders ──
+  // ── 2 FAST TROOP TRANSPORT TRUCKS: Pickup Squads -> High-Speed Flank Drop-Off -> Roadkill / Recon ──
   if me.role == "truck" {
     flankDir = (me.index % 2 == 0) ? -1 : 1
     enemyTanks = sortBy((e) => e.dist, filter((e) => e.role == "tank", enemies))
     nearTank = enemyTanks[0] ?? null
-    tankAvoid = nearTank != null && nearTank.dist < 980
-      ? vecScale(vecNorm(vecSub(me.pos, nearTank.pos)), 1.65)
+    tankAvoid = nearTank != null && nearTank.dist < 1050
+      ? vecScale(vecNorm(vecSub(me.pos, nearTank.pos)), 1.9)
       : [0, 0]
 
-    nearDrones = sortBy((e) => e.dist, filter((e) => e.role == "drone" && !e.occluded && e.dist < 850, enemies))
-    clearTrucks = sortBy((e) => e.dist, filter((e) => e.role == "truck" && !e.occluded, enemies))
-    clearInf = sortBy((e) => e.dist, filter((e) => e.role == "combatant" && !e.occluded, enemies))
-    target = nearDrones[0] ?? (clearInf[0] ?? (clearTrucks[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)))
+    enemyInf = sortBy((e) => e.dist, filter((e) => e.role == "combatant", enemies))
+    nearestFoe = sortBy((e) => e.dist, enemies)[0] ?? null
+    radio = find((m) => (m.channel == "armor" || m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
+    contactPos = nearestFoe != null ? nearestFoe.pos : (radio?.payload?.pos ?? null)
+    distToContact = contactPos != null ? vecLen(vecSub(contactPos, me.pos)) : 9999
 
-    radio = find((m) => (m.channel == "recon" || m.channel == "contact") && m.payload?.pos, inbox)
-    tPos = target != null ? target.pos : (radio?.payload?.pos ?? null)
-    tVel = target != null ? target.vel : (radio?.payload?.vel ?? [0, 0])
-    tAlt = target != null ? target.altitude : (radio?.payload?.alt ?? 0)
+    unmountedAllies = sortBy((a) => a.dist, filter((a) => a.role == "combatant" && !a.mounted, allies))
+    nearbyBoarders = filter((a) => a.dist < 320, unmountedAllies)
+    closeBoarders = filter((a) => a.dist < 115, unmountedAllies)
 
-    moveVec = [forwardX, 0]
-    if tPos == null {
-      wp = [forwardX * 1650, flankDir * 1750]
-      moveVec = vecNorm(vecSub(wp, me.pos))
+    wantMountMode = false
+    wantUnload = false
+    driveMove = [forwardX, 0]
+
+    if me.passengerCount > 0 {
+      // MISSION 2: Loaded with troops -> race to a flanking drop-off point near enemies and deploy!
+      if me.passengerCount < 3 && state.tick < 30 && closeBoarders.length > 0 && distToContact > 1200 {
+        // Hold briefly while final nearby squadmates hop aboard
+        wantMountMode = true
+        driveMove = [0, 0]
+      } else if (nearestFoe != null && nearestFoe.dist < 760) || distToContact < 720 || me.hp < 125 {
+        // Arrived at flank combat zone (or taking heavy fire) -> deploy squad!
+        wantUnload = true
+        driveMove = vecNorm(vecSub(me.pos, contactPos ?? [0, 0]))
+      } else {
+        // High-speed flanking insertion toward enemy flank
+        dropTarget = contactPos != null
+          ? vecAdd(contactPos, [forwardX * -520, flankDir * 680])
+          : [forwardX * 1450, flankDir * 1400]
+        driveMove = vecNorm(vecSub(dropTarget, me.pos))
+      }
+    } else if distToContact > 950 && unmountedAllies.length > 0 && (state.tick < 60 || unmountedAllies[0].dist < 650) {
+      // MISSION 1: Empty & far from combat -> shuttle friendly infantry forward!
+      pickupAlly = unmountedAllies[0]
+      if pickupAlly.dist <= 110 || nearbyBoarders.length >= 2 && pickupAlly.dist <= 140 {
+        wantMountMode = true
+        driveMove = [0, 0]
+      } else {
+        driveMove = vecNorm(vecSub(pickupAlly.pos, me.pos))
+      }
+    } else if enemyInf[0] != null && enemyInf[0].dist < 1100 && (nearTank == null || nearTank.dist > 700) {
+      // MISSION 3: Empty in combat -> charge exposed enemy infantry to crush them at 320 u/s!
+      prey = enemyInf[0]
+      leadPt = vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 320, min: 0.05, max: 0.7 })))
+      driveMove = vecNorm(vecSub(leadPt, me.pos))
+    } else if contactPos != null {
+      // Recon & flank pressure while staying clear of enemy tank
+      flankGoal = vecAdd(contactPos, [forwardX * -350, flankDir * 850])
+      driveMove = vecNorm(vecSub(flankGoal, me.pos))
     } else {
-      toT = vecSub(tPos, me.pos)
-      dT = vecLen(toT)
-      dirT = vecNorm(toT)
-      perpT = [-dirT[1] * flankDir, dirT[0] * flankDir]
-      radial = dT > 720 ? 0.85 : (dT < 320 ? -0.65 : 0.1)
-      moveVec = vecAdd(vecScale(dirT, radial), vecScale(perpT, 0.95))
+      // Sweep toward midfield flank to spot enemies
+      driveMove = vecNorm(vecSub([forwardX * 1350, flankDir * 1250], me.pos))
     }
 
-    dAim = tPos != null ? vecLen(vecSub(tPos, me.pos)) : 9999
-    leadT = mathClamp({ value: dAim / 1180, min: 0.02, max: 1.2 })
-    aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT)) : me.pos
-    aimDir = vecNorm(vecSub(aimPt, me.pos))
-    canFire = target != null && !target.occluded && target.role != "tank" && me.cooldown <= 0 && me.ammo > 0 && !me.reloading && dAim < 1450
-    wantReload = !me.reloading && me.ammo <= 12 && me.reserveAmmo > 0 && (target == null || target.occluded || dAim > 850)
-
-    // Enter stationary mount mode on early ticks so nearby flank infantry can safely board
-    boardingInf = state.tick < 28 && me.passengerCount < me.capacity && enemies.length == 0
-      ? filter((a) => a.role == "combatant" && !a.mounted && a.dist < 360, allies)
-      : []
-    wantMountMode = boardingInf.length > 0
-    driveMove = wantMountMode ? [0, 0] : moveVec
-    wantUnload = me.passengerCount > 0 && ((target != null && dAim < 880) || me.hp < 120)
-
-    txTruck = target != null && (state.tick % 9 == 0)
-      ? { channel: target.role == "tank" ? "armor" : "contact", payload: { id: target.id, role: target.role, pos: target.pos, vel: target.vel, hp: target.hp, alt: target.altitude } }
+    txTruck = nearestFoe != null && (state.tick % 8 == 0)
+      ? { channel: nearestFoe.role == "tank" ? "armor" : "contact", payload: { id: nearestFoe.id, role: nearestFoe.role, pos: nearestFoe.pos, vel: nearestFoe.vel, hp: nearestFoe.hp, alt: nearestFoe.altitude } }
       : null
 
     nav = wantMountMode
@@ -300,9 +316,10 @@ step = (state) => {
     return { dismount: shouldDismount }
   }
 
-  // Board nearby friendly transport truck when it is in stationary mount mode
-  openTrucks = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.mountMode && a.passengerCount < a.capacity && a.hp > 150 && a.dist < 400, allies))
-  rideTruck = (roleGroup != 2 && state.tick < 45 && enemies.length == 0) ? (openTrucks[0] ?? null) : null
+  // Board any nearby friendly transport truck waiting in stationary mount mode when no enemies are close
+  closeEnemy = sortBy((e) => e.dist, enemies)[0] ?? null
+  openTrucks = sortBy((a) => a.dist, filter((a) => a.role == "truck" && a.mountMode && a.passengerCount < a.capacity && a.hp > 140 && a.dist < 420, allies))
+  rideTruck = (closeEnemy == null || closeEnemy.dist > 950) ? (openTrucks[0] ?? null) : null
   if rideTruck != null {
     if rideTruck.dist <= 118 {
       return { mount: rideTruck.id }
