@@ -3697,6 +3697,16 @@ export function Arena3D({
       roughness: 0.85,
       flatShading: true,
     });
+    // Reusable low-poly 3D soldier body-part & gear geometries for explosive kills
+    const partUpperTorsoGeo = new THREE.BoxGeometry(10.5, 12.5, 6.8);
+    const partLowerBodyGeo = new THREE.BoxGeometry(9.2, 10.5, 6.0);
+    const partLimbGeo = new THREE.CylinderGeometry(1.9, 1.5, 11.5, 6);
+    const partHelmetGeo = new THREE.SphereGeometry(4.4, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.62);
+    const partRifleGeo = new THREE.BoxGeometry(1.8, 3.0, 19);
+    const partBlueUniformMat = new THREE.MeshStandardMaterial({ color: 0x2c3b4c, roughness: 0.85 });
+    const partRedUniformMat = new THREE.MeshStandardMaterial({ color: 0x4b4637, roughness: 0.85 });
+    const partBlueHelmetMat = new THREE.MeshStandardMaterial({ color: 0x0c4a6e, roughness: 0.55 });
+    const partRedHelmetMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.55 });
     const sparkMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
 
     // Ambient circling birds gliding high above the battlefield
@@ -3798,7 +3808,7 @@ export function Arena3D({
       vz: number;
       age: number;
       maxAge: number;
-      kind: "debris" | "smoke" | "spark";
+      kind: "debris" | "smoke" | "spark" | "part";
       baseScale: number;
       spinX: number;
       spinZ: number;
@@ -4613,23 +4623,66 @@ export function Arena3D({
                     entry.corpseDecal.position.set(unit.pos[0], gH + 1.9, unit.pos[1]);
                     entry.corpseDecal.rotation.set(0, 0, 0);
 
-                    const chunkCount = Math.min(10, Math.max(0, 140 - envParticles.length));
+                    // Launch recognizable tumbling upper/lower half-bodies, limbs, helmet & rifle high into the air!
+                    const uniMat = unit.team === "blue" ? partBlueUniformMat : partRedUniformMat;
+                    const helmMat = unit.team === "blue" ? partBlueHelmetMat : partRedHelmetMat;
+                    const bodyParts: Array<{
+                      geo: THREE.BufferGeometry;
+                      mat: THREE.Material;
+                      yOff: number;
+                      vyBoost: number;
+                      spdMult: number;
+                    }> = [
+                      { geo: partUpperTorsoGeo, mat: uniMat, yOff: 22, vyBoost: 155, spdMult: 0.85 },
+                      { geo: partLowerBodyGeo, mat: uniMat, yOff: 10, vyBoost: 115, spdMult: 0.72 },
+                      { geo: partLimbGeo, mat: uniMat, yOff: 18, vyBoost: 185, spdMult: 1.05 },
+                      { geo: partLimbGeo, mat: uniMat, yOff: 14, vyBoost: 165, spdMult: 0.95 },
+                      { geo: partLimbGeo, mat: blastChunkMat, yOff: 16, vyBoost: 205, spdMult: 1.1 },
+                      { geo: partHelmetGeo, mat: helmMat, yOff: 31, vyBoost: 245, spdMult: 1.2 },
+                      { geo: partRifleGeo, mat: blastGearMat, yOff: 20, vyBoost: 195, spdMult: 1.0 },
+                    ];
+                    for (let pIdx = 0; pIdx < bodyParts.length && envParticles.length < 165; pIdx++) {
+                      const bp = bodyParts[pIdx];
+                      const ang = (pIdx / bodyParts.length) * Math.PI * 2 + Math.random() * 0.8;
+                      const spreadSpd = (85 + Math.random() * 145) * bp.spdMult;
+                      const pm = new THREE.Mesh(bp.geo, bp.mat);
+                      pm.castShadow = true;
+                      pm.position.set(
+                        unit.pos[0] + (Math.random() - 0.5) * 8,
+                        unit.altitude + bp.yOff,
+                        unit.pos[1] + (Math.random() - 0.5) * 8,
+                      );
+                      pm.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+                      debrisGroup.add(pm);
+                      envParticles.push({
+                        mesh: pm,
+                        vx: bvx * 0.65 + Math.cos(ang) * spreadSpd,
+                        vy: bvy * 0.75 + bp.vyBoost + Math.random() * 95,
+                        vz: bvz * 0.65 + Math.sin(ang) * spreadSpd,
+                        age: 0,
+                        maxAge: 5.5 + Math.random() * 2.0,
+                        kind: "part",
+                        baseScale: 1,
+                        spinX: (Math.random() - 0.5) * 18,
+                        spinZ: (Math.random() - 0.5) * 18,
+                      });
+                    }
+                    const chunkCount = Math.min(6, Math.max(0, 165 - envParticles.length));
                     for (let c = 0; c < chunkCount; c++) {
                       const ang = Math.random() * Math.PI * 2;
-                      const spreadSpd = 65 + Math.random() * 145;
-                      const isGear = c % 3 === 0;
-                      const m = new THREE.Mesh(debrisGeo, isGear ? blastGearMat : blastChunkMat);
-                      const sc = isGear ? 0.95 + Math.random() * 0.7 : 0.65 + Math.random() * 0.85;
+                      const spreadSpd = 75 + Math.random() * 155;
+                      const m = new THREE.Mesh(debrisGeo, blastChunkMat);
+                      const sc = 0.75 + Math.random() * 0.95;
                       m.scale.setScalar(sc);
-                      m.position.set(unit.pos[0], unit.altitude + 14, unit.pos[1]);
+                      m.position.set(unit.pos[0], unit.altitude + 16, unit.pos[1]);
                       debrisGroup.add(m);
                       envParticles.push({
                         mesh: m,
-                        vx: bvx * 0.55 + Math.cos(ang) * spreadSpd,
-                        vy: bvy * 0.65 + 75 + Math.random() * 130,
-                        vz: bvz * 0.55 + Math.sin(ang) * spreadSpd,
+                        vx: bvx * 0.6 + Math.cos(ang) * spreadSpd,
+                        vy: bvy * 0.7 + 100 + Math.random() * 150,
+                        vz: bvz * 0.6 + Math.sin(ang) * spreadSpd,
                         age: 0,
-                        maxAge: 1.1 + Math.random() * 0.7,
+                        maxAge: 1.5 + Math.random() * 0.9,
                         kind: "debris",
                         baseScale: sc,
                         spinX: (Math.random() - 0.5) * 20,
@@ -5523,14 +5576,22 @@ export function Arena3D({
               p.mesh.position.z += p.vz * simDt;
               p.mesh.rotation.x += p.spinX * simDt;
               p.mesh.rotation.z += p.spinZ * simDt;
-              const gZ = sim.getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 1.5;
+              const gZ = sim.getGroundHeight(p.mesh.position.x, p.mesh.position.z) + (p.kind === "part" ? 3.2 : 1.5);
               if (p.mesh.position.y < gZ) {
                 p.mesh.position.y = gZ;
-                p.vy = -p.vy * 0.35;
-                p.vx *= 0.6;
-                p.vz *= 0.6;
+                if (Math.abs(p.vy) > 45) {
+                  p.vy = -p.vy * (p.kind === "part" ? 0.42 : 0.35);
+                } else {
+                  p.vy = 0;
+                  p.spinX *= 0.2;
+                  p.spinZ *= 0.2;
+                }
+                p.vx *= 0.58;
+                p.vz *= 0.58;
               }
-              p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
+              if (p.kind !== "part") {
+                p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - t * 0.7)));
+              }
             }
           }
         }
@@ -5823,6 +5884,15 @@ export function Arena3D({
       debrisMat.dispose();
       blastChunkMat.dispose();
       blastGearMat.dispose();
+      partUpperTorsoGeo.dispose();
+      partLowerBodyGeo.dispose();
+      partLimbGeo.dispose();
+      partHelmetGeo.dispose();
+      partRifleGeo.dispose();
+      partBlueUniformMat.dispose();
+      partRedUniformMat.dispose();
+      partBlueHelmetMat.dispose();
+      partRedHelmetMat.dispose();
       sparkMat.dispose();
       fpvWeapon.dispose();
       fireballSpriteTex.dispose();
