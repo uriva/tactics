@@ -94,10 +94,11 @@ const TANK_RADIUS = 58;
 const TANK_MAX_HP = 800;
 const TANK_AMMO = 24;
 const TANK_FIRE_COOLDOWN = 2.2;
-const TANK_SHELL_SPEED = 1380;
+const TANK_SHELL_SPEED = 980;
+const TANK_SHELL_GRAVITY = 420;
 const TANK_SHELL_DAMAGE = 175;
 const TANK_SHELL_BLAST_RADIUS = 135;
-const TANK_SHELL_MAX_AGE = 3.8;
+const TANK_SHELL_MAX_AGE = 5.0;
 
 // Fast Military Troop Transport Truck constants (2 per side — unarmed fast transport, 5-soldier capacity)
 const TRUCK_MAX_SPEED = 320;
@@ -2010,12 +2011,15 @@ export class BattleSimulation {
 
       const prevPos: Vec2 = [p.pos[0], p.pos[1]];
       const prevAlt = p.altitude;
+      if (p.kind === "shell") {
+        p.vz -= TANK_SHELL_GRAVITY * dt;
+      }
       p.pos[0] += p.vel[0] * dt;
       p.pos[1] += p.vel[1] * dt;
       p.altitude += p.vz * dt;
 
       const terrainZ = this.getGroundHeight(p.pos[0], p.pos[1]);
-      if (vecLen(p.pos) > ARENA_RADIUS || p.altitude > 420) {
+      if (vecLen(p.pos) > ARENA_RADIUS || p.altitude > 1200) {
         continue;
       }
       if (p.altitude < terrainZ) {
@@ -2891,7 +2895,16 @@ export class BattleSimulation {
                       : other.altitude + (other.crouching ? 12 : 18);
               }
             }
-            if (aimTargetAlt !== null) {
+            if (isTank) {
+              // Parabolic ballistic arc for 120mm tank shells (like an artillery/grenade lob!)
+              const targetDist = bestDist < Infinity ? bestDist : 850;
+              const targetAltUse = aimTargetAlt ?? bestTargetAlt ?? muzzleAlt - 20;
+              const flightTime = Math.max(0.22, targetDist / projSpeed);
+              vz =
+                (targetAltUse - muzzleAlt + 0.5 * TANK_SHELL_GRAVITY * flightTime * flightTime) /
+                flightTime;
+              vz = Math.max(45, Math.min(540, vz));
+            } else if (aimTargetAlt !== null) {
               const useDist = bestDist < Infinity ? bestDist : 350;
               vz = ((aimTargetAlt - muzzleAlt) / useDist) * projSpeed;
             } else if (bestTargetAlt !== null && bestDist < Infinity) {
@@ -2928,6 +2941,22 @@ export class BattleSimulation {
             unit.heading = aimDir;
             this.lastActionSec = this.elapsed;
 
+            const muzzleX = unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 28 : 8));
+            const muzzleY = unit.pos[1] + shotDir[1] * (unit.radius + (isTank ? 28 : 8));
+
+            if (isTank) {
+              // Tank cannon muzzle blast flash
+              this.explosions.push({
+                id: `muzzle-${this.nextId++}`,
+                pos: [muzzleX, muzzleY],
+                altitude: muzzleAlt,
+                team: unit.team,
+                age: 0,
+                maxAge: 0.22,
+                scale: 30,
+              });
+            }
+
             this.projectiles.push({
               id: `${isTank ? "shl" : "proj"}-${this.nextId++}`,
               ownerId: unit.id,
@@ -2935,16 +2964,15 @@ export class BattleSimulation {
               kind: isTank ? "shell" : "bullet",
               damage: isTank ? TANK_SHELL_DAMAGE : BULLET_DAMAGE,
               blastRadius: isTank ? TANK_SHELL_BLAST_RADIUS : undefined,
-              pos: [
-                unit.pos[0] + shotDir[0] * (unit.radius + (isTank ? 24 : 8)),
-                unit.pos[1] + shotDir[1] * (unit.radius + (isTank ? 24 : 8)),
-              ],
+              pos: [muzzleX, muzzleY],
               vel: [shotDir[0] * projSpeed, shotDir[1] * projSpeed],
               altitude: muzzleAlt,
-              vz: Math.max(
-                -projSpeed * 0.65,
-                Math.min(projSpeed * 0.65, vz + pitchJitter),
-              ),
+              vz: isTank
+                ? vz + pitchJitter * 0.25
+                : Math.max(
+                    -projSpeed * 0.65,
+                    Math.min(projSpeed * 0.65, vz + pitchJitter),
+                  ),
               age: 0,
               maxAge: isTank ? TANK_SHELL_MAX_AGE : BULLET_MAX_AGE,
             });

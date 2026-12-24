@@ -3442,16 +3442,26 @@ export function Arena3D({
     ) => {
       const [ex, ez] = exp.pos;
       const isCrash = exp.id.startsWith("crash-");
-      const nearGround = exp.altitude <= groundZ + 26;
+      const isShellBlast = exp.id.startsWith("shell-");
+      const nearGround = exp.altitude <= groundZ + (isShellBlast ? 48 : 28);
 
       if (exp.isBlast) {
-        // Real 3D crater deformation + soot ONLY when the blast is near the ground (never floating in mid-air!)
+        // Real 3D crater deformation + soot when blast is near the ground (tank shells always carve a crisp crater!)
         if (nearGround) {
           if (terrainMesh) {
-            const craterR = Math.min(96, Math.max(64, exp.scale * 0.68));
-            carveTerrainCrater(terrainMesh, ex, ez, craterR, 8.5, 0.78);
+            const craterR = isShellBlast
+              ? 82
+              : Math.min(96, Math.max(64, exp.scale * 0.68));
+            const craterDepth = isShellBlast ? 11.5 : 8.5;
+            carveTerrainCrater(terrainMesh, ex, ez, craterR, craterDepth, isShellBlast ? 0.86 : 0.78);
           }
-          spawnScorchDecal(ex, groundZ + 1.1, ez, Math.min(52, exp.scale * 0.4), false);
+          spawnScorchDecal(
+            ex,
+            groundZ + 1.1,
+            ez,
+            isShellBlast ? 54 : Math.min(52, exp.scale * 0.4),
+            false,
+          );
         }
 
         // Warm blast flash light illuminating nearby walls & terrain
@@ -4552,7 +4562,7 @@ export function Arena3D({
           }
         }
 
-        // Update 3D tracer bolts, AT rockets & 120mm tank shells
+        // Update 3D tracer bolts, AT rockets & parabolic 120mm tank shells (+ smoke contrails!)
         while (projGroup.children.length > 0) {
           projGroup.remove(projGroup.children[0]);
         }
@@ -4572,6 +4582,34 @@ export function Arena3D({
           m.position.set(p.pos[0], p.altitude, p.pos[1]);
           m.lookAt(p.pos[0] + p.vel[0], p.altitude + p.vz, p.pos[1] + p.vel[1]);
           projGroup.add(m);
+
+          // Parabolic smoke trail behind flying tank shells & AT rockets so their arc is clearly visible!
+          if ((isShell || isRocket) && frameCount % 2 === 0 && envParticles.length < 150) {
+            const trailMat = new THREE.SpriteMaterial({
+              map: smokeSpriteTex,
+              color: isShell ? 0xe5e0d5 : 0xd4c8b8,
+              transparent: true,
+              opacity: 0.42,
+              depthWrite: false,
+            });
+            const trailSp = new THREE.Sprite(trailMat);
+            const sc = isShell ? 14 : 11;
+            trailSp.scale.set(sc, sc, 1);
+            trailSp.position.set(p.pos[0], p.altitude, p.pos[1]);
+            debrisGroup.add(trailSp);
+            envParticles.push({
+              mesh: trailSp,
+              vx: (Math.random() - 0.5) * 8,
+              vy: 8 + Math.random() * 6,
+              vz: (Math.random() - 0.5) * 8,
+              age: 0,
+              maxAge: 0.55,
+              kind: "smoke",
+              baseScale: sc,
+              spinX: 0,
+              spinZ: 0,
+            });
+          }
         }
 
         // Update 3D ballistic frag grenades

@@ -141,7 +141,7 @@ step = (state) => {
     }
 
     dAim = tPos != null ? vecLen(vecSub(tPos, me.pos)) : 9999
-    leadT = mathClamp({ value: dAim / 1350, min: 0.02, max: 1.4 })
+    leadT = mathClamp({ value: dAim / 980, min: 0.02, max: 1.8 })
     aimPt = tPos != null ? vecAdd(tPos, vecScale(tVel, leadT)) : me.pos
     aimDir = vecNorm(vecSub(aimPt, me.pos))
     canFire = target != null && !target.occluded && me.cooldown <= 0 && me.ammo > 0 && dAim < 2300
