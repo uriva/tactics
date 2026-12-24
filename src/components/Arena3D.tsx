@@ -5716,6 +5716,10 @@ export function Arena3D({
             const swayY = Math.abs(Math.sin(stridePhase)) * moveAmp * 1.1;
 
             fpvWeapon.root.visible = fpvUnit.alive;
+            // Counter-rotate weapon root by free-look head offset so spinning the FPV camera
+            // turns your head independently without spinning the soldier's rifle!
+            fpvWeapon.root.rotation.order = "YXZ";
+            fpvWeapon.root.rotation.set(-fpvPitchOffset, -fpvYawOffset, 0);
             fpvWeapon.gunPivot.position.set(
               0.32 + swayX - fpvReloadTilt * 0.08,
               -0.33 - swayY - (fpvUnit.crouching ? 0.02 : 0) - fpvReloadTilt * 0.09 - sprintFactor * 0.04,
