@@ -88,10 +88,11 @@ const GRENADE_GRAVITY = 380;
 const GRENADE_BLAST_RADIUS = 115;
 const GRENADE_BLAST_DAMAGE = 68;
 
-// Main Battle Tank constants (1 per side — heavy armor almost impervious to rifle fire + 120mm cannon)
+// Main Battle Tank constants (1 per side — heavy 60-ton armor with realistic tracked acceleration & braking)
 const TANK_MAX_SPEED = 112;
-const TANK_MAX_ACCEL = 225;
-const TANK_DRAG = 2.6;
+const TANK_MAX_ACCEL = 85;
+const TANK_BRAKE_DECEL = 115;
+const TANK_DRAG = 0.45;
 const TANK_RADIUS = 58;
 const TANK_HALF_LEN = 112; // asymmetric OBB (shifted +20u forward) covers rear hull (-92u) to 120mm cannon muzzle (+132u)!
 const TANK_FWD_OFFSET = 20;
@@ -108,8 +109,10 @@ const TANK_SHELL_MAX_AGE = 5.0;
 
 // Fast Military Troop Transport Truck constants (2 per side — unarmed fast transport, 5-soldier capacity)
 const TRUCK_MAX_SPEED = 320;
-const TRUCK_MAX_ACCEL = 720;
-const TRUCK_DRAG = 1.9;
+const TRUCK_MAX_ACCEL = 260;
+const TRUCK_BRAKE_DECEL = 265;
+const TRUCK_COAST_DECEL = 85;
+const TRUCK_DRAG = 0.48;
 const TRUCK_RADIUS = 44;
 const TRUCK_HALF_LEN = 82; // matches 3D cab + front bullbar bumper & rear bed extent
 const TRUCK_HALF_W = 32; // matches 3D 6x6 chassis + tires extent
@@ -2360,17 +2363,84 @@ export class BattleSimulation {
         }
 
         const prevSteer = unit.steerAngle ?? 0;
-        unit.steerAngle = prevSteer + (desiredSteer - prevSteer) * Math.min(1, dt * 8.5);
+        unit.steerAngle = prevSteer + (desiredSteer - prevSteer) * Math.min(1, dt * 7.5);
 
-        const effectiveDrag = unit.mountMode ? drag * 4.5 : drag;
-        fwdSpeed += throttle * maxAccel * dt;
-        fwdSpeed *= Math.exp(-effectiveDrag * dt);
+        // Realistic heavy 6x6 acceleration, braking & coasting (cannot start or stop instantaneously!)
+        if (unit.mountMode) {
+          // Smooth service braking to a halt for boarding
+          const decel = TRUCK_BRAKE_DECEL * dt;
+          if (Math.abs(fwdSpeed) <= decel) {
+            fwdSpeed = 0;
+          } else {
+            fwdSpeed -= Math.sign(fwdSpeed) * decel;
+          }
+        } else if (Math.abs(throttle) > 0.02) {
+          const brakingAgainstVel =
+            (throttle > 0 && fwdSpeed < -5) || (throttle < 0 && fwdSpeed > 5);
+          const rate = brakingAgainstVel ? TRUCK_BRAKE_DECEL : maxAccel;
+          fwdSpeed += throttle * rate * dt;
+          fwdSpeed *= Math.exp(-drag * dt);
+        } else {
+          // Gentle coasting deceleration
+          const coast = TRUCK_COAST_DECEL * dt;
+          if (Math.abs(fwdSpeed) <= coast) {
+            fwdSpeed = 0;
+          } else {
+            fwdSpeed -= Math.sign(fwdSpeed) * coast;
+          }
+          fwdSpeed *= Math.exp(-drag * dt);
+        }
         fwdSpeed = Math.max(-135, Math.min(maxSpeed, fwdSpeed));
 
         // Heading only rotates proportionally to forward/reverse wheel travel (zero spin when stationary!)
         const wheelbase = 104;
         const turnRate = (fwdSpeed / wheelbase) * Math.tan(unit.steerAngle);
         const nextAng = hAng + turnRate * dt;
+        unit.heading = [Math.cos(nextAng), Math.sin(nextAng)];
+        unit.vel = [unit.heading[0] * fwdSpeed, unit.heading[1] * fwdSpeed];
+        unit.pos[0] += unit.vel[0] * dt;
+        unit.pos[1] += unit.vel[1] * dt;
+      } else if (isTank) {
+        // Realistic 60-ton tracked tank kinematics: smooth acceleration, braking & neutral-steer hull rotation
+        const hAng = Math.atan2(unit.heading[1], unit.heading[0]);
+        let fwdSpeed = unit.vel[0] * unit.heading[0] + unit.vel[1] * unit.heading[1];
+        const thrustMag = vecLen(unit.thrust);
+        let nextAng = hAng;
+        let throttle = 0;
+
+        if (thrustMag > 0.05) {
+          const desAng = Math.atan2(unit.thrust[1], unit.thrust[0]);
+          let diff = desAng - hAng;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+
+          // Tanks can neutral-steer their hull smoothly, then drive along hull heading
+          const maxHullTurn = 1.35 * dt;
+          nextAng = hAng + Math.max(-maxHullTurn, Math.min(maxHullTurn, diff));
+          if (Math.abs(diff) > Math.PI * 0.75) {
+            throttle = -Math.min(0.65, thrustMag);
+          } else {
+            throttle = Math.min(1, thrustMag) * Math.max(0, Math.cos(diff));
+          }
+        }
+
+        if (Math.abs(throttle) > 0.02) {
+          const brakingAgainstVel =
+            (throttle > 0 && fwdSpeed < -4) || (throttle < 0 && fwdSpeed > 4);
+          const rate = brakingAgainstVel ? TANK_BRAKE_DECEL : maxAccel;
+          fwdSpeed += throttle * rate * dt;
+          fwdSpeed *= Math.exp(-drag * dt);
+        } else {
+          // Tracked rolling brake deceleration (takes ~1s to halt from full speed)
+          const decel = TANK_BRAKE_DECEL * 0.78 * dt;
+          if (Math.abs(fwdSpeed) <= decel) {
+            fwdSpeed = 0;
+          } else {
+            fwdSpeed -= Math.sign(fwdSpeed) * decel;
+          }
+        }
+        fwdSpeed = Math.max(-68, Math.min(maxSpeed, fwdSpeed));
+
         unit.heading = [Math.cos(nextAng), Math.sin(nextAng)];
         unit.vel = [unit.heading[0] * fwdSpeed, unit.heading[1] * fwdSpeed];
         unit.pos[0] += unit.vel[0] * dt;
@@ -2657,7 +2727,7 @@ export class BattleSimulation {
       }
 
       const speed = vecLen(unit.vel);
-      if (!isTruck && speed > 8) {
+      if (!isVehicle && speed > 8) {
         unit.heading = [unit.vel[0] / speed, unit.vel[1] / speed];
       }
 
