@@ -3360,12 +3360,12 @@ export function Arena3D({
     const container = containerRef.current;
     if (!container) return;
 
-    // Always render the 3D battlefield in warm golden-hour daylight regardless of UI dark/light mode
+    // Always render the 3D battlefield in realistic sunlit atmosphere with physical IBL & dynamic shadows
     const isDark = false;
     const scene = new THREE.Scene();
-    const skyColor = 0xc5daf0;
+    const skyColor = 0xbcd4ec;
     scene.background = new THREE.Color(skyColor);
-    scene.fog = new THREE.FogExp2(0xd8cfc2, 0.000042);
+    scene.fog = new THREE.FogExp2(0xd8c9b4, 0.000048);
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -3384,31 +3384,77 @@ export function Arena3D({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = 1.08;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Warm golden-hour sunlight + rich grounded directional shadows + cool sky bounce
-    const hemi = new THREE.HemisphereLight(0xdceeff, 0x8f7a60, 0.92);
+    // Procedural atmospheric sky dome (deep azure zenith -> warm golden horizon + visible sun glow)
+    const skyCanvas = document.createElement("canvas");
+    skyCanvas.width = 512;
+    skyCanvas.height = 256;
+    const sCtx = skyCanvas.getContext("2d")!;
+    const sGrad = sCtx.createLinearGradient(0, 0, 0, 256);
+    sGrad.addColorStop(0.0, "#3b73b5");
+    sGrad.addColorStop(0.32, "#7aa8d8");
+    sGrad.addColorStop(0.47, "#d9cfc2");
+    sGrad.addColorStop(0.51, "#f2d2a2");
+    sGrad.addColorStop(0.56, "#c2a887");
+    sGrad.addColorStop(1.0, "#7a6852");
+    sCtx.fillStyle = sGrad;
+    sCtx.fillRect(0, 0, 512, 256);
+    // Warm sunlit Mie scattering glow in the sky dome matching the sun direction
+    const sunGlow = sCtx.createRadialGradient(148, 108, 4, 148, 108, 74);
+    sunGlow.addColorStop(0.0, "rgba(255, 250, 232, 0.95)");
+    sunGlow.addColorStop(0.18, "rgba(255, 230, 178, 0.65)");
+    sunGlow.addColorStop(0.55, "rgba(255, 206, 140, 0.22)");
+    sunGlow.addColorStop(1.0, "rgba(255, 200, 130, 0.0)");
+    sCtx.fillStyle = sunGlow;
+    sCtx.fillRect(0, 0, 512, 256);
+    const skyDomeTex = new THREE.CanvasTexture(skyCanvas);
+    skyDomeTex.colorSpace = THREE.SRGBColorSpace;
+    const skyDomeGeo = new THREE.SphereGeometry(26000, 32, 20);
+    const skyDomeMat = new THREE.MeshBasicMaterial({
+      map: skyDomeTex,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    });
+    const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    scene.add(skyDome);
+
+    // Physical Image-Based Lighting (IBL) from the atmospheric sky so tank steel, car paint, glass & guns reflect real sky & ground!
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 24, 16), skyDomeMat));
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.68;
+    pmrem.dispose();
+
+    // Sculptural golden-hour lighting: rich sunlit key + deep grounded shadows + cool sky bounce
+    const hemi = new THREE.HemisphereLight(0x98c4f2, 0x6e563c, 0.56);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffe7c2, 2.25);
-    sun.position.set(-4200, 4100, -2600);
+    const sunDir = new THREE.Vector3(-0.68, 0.54, -0.49).normalize();
+    const sun = new THREE.DirectionalLight(0xffdfb0, 3.05);
+    sun.position.copy(sunDir).multiplyScalar(6400);
     sun.castShadow = true;
     sun.shadow.mapSize.width = 2048;
     sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 200;
-    sun.shadow.camera.far = 14500;
-    const dShadow = 5400;
+    sun.shadow.camera.near = 400;
+    sun.shadow.camera.far = 15500;
+    const dShadow = 4600;
     sun.shadow.camera.left = -dShadow;
     sun.shadow.camera.right = dShadow;
     sun.shadow.camera.top = dShadow;
     sun.shadow.camera.bottom = -dShadow;
-    sun.shadow.bias = -0.0005;
+    sun.shadow.bias = -0.00025;
+    sun.shadow.normalBias = 2.6;
     scene.add(sun);
+    scene.add(sun.target);
 
-    const fill = new THREE.DirectionalLight(0xb8d4f2, 0.38);
-    fill.position.set(1600, 1400, 1400);
+    const fill = new THREE.DirectionalLight(0x9ec4f0, 0.34);
+    fill.position.set(2200, 1600, 1800);
     scene.add(fill);
 
     // Earth terrain plain strictly OUTSIDE operational perimeter (hollow ring so sunken valleys/pits are never cut through!)
@@ -3480,6 +3526,40 @@ export function Arena3D({
       if (mapChanged) {
         const visual = getMapVisualTheme(mapId);
         outerGroundMat.color.setHex(visual.outerGround);
+        // Adapt atmospheric sunlight, fog & ground bounce to each biome (Casbah, City, Dunes, Forest)
+        if (mapId === "forest") {
+          sun.color.setHex(0xffe9c2);
+          sun.intensity = 2.85;
+          hemi.color.setHex(0x98c2e6);
+          hemi.groundColor.setHex(0x3a4a2e);
+          hemi.intensity = 0.6;
+          (scene.fog as THREE.FogExp2).color.setHex(0xb8c7b8);
+          (scene.fog as THREE.FogExp2).density = 0.000058;
+        } else if (mapId === "city") {
+          sun.color.setHex(0xfff1dc);
+          sun.intensity = 2.95;
+          hemi.color.setHex(0xa8ccf0);
+          hemi.groundColor.setHex(0x5d646e);
+          hemi.intensity = 0.58;
+          (scene.fog as THREE.FogExp2).color.setHex(0xc4cfd9);
+          (scene.fog as THREE.FogExp2).density = 0.000042;
+        } else if (mapId === "dunes") {
+          sun.color.setHex(0xffd79b);
+          sun.intensity = 3.25;
+          hemi.color.setHex(0x96c4f5);
+          hemi.groundColor.setHex(0x825d36);
+          hemi.intensity = 0.52;
+          (scene.fog as THREE.FogExp2).color.setHex(0xe0c59e);
+          (scene.fog as THREE.FogExp2).density = 0.000055;
+        } else {
+          sun.color.setHex(0xffdfb0);
+          sun.intensity = 3.05;
+          hemi.color.setHex(0x98c4f2);
+          hemi.groundColor.setHex(0x6e563c);
+          hemi.intensity = 0.56;
+          (scene.fog as THREE.FogExp2).color.setHex(0xd8c9b4);
+          (scene.fog as THREE.FogExp2).density = 0.000048;
+        }
         disposeCompoundMaterials(compoundMats);
         compoundMats = createCompoundMaterials(mapId);
         renderedStructures = null; // force compound rebuild with new map palette
@@ -6019,6 +6099,26 @@ export function Arena3D({
         }
       }
 
+      // Dynamically focus the shadow frustum around the camera target / FPV unit for razor-sharp shadows!
+      const shadowFocusX = wasFpv ? camera.position.x : target.x;
+      const shadowFocusZ = wasFpv ? camera.position.z : target.z;
+      const nextShadowHalf = wasFpv
+        ? 1150
+        : Math.max(1200, Math.min(4800, radius * 0.62));
+      if (Math.abs(sun.shadow.camera.right - nextShadowHalf) > 40) {
+        sun.shadow.camera.left = -nextShadowHalf;
+        sun.shadow.camera.right = nextShadowHalf;
+        sun.shadow.camera.top = nextShadowHalf;
+        sun.shadow.camera.bottom = -nextShadowHalf;
+        sun.shadow.camera.updateProjectionMatrix();
+      }
+      sun.target.position.set(shadowFocusX, 0, shadowFocusZ);
+      sun.position.set(
+        shadowFocusX + sunDir.x * 6400,
+        sunDir.y * 6400,
+        shadowFocusZ + sunDir.z * 6400,
+      );
+
       renderer.render(scene, camera);
 
       // Update live FPS + draw-call badge directly via DOM ref (zero React re-renders!)
@@ -6088,6 +6188,10 @@ export function Arena3D({
         terrainMesh.geometry.dispose();
         (terrainMesh.material as THREE.Material).dispose();
       }
+      skyDomeGeo.dispose();
+      skyDomeMat.dispose();
+      skyDomeTex.dispose();
+      envRT.dispose();
       outerGroundMat.dispose();
       if (compoundGroup) {
         disposeGroupGeometries(compoundGroup);
