@@ -5554,10 +5554,12 @@ export function Arena3D({
           }
           wasFpv = true;
 
-          // Hide watched unit's own model & HUD markers so nothing blocks the lens
+          // Hide watched unit's own model & HUD markers (except tanks, so you see the 120mm cannon barrel in FPV!)
           const watchedEntry = unitEntries.get(fpvUnit.id);
           if (watchedEntry && fpvUnit.alive) {
-            watchedEntry.group.visible = false;
+            if (fpvUnit.role !== "tank") {
+              watchedEntry.group.visible = false;
+            }
             watchedEntry.selectRing.visible = false;
             watchedEntry.hpBarBg.visible = false;
             watchedEntry.hpBarFill.visible = false;
@@ -5565,7 +5567,7 @@ export function Arena3D({
             sensorRing.visible = false;
           }
 
-          const baseFov = fpvUnit.role === "drone" ? 76 : 64;
+          const baseFov = fpvUnit.role === "drone" ? 76 : fpvUnit.role === "tank" ? 68 : 64;
           const nextFov = Math.max(42, Math.min(98, baseFov + fpvFovZoom));
           const targetNear = fpvUnit.role === "combatant" ? 0.18 : 2;
           if (Math.abs(camera.fov - nextFov) > 0.1 || camera.near !== targetNear) {
@@ -5574,20 +5576,40 @@ export function Arena3D({
             camera.updateProjectionMatrix();
           }
 
-          const baseYaw = Math.atan2(fpvUnit.heading[0], fpvUnit.heading[1]) + fpvYawOffset;
+          const aimVec =
+            fpvUnit.role === "tank"
+              ? (fpvUnit.turretHeading ?? fpvUnit.heading)
+              : fpvUnit.heading;
+          const baseYaw = Math.atan2(aimVec[0], aimVec[1]) + fpvYawOffset;
           const dirX = Math.sin(baseYaw);
           const dirZ = Math.cos(baseYaw);
           const horizSpd = Math.hypot(fpvUnit.vel[0], fpvUnit.vel[1]);
 
-          if (fpvUnit.role === "tank" || fpvUnit.role === "truck") {
+          if (fpvUnit.role === "tank") {
             fpvWeapon.root.visible = false;
             fpvWeapon.muzzleLight.intensity = 0;
-            const mountH = fpvUnit.role === "tank" ? 56 : 58;
-            const fwdOff = fpvUnit.role === "tank" ? 28 : 22;
+            // Commander/gunner sight mounted on top of the rotating turret looking right down the 120mm barrel!
+            const turretX = fpvUnit.pos[0] + fpvUnit.heading[0] * 8;
+            const turretZ = fpvUnit.pos[1] + fpvUnit.heading[1] * 8;
             fpvDesiredPos.set(
-              fpvUnit.pos[0] + dirX * fwdOff,
-              fpvUnit.altitude + mountH,
-              fpvUnit.pos[1] + dirZ * fwdOff,
+              turretX + dirX * 22,
+              fpvUnit.altitude + 57,
+              turretZ + dirZ * 22,
+            );
+            const lookPitch = Math.max(-0.55, Math.min(0.45, -0.075 + fpvPitchOffset));
+            const lookDist = 360;
+            fpvDesiredLook.set(
+              fpvDesiredPos.x + dirX * Math.cos(lookPitch) * lookDist,
+              fpvDesiredPos.y + Math.sin(lookPitch) * lookDist,
+              fpvDesiredPos.z + dirZ * Math.cos(lookPitch) * lookDist,
+            );
+          } else if (fpvUnit.role === "truck") {
+            fpvWeapon.root.visible = false;
+            fpvWeapon.muzzleLight.intensity = 0;
+            fpvDesiredPos.set(
+              fpvUnit.pos[0] + dirX * 22,
+              fpvUnit.altitude + 58,
+              fpvUnit.pos[1] + dirZ * 22,
             );
             const lookPitch = Math.max(-0.55, Math.min(0.45, -0.05 + fpvPitchOffset));
             const lookDist = 360;
