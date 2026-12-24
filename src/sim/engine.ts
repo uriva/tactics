@@ -2093,9 +2093,9 @@ export class BattleSimulation {
       if (d <= DRONE_BLAST_RADIUS) {
         if (this.isBlastBlocked(drone.pos, drone.altitude, target)) continue;
         const falloff = 1 - (d / DRONE_BLAST_RADIUS) * 0.55;
-        // Shaped-charge anti-armor FPV warhead: devastates tanks (~430 dmg) & trucks (~330 dmg) as well as personnel!
+        // Shaped-charge anti-armor FPV warhead: exact/direct hit 1-shots tanks (~890 dmg) & trucks (~360 dmg)!
         const armorMult =
-          target.role === "tank" ? 2.6 : target.role === "truck" ? 2.0 : 1.0;
+          target.role === "tank" ? 5.8 : target.role === "truck" ? 2.4 : 1.0;
         const dmg = Math.round(DRONE_BLAST_DAMAGE * falloff * armorMult);
         target.hp = Math.max(0, target.hp - dmg);
         if (target.team !== drone.team) {
