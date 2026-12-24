@@ -105,6 +105,124 @@ class CombatSfxEngine {
     osc.stop(now + 0.065);
   }
 
+  private playTankCannonFire(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Thunderous 120mm sub-bass cannon punch
+    const osc = this.ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(155, now);
+    osc.frequency.exponentialRampToValueAtTime(28, now + 0.42);
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.72, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    osc.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.48);
+
+    // 2. Crisp supersonic muzzle blast crack
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const cFilter = this.ctx.createBiquadFilter();
+    cFilter.type = "bandpass";
+    cFilter.frequency.setValueAtTime(1050, now);
+    cFilter.frequency.exponentialRampToValueAtTime(320, now + 0.14);
+    cFilter.Q.value = 0.85;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.62, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    crack.connect(cFilter);
+    cFilter.connect(cGain);
+    cGain.connect(this.master);
+    crack.start(now, Math.random() * 0.25, 0.18);
+
+    // 3. Rolling low-pass cannon boom tail
+    const tail = this.ctx.createBufferSource();
+    tail.buffer = this.noiseBuffer;
+    const tFilter = this.ctx.createBiquadFilter();
+    tFilter.type = "lowpass";
+    tFilter.frequency.setValueAtTime(580, now);
+    tFilter.frequency.exponentialRampToValueAtTime(90, now + 0.72);
+    const tGain = this.ctx.createGain();
+    tGain.gain.setValueAtTime(0.55, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    tail.connect(tFilter);
+    tFilter.connect(tGain);
+    tGain.connect(this.master);
+    tail.start(now, 0, 0.8);
+  }
+
+  private playRocketLaunch(): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(1450, now + 0.12);
+    filter.frequency.exponentialRampToValueAtTime(460, now + 0.36);
+    filter.Q.value = 1.4;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.38, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(now, 0.05, 0.4);
+  }
+
+  private playShellImpact(heavy = false): void {
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Massive earth-shaking sub-bass shockwave
+    const osc = this.ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(heavy ? 88 : 102, now);
+    osc.frequency.exponentialRampToValueAtTime(19, now + (heavy ? 0.92 : 0.75));
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(heavy ? 0.85 : 0.76, now);
+    oGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.98 : 0.82));
+    osc.connect(oGain);
+    oGain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + (heavy ? 1.0 : 0.85));
+
+    // 2. Sharp shrapnel & concrete shatter transient
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const cFilter = this.ctx.createBiquadFilter();
+    cFilter.type = "highpass";
+    cFilter.frequency.setValueAtTime(1350, now);
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.46, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    crack.connect(cFilter);
+    cFilter.connect(cGain);
+    cGain.connect(this.master);
+    crack.start(now, Math.random() * 0.2, 0.2);
+
+    // 3. Long rolling explosion debris rumble
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = this.noiseBuffer;
+    const rFilter = this.ctx.createBiquadFilter();
+    rFilter.type = "lowpass";
+    rFilter.frequency.setValueAtTime(920, now);
+    rFilter.frequency.exponentialRampToValueAtTime(85, now + (heavy ? 1.15 : 0.95));
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(0.7, now);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 1.18 : 0.98));
+    rumble.connect(rFilter);
+    rFilter.connect(rGain);
+    rGain.connect(this.master);
+    rumble.start(now, 0, heavy ? 1.2 : 1.0);
+  }
+
   private playGrenadeThrow(): void {
     if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -195,11 +313,17 @@ class CombatSfxEngine {
     }
     if (!this.ctx || this.ctx.state !== "running") return;
 
-    // Rifle shots
+    // Rifle shots, 120mm tank cannons & AT rocket launches
     for (const p of sim.projectiles) {
       if (!this.seenProjIds.has(p.id)) {
         this.seenProjIds.add(p.id);
-        this.playGunshot(p.team === "blue");
+        if (p.kind === "shell") {
+          this.playTankCannonFire();
+        } else if (p.kind === "rocket") {
+          this.playRocketLaunch();
+        } else {
+          this.playGunshot(p.team === "blue");
+        }
       }
     }
 
@@ -211,11 +335,17 @@ class CombatSfxEngine {
       }
     }
 
-    // Blasts & bullet impacts
+    // Blasts, 120mm shell detonations, building collapses & bullet impacts
     for (const exp of sim.explosions) {
       if (!this.seenExpIds.has(exp.id)) {
         this.seenExpIds.add(exp.id);
-        if (exp.isBlast) {
+        if (exp.id.startsWith("muzzle-")) {
+          // Tank muzzle flash already accompanied by playTankCannonFire()
+          continue;
+        }
+        if (exp.id.startsWith("shell-") || exp.id.startsWith("collapse-") || exp.id.startsWith("vkill-")) {
+          this.playShellImpact(exp.id.startsWith("collapse-") || exp.id.startsWith("vkill-"));
+        } else if (exp.isBlast) {
           this.playExplosion();
         } else {
           this.playImpact(exp.scale >= 40);
