@@ -110,14 +110,14 @@ const SEEN_LANDING_KEY = "tactics-seen-landing-v1";
 
 function loadBrainHistory(
   team: "blue" | "red",
-  fallbackScript: string,
-  fallbackLabel: string,
+  latestDefaultScript: string,
+  latestDefaultLabel: string,
 ): { versions: BrainVersion[]; activeVersion: number } {
-  const initialComplexity = compileShipScript(fallbackScript).compiled?.complexity ?? "O(n)";
+  const initialComplexity = compileShipScript(latestDefaultScript).compiled?.complexity ?? "O(n)";
   const initial: BrainVersion = {
     version: 1,
-    label: fallbackLabel,
-    script: fallbackScript,
+    label: latestDefaultLabel,
+    script: latestDefaultScript,
     complexity: initialComplexity,
     elo: 1200,
     wins: 0,
@@ -143,6 +143,27 @@ function loadBrainHistory(
           losses: typeof v.losses === "number" ? v.losses : 0,
           draws: typeof v.draws === "number" ? v.draws : 0,
         }));
+        // If a newer built-in flagship brain shipped since the user's last visit, append & activate it
+        // so the dropdown shows the new brain ("just now") while preserving older history below it!
+        const hasLatest = hydrated.some((v) => v.script === latestDefaultScript);
+        if (!hasLatest) {
+          const nextNum = (hydrated[hydrated.length - 1]?.version ?? 0) + 1;
+          hydrated.push({
+            version: nextNum,
+            label: latestDefaultLabel,
+            script: latestDefaultScript,
+            complexity: initialComplexity,
+            elo: 1200,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            createdAt: Date.now(),
+          });
+          return {
+            versions: hydrated.slice(-20),
+            activeVersion: nextNum,
+          };
+        }
         return {
           versions: hydrated,
           activeVersion:
@@ -278,7 +299,7 @@ export function App() {
   // Player (CT / Blue) squad state & brain version history
   const initialGuest = useMemo(() => loadGuestFleet(), []);
   const initialBlueHist = useMemo(
-    () => loadBrainHistory("blue", initialGuest.script, initialGuest.name),
+    () => loadBrainHistory("blue", DEFAULT_PLAYER_SCRIPT, initialGuest.name),
     [initialGuest],
   );
   const initialRedHist = useMemo(
@@ -349,7 +370,7 @@ export function App() {
 
   // Battle simulation
   const simRef = useRef<BattleSimulation>(
-    new BattleSimulation(initialGuest.script, COMPUTER_PRESETS[0].script),
+    new BattleSimulation(blueScript, redScript),
   );
   const [snapshot, setSnapshot] = useState<BattleSnapshot>(() =>
     simRef.current.getSnapshot(),
