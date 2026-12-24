@@ -26,56 +26,64 @@ steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  stallThresh = isTankVeh ? 24 : 36
+  stallThresh = isTankVeh ? 24 : 42
   isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeTicks = stuckTicks >= 3 ? 28 : (prevEvade > 0 ? prevEvade - 1 : 0)
   evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
-  extraPad = isTankVeh ? 88 : 58
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
+  // Look far ahead (480u for fast trucks, 380u for tanks) and give thin 8u streetlights a wide 38u virtual clearance radius!
+  lookRange = isTankVeh ? 380 : 490
+  extraPad = isTankVeh ? 96 : 74
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < lookRange, structures))
   aheadBlocker = find((s) => {
+    effR = s.radius < 38 ? 38 : s.radius
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
-    fwd = vecDot(toS, dDir)
-    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
-    lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + extraPad)
+    // Check both desired direction AND current vehicle heading so fast trucks don't swing their nose into poles!
+    fwdD = vecDot(toS, dDir)
+    latD = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
+    fwdH = vecDot(toS, me.heading)
+    latH = mathAbs(toS[0] * (-me.heading[1]) + toS[1] * me.heading[0])
+    hitD = fwdD > -20 && fwdD < effR + (isTankVeh ? 310 : 420) && latD < (effR + me.radius + extraPad)
+    hitH = fwdH > -20 && fwdH < effR + (isTankVeh ? 280 : 380) && latH < (effR + me.radius + extraPad * 0.85)
+    return hitD || hitH
   }, nearBlockers)
 
-  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
-  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  // Sum smooth repulsion across ALL close obstacles (buildings, trees, streetlights, wrecks)
+  repPad = isTankVeh ? 210 : 185
+  veryClose = filter((s) => s.dist < repPad, nearBlockers)
   allRepulse = reduce((acc, s) => {
     away = vecNorm(vecSub(me.pos, s.pos))
-    pad = isTankVeh ? 185 : 135
-    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    w = mathClamp({ value: (repPad - s.dist) / 80, min: 0.4, max: 2.2 })
     return vecAdd(acc, vecScale(away, w))
   }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
   if evadeTicks > 0 {
-    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
-    if evadeTicks > 13 {
-      backDir = vecScale(me.heading, -1.6)
-      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+    // 2-phase unstuck: first REVERSE cleanly (~140u back, guaranteed > 0.8*PI off heading so Ackermann reverse engages!),
+    // then swing wide around the streetlight/wall!
+    if evadeTicks > 12 {
+      backDir = vecScale(me.heading, -2.2)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.55)
       steer = vecAdd(backDir, sideDir)
     } else if nearest != null {
       away = vecNorm(vecSub(me.pos, nearest.pos))
       slide = [-away[1] * evadeSign, away[0] * evadeSign]
-      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 2.0))
     } else {
-      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.6)
     }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
+    // Smooth wide corner-rounding waypoint well outside the truck's 146u turning radius!
+    effR = aheadBlocker.radius < 38 ? 38 : aheadBlocker.radius
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
+    pickSign = mathAbs(sideDot) > 18 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (effR + me.radius + extraPad + 55)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
@@ -645,56 +653,64 @@ steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  stallThresh = isTankVeh ? 24 : 36
+  stallThresh = isTankVeh ? 24 : 42
   isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeTicks = stuckTicks >= 3 ? 28 : (prevEvade > 0 ? prevEvade - 1 : 0)
   evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
-  extraPad = isTankVeh ? 88 : 58
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
+  // Look far ahead (480u for fast trucks, 380u for tanks) and give thin 8u streetlights a wide 38u virtual clearance radius!
+  lookRange = isTankVeh ? 380 : 490
+  extraPad = isTankVeh ? 96 : 74
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < lookRange, structures))
   aheadBlocker = find((s) => {
+    effR = s.radius < 38 ? 38 : s.radius
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
-    fwd = vecDot(toS, dDir)
-    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
-    lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + extraPad)
+    // Check both desired direction AND current vehicle heading so fast trucks don't swing their nose into poles!
+    fwdD = vecDot(toS, dDir)
+    latD = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
+    fwdH = vecDot(toS, me.heading)
+    latH = mathAbs(toS[0] * (-me.heading[1]) + toS[1] * me.heading[0])
+    hitD = fwdD > -20 && fwdD < effR + (isTankVeh ? 310 : 420) && latD < (effR + me.radius + extraPad)
+    hitH = fwdH > -20 && fwdH < effR + (isTankVeh ? 280 : 380) && latH < (effR + me.radius + extraPad * 0.85)
+    return hitD || hitH
   }, nearBlockers)
 
-  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
-  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  // Sum smooth repulsion across ALL close obstacles (buildings, trees, streetlights, wrecks)
+  repPad = isTankVeh ? 210 : 185
+  veryClose = filter((s) => s.dist < repPad, nearBlockers)
   allRepulse = reduce((acc, s) => {
     away = vecNorm(vecSub(me.pos, s.pos))
-    pad = isTankVeh ? 185 : 135
-    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    w = mathClamp({ value: (repPad - s.dist) / 80, min: 0.4, max: 2.2 })
     return vecAdd(acc, vecScale(away, w))
   }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
   if evadeTicks > 0 {
-    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
-    if evadeTicks > 13 {
-      backDir = vecScale(me.heading, -1.6)
-      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+    // 2-phase unstuck: first REVERSE cleanly (~140u back, guaranteed > 0.8*PI off heading so Ackermann reverse engages!),
+    // then swing wide around the streetlight/wall!
+    if evadeTicks > 12 {
+      backDir = vecScale(me.heading, -2.2)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.55)
       steer = vecAdd(backDir, sideDir)
     } else if nearest != null {
       away = vecNorm(vecSub(me.pos, nearest.pos))
       slide = [-away[1] * evadeSign, away[0] * evadeSign]
-      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 2.0))
     } else {
-      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.6)
     }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
+    // Smooth wide corner-rounding waypoint well outside the truck's 146u turning radius!
+    effR = aheadBlocker.radius < 38 ? 38 : aheadBlocker.radius
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
+    pickSign = mathAbs(sideDot) > 18 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (effR + me.radius + extraPad + 55)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
@@ -795,56 +811,64 @@ steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  stallThresh = isTankVeh ? 24 : 36
+  stallThresh = isTankVeh ? 24 : 42
   isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeTicks = stuckTicks >= 3 ? 28 : (prevEvade > 0 ? prevEvade - 1 : 0)
   evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
-  extraPad = isTankVeh ? 88 : 58
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
+  // Look far ahead (480u for fast trucks, 380u for tanks) and give thin 8u streetlights a wide 38u virtual clearance radius!
+  lookRange = isTankVeh ? 380 : 490
+  extraPad = isTankVeh ? 96 : 74
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < lookRange, structures))
   aheadBlocker = find((s) => {
+    effR = s.radius < 38 ? 38 : s.radius
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
-    fwd = vecDot(toS, dDir)
-    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
-    lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + extraPad)
+    // Check both desired direction AND current vehicle heading so fast trucks don't swing their nose into poles!
+    fwdD = vecDot(toS, dDir)
+    latD = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
+    fwdH = vecDot(toS, me.heading)
+    latH = mathAbs(toS[0] * (-me.heading[1]) + toS[1] * me.heading[0])
+    hitD = fwdD > -20 && fwdD < effR + (isTankVeh ? 310 : 420) && latD < (effR + me.radius + extraPad)
+    hitH = fwdH > -20 && fwdH < effR + (isTankVeh ? 280 : 380) && latH < (effR + me.radius + extraPad * 0.85)
+    return hitD || hitH
   }, nearBlockers)
 
-  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
-  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  // Sum smooth repulsion across ALL close obstacles (buildings, trees, streetlights, wrecks)
+  repPad = isTankVeh ? 210 : 185
+  veryClose = filter((s) => s.dist < repPad, nearBlockers)
   allRepulse = reduce((acc, s) => {
     away = vecNorm(vecSub(me.pos, s.pos))
-    pad = isTankVeh ? 185 : 135
-    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    w = mathClamp({ value: (repPad - s.dist) / 80, min: 0.4, max: 2.2 })
     return vecAdd(acc, vecScale(away, w))
   }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
   if evadeTicks > 0 {
-    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
-    if evadeTicks > 13 {
-      backDir = vecScale(me.heading, -1.6)
-      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+    // 2-phase unstuck: first REVERSE cleanly (~140u back, guaranteed > 0.8*PI off heading so Ackermann reverse engages!),
+    // then swing wide around the streetlight/wall!
+    if evadeTicks > 12 {
+      backDir = vecScale(me.heading, -2.2)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.55)
       steer = vecAdd(backDir, sideDir)
     } else if nearest != null {
       away = vecNorm(vecSub(me.pos, nearest.pos))
       slide = [-away[1] * evadeSign, away[0] * evadeSign]
-      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 2.0))
     } else {
-      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.6)
     }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
+    // Smooth wide corner-rounding waypoint well outside the truck's 146u turning radius!
+    effR = aheadBlocker.radius < 38 ? 38 : aheadBlocker.radius
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
+    pickSign = mathAbs(sideDot) > 18 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (effR + me.radius + extraPad + 55)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
@@ -955,56 +979,64 @@ steerVehicle = (me, desiredDir, structures, wallPull, mem) => {
   prevSign = mem?.evadeSign ?? ((me.index % 2 == 0) ? 1 : -1)
 
   // Detect if vehicle is blocked/stalled while trying to drive
-  stallThresh = isTankVeh ? 24 : 36
+  stallThresh = isTankVeh ? 24 : 42
   isStalled = vecLen(desiredDir) > 0.25 && spd < stallThresh
   stuckTicks = isStalled ? (prevStuck + 1) : 0
-  evadeTicks = stuckTicks >= 3 ? 24 : (prevEvade > 0 ? prevEvade - 1 : 0)
+  evadeTicks = stuckTicks >= 3 ? 28 : (prevEvade > 0 ? prevEvade - 1 : 0)
   evadeSign = (stuckTicks == 3 && prevEvade == 0) ? -prevSign : prevSign
 
-  // Check ALL nearby obstacles (buildings, walls, trees, streetlights, wrecks) with generous vehicle clearance
-  extraPad = isTankVeh ? 88 : 58
-  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < 340, structures))
+  // Look far ahead (480u for fast trucks, 380u for tanks) and give thin 8u streetlights a wide 38u virtual clearance radius!
+  lookRange = isTankVeh ? 380 : 490
+  extraPad = isTankVeh ? 96 : 74
+  nearBlockers = sortBy((s) => s.dist, filter((s) => s.dist < lookRange, structures))
   aheadBlocker = find((s) => {
+    effR = s.radius < 38 ? 38 : s.radius
     toS = vecSub(s.pos, me.pos)
     distS = vecLen(toS)
     if distS < 1 { return true }
-    fwd = vecDot(toS, dDir)
-    if fwd < -25 || fwd > s.radius + (isTankVeh ? 300 : 250) { return false }
-    lat = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
-    return lat < (s.radius + me.radius + extraPad)
+    // Check both desired direction AND current vehicle heading so fast trucks don't swing their nose into poles!
+    fwdD = vecDot(toS, dDir)
+    latD = mathAbs(toS[0] * (-dDir[1]) + toS[1] * dDir[0])
+    fwdH = vecDot(toS, me.heading)
+    latH = mathAbs(toS[0] * (-me.heading[1]) + toS[1] * me.heading[0])
+    hitD = fwdD > -20 && fwdD < effR + (isTankVeh ? 310 : 420) && latD < (effR + me.radius + extraPad)
+    hitH = fwdH > -20 && fwdH < effR + (isTankVeh ? 280 : 380) && latH < (effR + me.radius + extraPad * 0.85)
+    return hitD || hitH
   }, nearBlockers)
 
-  // Sum repulsion across ALL very close obstacles so tanks never wedge between two streetlights!
-  veryClose = filter((s) => s.dist < (isTankVeh ? 185 : 135), nearBlockers)
+  // Sum smooth repulsion across ALL close obstacles (buildings, trees, streetlights, wrecks)
+  repPad = isTankVeh ? 210 : 185
+  veryClose = filter((s) => s.dist < repPad, nearBlockers)
   allRepulse = reduce((acc, s) => {
     away = vecNorm(vecSub(me.pos, s.pos))
-    pad = isTankVeh ? 185 : 135
-    w = mathClamp({ value: (pad - s.dist) / 75, min: 0.35, max: 2.0 })
+    w = mathClamp({ value: (repPad - s.dist) / 80, min: 0.4, max: 2.2 })
     return vecAdd(acc, vecScale(away, w))
   }, [0, 0], veryClose)
 
   nearest = nearBlockers[0] ?? null
   steer = dDir
   if evadeTicks > 0 {
-    // 2-phase unstuck maneuver: first REVERSE out of the streetlight/wall gap, then swing cleanly around!
-    if evadeTicks > 13 {
-      backDir = vecScale(me.heading, -1.6)
-      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.9)
+    // 2-phase unstuck: first REVERSE cleanly (~140u back, guaranteed > 0.8*PI off heading so Ackermann reverse engages!),
+    // then swing wide around the streetlight/wall!
+    if evadeTicks > 12 {
+      backDir = vecScale(me.heading, -2.2)
+      sideDir = vecScale([-me.heading[1] * evadeSign, me.heading[0] * evadeSign], 0.55)
       steer = vecAdd(backDir, sideDir)
     } else if nearest != null {
       away = vecNorm(vecSub(me.pos, nearest.pos))
       slide = [-away[1] * evadeSign, away[0] * evadeSign]
-      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 1.9))
+      steer = vecAdd(vecScale(away, 0.9), vecScale(slide, 2.0))
     } else {
-      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.5)
+      steer = vecScale([-dDir[1] * evadeSign, dDir[0] * evadeSign], 1.6)
     }
   } else if aheadBlocker != null {
-    // Smooth corner-rounding waypoint well clear of the blocking pole/tree/building!
+    // Smooth wide corner-rounding waypoint well outside the truck's 146u turning radius!
+    effR = aheadBlocker.radius < 38 ? 38 : aheadBlocker.radius
     toB = vecSub(aheadBlocker.pos, me.pos)
     perpL = [-dDir[1], dDir[0]]
     sideDot = vecDot(toB, perpL)
-    pickSign = mathAbs(sideDot) > 20 ? (sideDot > 0 ? -1 : 1) : evadeSign
-    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (aheadBlocker.radius + me.radius + extraPad + 45)))
+    pickSign = mathAbs(sideDot) > 18 ? (sideDot > 0 ? -1 : 1) : evadeSign
+    cornerPt = vecAdd(aheadBlocker.pos, vecScale(perpL, pickSign * (effR + me.radius + extraPad + 55)))
     steer = vecNorm(vecSub(cornerPt, me.pos))
   }
 
