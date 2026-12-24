@@ -18,6 +18,7 @@ import type {
   ArenaStreetlight,
   ArenaStructure,
   ArenaTree,
+  EraId,
   ShipState,
   TerrainFeature,
 } from "../sim/types.ts";
@@ -3020,8 +3021,27 @@ function buildCompoundMeshes(
     }
 
     if (st.kind !== "building") {
-      // Render named tactical cover vehicles (Long A Car, B Van, A Site Truck, Banana Car, etc.) as actual 3D vehicles!
+      // Floating jagged 3D space asteroids in Space 3D era!
       const lowerName = st.name.toLowerCase();
+      if (lowerName.startsWith("asteroid")) {
+        const astMat = new THREE.MeshStandardMaterial({
+          color: idx % 2 === 0 ? 0x5c5b63 : 0x4b4a54,
+          roughness: 0.92,
+          metalness: 0.14,
+          flatShading: true,
+        });
+        const astMesh = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(st.w * 0.52, 1),
+          astMat,
+        );
+        astMesh.position.set(st.pos[0], baseY0 + st.height * 0.5, st.pos[1]);
+        astMesh.scale.set(1.08, 0.86 + (idx % 3) * 0.12, 0.94);
+        astMesh.rotation.set(idx * 0.7, idx * 1.1, idx * 0.4);
+        group.add(astMesh);
+        return;
+      }
+
+      // Render named tactical cover vehicles (Long A Car, B Van, A Site Truck, Banana Car, etc.) as actual 3D vehicles!
       if (
         st.kind === "crate" &&
         (lowerName.includes("car") ||
@@ -3330,6 +3350,330 @@ function buildCompoundMeshes(
   return group;
 }
 
+function createKnightMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.35, metalness: 0.78 });
+  const tabardMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65, metalness: 0.1 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.7, metalness: 0.4 });
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.92 });
+
+  // Armored boots & legs
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.3, 14, 7), steelMat);
+    leg.position.set(s * 3.1, 7, 0);
+    g.add(leg);
+  }
+  // Plate cuirass & team tabard
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 4.6, 13, 8), tabardMat);
+  torso.position.set(0, 19.5, 0);
+  g.add(torso);
+  const pauldrons = new THREE.Mesh(new THREE.BoxGeometry(14.5, 4.5, 7.2), steelMat);
+  pauldrons.position.set(0, 24.5, 0);
+  g.add(pauldrons);
+  // Great helm + visor + team plume
+  const helm = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.4, 7.5, 8), steelMat);
+  helm.position.set(0, 30.2, 0);
+  g.add(helm);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.3, 1.2), darkMat);
+  visor.position.set(0, 30.6, 4.1);
+  g.add(visor);
+  const plume = new THREE.Mesh(new THREE.BoxGeometry(1.8, 5.2, 7.5), tabardMat);
+  plume.position.set(0, 35.5, -1);
+  g.add(plume);
+  // Kite shield on left arm
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(2.0, 15.5, 10.5), tabardMat);
+  shield.position.set(-7.6, 19, 3.2);
+  shield.rotation.y = 0.22;
+  g.add(shield);
+  // Steel broadsword in right hand
+  const sword = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.6, 22), bladeMat);
+  sword.position.set(7.2, 20, 11.5);
+  g.add(sword);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.8, 1.6), darkMat);
+  guard.position.set(7.2, 20, 2.5);
+  g.add(guard);
+
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createArcherMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const cloakMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.82 });
+  const leatherMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.88 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.8 });
+
+  for (const s of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.9, 13.5, 6), leatherMat);
+    leg.position.set(s * 2.8, 6.8, 0);
+    g.add(leg);
+  }
+  const tunic = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5.4, 13.5, 8), cloakMat);
+  tunic.position.set(0, 19, 0);
+  g.add(tunic);
+  const hood = new THREE.Mesh(new THREE.ConeGeometry(4.6, 7.5, 8), cloakMat);
+  hood.position.set(0, 29.8, 0);
+  g.add(hood);
+  const quiver = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.6, 10.5, 6), leatherMat);
+  quiver.position.set(-2.5, 22, -4.5);
+  quiver.rotation.z = 0.32;
+  g.add(quiver);
+  // Tall wooden longbow held forward
+  const bowTop = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 13, 6), woodMat);
+  bowTop.position.set(4.8, 25.5, 6.5);
+  bowTop.rotation.x = 0.35;
+  g.add(bowTop);
+  const bowBot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.7, 13, 6), woodMat);
+  bowBot.position.set(4.8, 15.5, 6.5);
+  bowBot.rotation.x = -0.35;
+  g.add(bowBot);
+
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createCavalryMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const horseMat = new THREE.MeshStandardMaterial({ color: 0x5e3b24, roughness: 0.85 });
+  const armorMat = new THREE.MeshStandardMaterial({ color: 0xa0abb8, roughness: 0.35, metalness: 0.78 });
+  const clothMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.65 });
+  const lanceMat = new THREE.MeshStandardMaterial({ color: 0x9c7248, roughness: 0.7 });
+
+  // Horse aligned along +X (truck/vehicle heading convention)
+  const body = new THREE.Mesh(new THREE.BoxGeometry(42, 16, 16), horseMat);
+  body.position.set(0, 22, 0);
+  g.add(body);
+  const barding = new THREE.Mesh(new THREE.BoxGeometry(34, 14, 17.5), clothMat);
+  barding.position.set(0, 21, 0);
+  g.add(barding);
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(10, 16, 10), horseMat);
+  neck.position.set(20, 31, 0);
+  neck.rotation.z = -0.45;
+  g.add(neck);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(13, 7.5, 7.5), horseMat);
+  head.position.set(27, 36, 0);
+  head.rotation.z = -0.25;
+  g.add(head);
+  for (const sx of [-14, 14]) {
+    for (const sz of [-5.5, 5.5]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.8, 16, 6), horseMat);
+      leg.position.set(sx, 8, sz);
+      g.add(leg);
+    }
+  }
+  // Armored rider + lance + pennant
+  const rider = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 14, 8), armorMat);
+  rider.position.set(-2, 36, 0);
+  g.add(rider);
+  const helm = new THREE.Mesh(new THREE.SphereGeometry(4.2, 8, 6), armorMat);
+  helm.position.set(-2, 46, 0);
+  g.add(helm);
+  const lance = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 58, 6), lanceMat);
+  lance.rotation.z = -Math.PI / 2;
+  lance.position.set(22, 36, 7.5);
+  g.add(lance);
+  const pennant = new THREE.Mesh(new THREE.BoxGeometry(12, 5.5, 0.8), clothMat);
+  pennant.position.set(42, 39, 7.5);
+  g.add(pennant);
+
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createCatapultMesh(teamColor: number): { group: THREE.Group; turret: THREE.Group } {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x333942, roughness: 0.5, metalness: 0.7 });
+  const bannerMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.7 });
+  const fireMat = new THREE.MeshBasicMaterial({ color: 0xff6b1a });
+
+  // Heavy wheeled siege chassis
+  const base = new THREE.Mesh(new THREE.BoxGeometry(78, 12, 48), woodMat);
+  base.position.set(0, 15, 0);
+  group.add(base);
+  for (const sx of [-28, 28]) {
+    for (const sz of [-27, 27]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 6, 12), woodMat);
+      wheel.rotation.x = Math.PI / 2;
+      wheel.position.set(sx, 13, sz);
+      group.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 7, 8), ironMat);
+      hub.rotation.x = Math.PI / 2;
+      hub.position.set(sx, 13, sz);
+      group.add(hub);
+    }
+  }
+  const turret = new THREE.Group();
+  turret.position.set(0, 20, 0);
+  for (const sz of [-18, 18]) {
+    const upright = new THREE.Mesh(new THREE.BoxGeometry(10, 34, 6), woodMat);
+    upright.position.set(6, 17, sz);
+    turret.add(upright);
+  }
+  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(10, 7, 42), woodMat);
+  crossbar.position.set(6, 33, 0);
+  turret.add(crossbar);
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(58, 5, 5), woodMat);
+  arm.position.set(-10, 26, 0);
+  arm.rotation.z = 0.55;
+  turret.add(arm);
+  const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(8.5, 0), fireMat);
+  boulder.position.set(-32, 39, 0);
+  turret.add(boulder);
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(14, 10, 1.5), bannerMat);
+  banner.position.set(6, 40, 20);
+  turret.add(banner);
+
+  mergeGroupInPlace(group);
+  mergeGroupInPlace(turret);
+  group.add(turret);
+  return { group, turret };
+}
+
+function createHawkMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const featherMat = new THREE.MeshStandardMaterial({ color: 0x543a24, roughness: 0.85 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.5 });
+  const body = new THREE.Mesh(new THREE.ConeGeometry(4.2, 22, 6), featherMat);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(24, 1.4, 9), featherMat);
+    wing.position.set(s * 12, 1.5, 0);
+    wing.rotation.y = s * -0.22;
+    g.add(wing);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(8, 1.5, 6), tipMat);
+    tip.position.set(s * 24, 2.2, -2);
+    g.add(tip);
+  }
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createSpaceFighterMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0xdbe4f0, roughness: 0.3, metalness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.4 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.9 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(7.5, 42, 6), hullMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 0, 4);
+  g.add(nose);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 14), glassMat);
+  canopy.position.set(0, 4.2, 2);
+  g.add(canopy);
+  // Swept delta wings
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(28, 2.2, 16), accentMat);
+    wing.position.set(s * 14, -0.5, -5);
+    wing.rotation.y = s * -0.42;
+    g.add(wing);
+    const thruster = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.2, 6, 8), glowMat);
+    thruster.rotation.x = Math.PI / 2;
+    thruster.position.set(s * 5.2, 0, -17);
+    g.add(thruster);
+  }
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createSpaceBomberMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.75 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.5 });
+  const coreMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+
+  for (const s of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(8, 7, 30), hullMat);
+    pod.position.set(s * 11, 0, 0);
+    g.add(pod);
+  }
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(36, 3.2, 14), accentMat);
+  wing.position.set(0, 0, -2);
+  g.add(wing);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(5.5, 10, 8), coreMat);
+  core.position.set(0, 1, 5);
+  g.add(core);
+
+  mergeGroupInPlace(g);
+  return g;
+}
+
+function createSpaceCruiserMesh(teamColor: number): { group: THREE.Group; turret: THREE.Group } {
+  const group = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.78 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.5 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
+
+  // Capital ship aligned along +X (tank heading convention)
+  const mainHull = new THREE.Mesh(new THREE.BoxGeometry(155, 28, 56), hullMat);
+  group.add(mainHull);
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(34, 65, 4), hullMat);
+  prow.rotation.z = -Math.PI / 2;
+  prow.rotation.x = Math.PI / 4;
+  prow.position.set(105, 0, 0);
+  group.add(prow);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(120, 30, 18), accentMat);
+  stripe.position.set(10, 0.5, 0);
+  group.add(stripe);
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(32, 26, 26), hullMat);
+  bridge.position.set(-42, 24, 0);
+  group.add(bridge);
+  for (const sz of [-18, 0, 18]) {
+    const eng = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 10, 12, 8), glowMat);
+    eng.rotation.z = Math.PI / 2;
+    eng.position.set(-82, 0, sz);
+    group.add(eng);
+  }
+
+  const turret = new THREE.Group();
+  turret.position.set(18, 18, 0);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 12, 10), accentMat);
+  turret.add(base);
+  for (const sz of [-5, 5]) {
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 68, 8), hullMat);
+    barrel.rotation.z = -Math.PI / 2;
+    barrel.position.set(36, 2, sz);
+    turret.add(barrel);
+  }
+
+  mergeGroupInPlace(group);
+  mergeGroupInPlace(turret);
+  group.add(turret);
+  return { group, turret };
+}
+
+function createSpaceFrigateMesh(teamColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const hullMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.76 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.38, metalness: 0.45 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: teamColor });
+
+  const core = new THREE.Mesh(new THREE.BoxGeometry(88, 16, 24), hullMat);
+  g.add(core);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(16, 36, 4), accentMat);
+  nose.rotation.z = -Math.PI / 2;
+  nose.rotation.x = Math.PI / 4;
+  nose.position.set(60, 0, 0);
+  g.add(nose);
+  for (const sz of [-24, 24]) {
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(16, 5, 22), hullMat);
+    strut.position.set(-8, 0, sz * 0.55);
+    g.add(strut);
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 6.5, 54, 8), accentMat);
+    nacelle.rotation.z = Math.PI / 2;
+    nacelle.position.set(-6, 0, sz);
+    g.add(nacelle);
+    const eng = new THREE.Mesh(new THREE.SphereGeometry(5.5, 8, 6), glowMat);
+    eng.position.set(-34, 0, sz);
+    g.add(eng);
+  }
+  mergeGroupInPlace(g);
+  return g;
+}
+
 export function Arena3D({
   simRef,
   theme,
@@ -3342,6 +3686,9 @@ export function Arena3D({
   fpsRef,
 }: Arena3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const compassDialRef = useRef<HTMLDivElement>(null);
+  const compassDegRef = useRef<HTMLSpanElement>(null);
+  const snapNorthRef = useRef<(() => void) | null>(null);
   const speedRef = useRef(speedMultiplier);
   const fpvRef = useRef(fpvMode);
   const silentRef = useRef(silent);
@@ -3472,10 +3819,61 @@ export function Arena3D({
     outerGround.receiveShadow = true;
     scene.add(outerGround);
 
+    // Deep-space 3D starfield & subtle orbital sphere wireframe (shown only in Space 3D era!)
+    const spaceBackdropGroup = new THREE.Group();
+    const starCount = 2200;
+    const starPositions = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const u = Math.random();
+      const v = Math.random();
+      const theta = 2 * Math.PI * u;
+      const phi = Math.acos(2 * v - 1);
+      const r = 13500 + Math.random() * 5500;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      const tint = i % 5 === 0 ? [0.7, 0.85, 1.0] : i % 7 === 0 ? [1.0, 0.86, 0.72] : [0.95, 0.97, 1.0];
+      starColors[i * 3] = tint[0];
+      starColors[i * 3 + 1] = tint[1];
+      starColors[i * 3 + 2] = tint[2];
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    starGeo.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 55,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      sizeAttenuation: true,
+    });
+    spaceBackdropGroup.add(new THREE.Points(starGeo, starMat));
+
+    // Subtle 3D orbital reference rings (equatorial + polar meridian) for spatial depth in Space 3D
+    const orbitalWireMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.16,
+    });
+    for (const altOff of [-700, 0, 700]) {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * ARENA_RADIUS, altOff, Math.sin(a) * ARENA_RADIUS));
+      }
+      spaceBackdropGroup.add(
+        new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), orbitalWireMat),
+      );
+    }
+    spaceBackdropGroup.visible = false;
+    scene.add(spaceBackdropGroup);
+
     // Dynamic 3D elevated terrain mesh (rebuilt whenever map or terrain changes)
     let terrainMesh: THREE.Mesh | null = null;
     let renderedTerrain: TerrainFeature[] | null = null;
     let renderedMapId: MapId | null = null;
+    let renderedEra: EraId | null = null;
 
     // Operational perimeter ring
     const ringPts: THREE.Vector3[] = [];
@@ -3515,6 +3913,7 @@ export function Arena3D({
     let renderedStructureVersion = -1;
 
     const syncTerrainAndCompounds = (
+      era: EraId,
       mapId: MapId,
       terrainFeatures: TerrainFeature[],
       structures: ArenaStructure[],
@@ -3522,46 +3921,68 @@ export function Arena3D({
       streetlights: ArenaStreetlight[],
       structureVersion = 0,
     ) => {
-      const mapChanged = renderedMapId !== mapId;
+      const eraChanged = renderedEra !== era;
+      const mapChanged = renderedMapId !== mapId || eraChanged;
+      const isSpaceEra = era === "space";
+      const isMedievalEra = era === "medieval";
+
       if (mapChanged) {
-        const visual = getMapVisualTheme(mapId);
-        outerGroundMat.color.setHex(visual.outerGround);
-        // Adapt atmospheric sunlight, fog & ground bounce to each biome (Casbah, City, Dunes, Forest)
-        if (mapId === "forest") {
-          sun.color.setHex(0xffe9c2);
-          sun.intensity = 2.85;
-          hemi.color.setHex(0x98c2e6);
-          hemi.groundColor.setHex(0x3a4a2e);
-          hemi.intensity = 0.6;
-          (scene.fog as THREE.FogExp2).color.setHex(0xb8c7b8);
-          (scene.fog as THREE.FogExp2).density = 0.000058;
-        } else if (mapId === "city") {
-          sun.color.setHex(0xfff1dc);
-          sun.intensity = 2.95;
-          hemi.color.setHex(0xa8ccf0);
-          hemi.groundColor.setHex(0x5d646e);
-          hemi.intensity = 0.58;
-          (scene.fog as THREE.FogExp2).color.setHex(0xc4cfd9);
-          (scene.fog as THREE.FogExp2).density = 0.000042;
-        } else if (mapId === "dunes") {
-          sun.color.setHex(0xffd79b);
-          sun.intensity = 3.25;
-          hemi.color.setHex(0x96c4f5);
-          hemi.groundColor.setHex(0x825d36);
-          hemi.intensity = 0.52;
-          (scene.fog as THREE.FogExp2).color.setHex(0xe0c59e);
-          (scene.fog as THREE.FogExp2).density = 0.000055;
+        if (isSpaceEra) {
+          scene.background = new THREE.Color(0x03060f);
+          sun.color.setHex(0xdbeafe);
+          sun.intensity = 2.6;
+          hemi.color.setHex(0x60a5fa);
+          hemi.groundColor.setHex(0x1e1b4b);
+          hemi.intensity = 0.65;
+          (scene.fog as THREE.FogExp2).color.setHex(0x03060f);
+          (scene.fog as THREE.FogExp2).density = 0.000014;
         } else {
-          sun.color.setHex(0xffdfb0);
-          sun.intensity = 3.05;
-          hemi.color.setHex(0x98c4f2);
-          hemi.groundColor.setHex(0x6e563c);
-          hemi.intensity = 0.56;
-          (scene.fog as THREE.FogExp2).color.setHex(0xd8c9b4);
-          (scene.fog as THREE.FogExp2).density = 0.000048;
+          scene.background = new THREE.Color(isDark ? 0x101724 : 0x9fc2e6);
+          const effectiveMap: MapId = isMedievalEra ? "forest" : mapId;
+          const visual = getMapVisualTheme(effectiveMap);
+          outerGroundMat.color.setHex(visual.outerGround);
+          // Adapt atmospheric sunlight, fog & ground bounce to each biome (Casbah, City, Dunes, Forest)
+          if (effectiveMap === "forest") {
+            sun.color.setHex(0xffe9c2);
+            sun.intensity = 2.85;
+            hemi.color.setHex(0x98c2e6);
+            hemi.groundColor.setHex(0x3a4a2e);
+            hemi.intensity = 0.6;
+            (scene.fog as THREE.FogExp2).color.setHex(0xb8c7b8);
+            (scene.fog as THREE.FogExp2).density = 0.000058;
+          } else if (effectiveMap === "city") {
+            sun.color.setHex(0xfff1dc);
+            sun.intensity = 2.95;
+            hemi.color.setHex(0xa8ccf0);
+            hemi.groundColor.setHex(0x5d646e);
+            hemi.intensity = 0.58;
+            (scene.fog as THREE.FogExp2).color.setHex(0xc4cfd9);
+            (scene.fog as THREE.FogExp2).density = 0.000042;
+          } else if (effectiveMap === "dunes") {
+            sun.color.setHex(0xffd79b);
+            sun.intensity = 3.25;
+            hemi.color.setHex(0x96c4f5);
+            hemi.groundColor.setHex(0x825d36);
+            hemi.intensity = 0.52;
+            (scene.fog as THREE.FogExp2).color.setHex(0xe0c59e);
+            (scene.fog as THREE.FogExp2).density = 0.000055;
+          } else {
+            sun.color.setHex(0xffdfb0);
+            sun.intensity = 3.05;
+            hemi.color.setHex(0x98c4f2);
+            hemi.groundColor.setHex(0x6e563c);
+            hemi.intensity = 0.56;
+            (scene.fog as THREE.FogExp2).color.setHex(0xd8c9b4);
+            (scene.fog as THREE.FogExp2).density = 0.000048;
+          }
         }
+        skyDome.visible = !isSpaceEra;
+        outerGround.visible = !isSpaceEra;
+        perimeterDecor.visible = !isSpaceEra;
+        spaceBackdropGroup.visible = isSpaceEra;
+
         disposeCompoundMaterials(compoundMats);
-        compoundMats = createCompoundMaterials(mapId);
+        compoundMats = createCompoundMaterials(isMedievalEra ? "forest" : mapId);
         renderedStructures = null; // force compound rebuild with new map palette
       }
 
@@ -3573,31 +3994,38 @@ export function Arena3D({
           scene.remove(terrainMesh);
           terrainMesh.geometry.dispose();
           (terrainMesh.material as THREE.Material).dispose();
+          terrainMesh = null;
         }
-        terrainMesh = buildTerrainMesh(
-          terrainFeatures,
-          structures,
-          mapId,
-          terrainTex,
-        );
-        scene.add(terrainMesh);
+        if (!isSpaceEra) {
+          terrainMesh = buildTerrainMesh(
+            terrainFeatures,
+            structures,
+            isMedievalEra ? "forest" : mapId,
+            terrainTex,
+          );
+          scene.add(terrainMesh);
+        }
 
         if (streetscapeGroup) {
           scene.remove(streetscapeGroup);
           disposeGroupGeometries(streetscapeGroup);
+          streetscapeGroup = null;
         }
-        streetscapeGroup = buildStreetscape(
-          mapId,
-          terrainFeatures,
-          structures,
-          trees,
-          streetlights,
-          streetMats,
-        );
-        scene.add(streetscapeGroup);
+        if (!isSpaceEra) {
+          streetscapeGroup = buildStreetscape(
+            isMedievalEra ? "forest" : mapId,
+            terrainFeatures,
+            structures,
+            trees,
+            isMedievalEra ? [] : streetlights,
+            streetMats,
+          );
+          scene.add(streetscapeGroup);
+        }
 
         renderedTerrain = terrainFeatures;
         renderedMapId = mapId;
+        renderedEra = era;
       }
 
       if (renderedStructures !== structures || renderedStructureVersion !== structureVersion) {
@@ -3614,6 +4042,7 @@ export function Arena3D({
 
     if (simRef.current) {
       syncTerrainAndCompounds(
+        simRef.current.era,
         simRef.current.mapId,
         simRef.current.terrainFeatures,
         simRef.current.structures,
@@ -3818,6 +4247,7 @@ export function Arena3D({
     const projPool: THREE.Mesh[] = [];
     const grenadeBodyPool: THREE.Mesh[] = [];
     const grenadeLedPool: THREE.Mesh[] = [];
+    const grenadeHaloPool: THREE.Mesh[] = [];
     const fxSpritePool: THREE.Sprite[] = [];
 
     // Dynamic blast flash light (brief warm illumination on nearby walls & terrain when grenades/drones blow up)
@@ -4212,23 +4642,43 @@ export function Arena3D({
 
     const tracerGeo = new THREE.CylinderGeometry(1.4, 1.4, 28, 6);
     tracerGeo.rotateX(Math.PI / 2);
-    const rocketGeo = new THREE.CylinderGeometry(2.8, 3.4, 40, 8);
+    const rocketGeo = new THREE.CylinderGeometry(3.4, 4.2, 48, 8);
     rocketGeo.rotateX(Math.PI / 2);
-    const shellGeo = new THREE.CylinderGeometry(3.2, 3.2, 46, 8);
+    const shellGeo = new THREE.CylinderGeometry(4.8, 5.2, 64, 8);
     shellGeo.rotateX(Math.PI / 2);
+    const arrowGeo = new THREE.CylinderGeometry(0.9, 1.2, 36, 5);
+    arrowGeo.rotateX(Math.PI / 2);
+    const boulderGeo = new THREE.DodecahedronGeometry(10.5, 0);
+    const laserGeo = new THREE.CylinderGeometry(2.1, 2.1, 56, 6);
+    laserGeo.rotateX(Math.PI / 2);
+    const torpedoGeo = new THREE.SphereGeometry(10.5, 10, 8);
     const blueTracerMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
     const redTracerMat = new THREE.MeshBasicMaterial({ color: 0xfca5a5 });
+    const blueLaserMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const redLaserMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
     const rocketMat = new THREE.MeshBasicMaterial({ color: 0xff8c2b });
-    const shellMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-    const grenadeBodyGeo = new THREE.SphereGeometry(4.2, 10, 8);
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const arrowMat = new THREE.MeshBasicMaterial({ color: 0xe7d3a8 });
+    const boulderMat = new THREE.MeshBasicMaterial({ color: 0xff6b1a });
+    const torpedoMat = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+    const grenadeBodyGeo = new THREE.SphereGeometry(6.5, 10, 8);
     const grenadeBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x3f4f3a,
-      roughness: 0.65,
-      metalness: 0.3,
+      color: 0x4d5d42,
+      roughness: 0.55,
+      metalness: 0.35,
     });
-    const grenadeLedGeo = new THREE.SphereGeometry(2.1, 8, 6);
-    const grenadeLedOnMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
-    const grenadeLedOffMat = new THREE.MeshBasicMaterial({ color: 0x7c2d12 });
+    const grenadeLedGeo = new THREE.SphereGeometry(3.6, 8, 6);
+    const grenadeLedOnMat = new THREE.MeshBasicMaterial({ color: 0xff4500 });
+    const grenadeLedOffMat = new THREE.MeshBasicMaterial({ color: 0x9a3412 });
+    const grenadeHaloGeo = new THREE.RingGeometry(11, 16, 18);
+    grenadeHaloGeo.rotateX(-Math.PI / 2);
+    const grenadeHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xff5722,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
     const blastGeo = new THREE.SphereGeometry(1, 18, 14);
 
     // Tilted 3D RTS camera on Earth + FPV camera state
@@ -4452,6 +4902,15 @@ export function Arena3D({
       target.set(0, 0, 0);
       updateCamera();
     };
+    snapNorthRef.current = () => {
+      if (fpvRef.current) {
+        fpvYawOffset = 0;
+        fpvPitchOffset = 0;
+        return;
+      }
+      yaw = 0;
+      updateCamera();
+    };
 
     const domEl = renderer.domElement;
     domEl.style.touchAction = "none";
@@ -4493,7 +4952,34 @@ export function Arena3D({
       let frontSteerPivots: THREE.Group[] = [];
       let tankTreads: Array<{ mesh: THREE.Mesh; u: number; side: number }> = [];
       let tankTurret: THREE.Group | null = null;
-      if (unit.role === "drone") {
+      const uClass = unit.unitClass;
+      if (uClass === "knight") {
+        group = createKnightMesh(color);
+      } else if (uClass === "archer") {
+        group = createArcherMesh(color);
+      } else if (uClass === "cavalry") {
+        group = createCavalryMesh(color);
+        group.rotation.order = "YXZ";
+      } else if (uClass === "catapult") {
+        const built = createCatapultMesh(color);
+        group = built.group;
+        tankTurret = built.turret;
+        group.rotation.order = "YXZ";
+      } else if (uClass === "hawk") {
+        group = createHawkMesh(color);
+      } else if (uClass === "fighter") {
+        group = createSpaceFighterMesh(color);
+      } else if (uClass === "bomber") {
+        group = createSpaceBomberMesh(color);
+      } else if (uClass === "cruiser") {
+        const built = createSpaceCruiserMesh(color);
+        group = built.group;
+        tankTurret = built.turret;
+        group.rotation.order = "YXZ";
+      } else if (uClass === "frigate") {
+        group = createSpaceFrigateMesh(color);
+        group.rotation.order = "YXZ";
+      } else if (unit.role === "drone") {
         const built = createDroneMesh(color);
         group = built.group;
         rotors = built.rotors;
@@ -4720,13 +5206,28 @@ export function Arena3D({
           }
         }
 
-        // Rebuild 3D terrain & compound meshes automatically whenever map or round changes
-        const roundKey = `${sim.mapId}:${sim.round}:${sim.structures.length}`;
-        if (roundKey !== lastResetRoundKey || sim.tick === 0 && seenExplosionIds.size > 0) {
+        // Rebuild 3D terrain & compound meshes automatically whenever era, map or round changes
+        if (renderedEra !== null && renderedEra !== sim.era) {
+          // Era switched (e.g. Modern -> Medieval -> Space 3D): clear old unit meshes so new era models spawn!
+          for (const [, entry] of unitEntries) {
+            scene.remove(entry.group);
+            scene.remove(entry.corpseDecal);
+            scene.remove(entry.selectRing);
+            scene.remove(entry.hpBarBg);
+            scene.remove(entry.hpBarFill);
+            scene.remove(entry.reloadBar);
+            if (entry.wreckFire) scene.remove(entry.wreckFire);
+          }
+          unitEntries.clear();
+          clearEnvEffects();
+        }
+        const roundKey = `${sim.era}:${sim.mapId}:${sim.round}:${sim.structures.length}`;
+        if (roundKey !== lastResetRoundKey || (sim.tick === 0 && seenExplosionIds.size > 0)) {
           clearEnvEffects();
           lastResetRoundKey = roundKey;
         }
         syncTerrainAndCompounds(
+          sim.era,
           sim.mapId,
           sim.terrainFeatures,
           sim.structures,
@@ -4734,6 +5235,7 @@ export function Arena3D({
           sim.streetlights,
           sim.structureVersion,
         );
+        birdGroup.visible = sim.era !== "space";
 
         sensorRing.visible = false;
         unitById.clear();
@@ -5530,19 +6032,45 @@ export function Arena3D({
           }
         }
 
-        // Update pooled 3D tracer bolts, AT rockets & parabolic 120mm tank shells (+ smoke contrails!)
+        // Update pooled 3D tracer bolts, AT rockets, shells, arrows, boulders, lasers & plasma torpedoes!
         let projIdx = 0;
         for (const p of sim.projectiles) {
           const isRocket = p.kind === "rocket";
           const isShell = p.kind === "shell";
-          const targetGeo = isShell ? shellGeo : isRocket ? rocketGeo : tracerGeo;
+          const isArrow = p.kind === "arrow";
+          const isBoulder = p.kind === "boulder";
+          const isLaser = p.kind === "laser";
+          const isTorpedo = p.kind === "torpedo";
+          const targetGeo = isShell
+            ? shellGeo
+            : isRocket
+              ? rocketGeo
+              : isArrow
+                ? arrowGeo
+                : isBoulder
+                  ? boulderGeo
+                  : isTorpedo
+                    ? torpedoGeo
+                    : isLaser
+                      ? laserGeo
+                      : tracerGeo;
           const targetMat = isShell
             ? shellMat
             : isRocket
               ? rocketMat
-              : p.team === "blue"
-                ? blueTracerMat
-                : redTracerMat;
+              : isArrow
+                ? arrowMat
+                : isBoulder
+                  ? boulderMat
+                  : isTorpedo
+                    ? torpedoMat
+                    : isLaser
+                      ? p.team === "blue"
+                        ? blueLaserMat
+                        : redLaserMat
+                      : p.team === "blue"
+                        ? blueTracerMat
+                        : redTracerMat;
 
           let m = projPool[projIdx];
           if (!m) {
@@ -5558,24 +6086,24 @@ export function Arena3D({
           m.lookAt(p.pos[0] + p.vel[0], p.altitude + p.vz, p.pos[1] + p.vel[1]);
           projIdx += 1;
 
-          // Parabolic smoke trail behind flying tank shells & AT rockets so their arc is clearly visible!
-          if (isSimRunning && (isShell || isRocket) && frameCount % 2 === 0 && envParticles.length < 120) {
+          // Bright smoke/fire contrail behind shells, rockets, flaming boulders & torpedoes so they're unmistakable!
+          if (isSimRunning && (isShell || isRocket || isBoulder || isTorpedo) && frameCount % 2 === 0 && envParticles.length < 130) {
             const trailMat = new THREE.SpriteMaterial({
               map: smokeSpriteTex,
-              color: isShell ? 0xe5e0d5 : 0xd4c8b8,
+              color: isBoulder ? 0xff7b29 : isTorpedo ? 0xc084fc : isShell ? 0xf5d080 : 0xd4c8b8,
               transparent: true,
-              opacity: 0.42,
+              opacity: isBoulder || isTorpedo ? 0.58 : 0.48,
               depthWrite: false,
             });
             const trailSp = new THREE.Sprite(trailMat);
-            const sc = isShell ? 14 : 11;
+            const sc = isBoulder || isTorpedo ? 22 : isShell ? 18 : 13;
             trailSp.scale.set(sc, sc, 1);
             trailSp.position.set(p.pos[0], p.altitude, p.pos[1]);
             debrisGroup.add(trailSp);
             envParticles.push({
               mesh: trailSp,
               vx: (Math.random() - 0.5) * 8,
-              vy: 8 + Math.random() * 6,
+              vy: isTorpedo ? 0 : 8 + Math.random() * 6,
               vz: (Math.random() - 0.5) * 8,
               age: 0,
               maxAge: 0.55,
@@ -5590,11 +6118,12 @@ export function Arena3D({
           projPool[i].visible = false;
         }
 
-        // Update pooled 3D ballistic frag grenades
+        // Update pooled 3D ballistic frag grenades (+ pulsing crimson-orange danger ring so they're clearly visible!)
         let gIdx = 0;
         for (const g of sim.grenades) {
           let gMesh = grenadeBodyPool[gIdx];
           let led = grenadeLedPool[gIdx];
+          let halo = grenadeHaloPool[gIdx];
           if (!gMesh) {
             gMesh = new THREE.Mesh(grenadeBodyGeo, grenadeBodyMat);
             grenadeBodyPool.push(gMesh);
@@ -5602,6 +6131,9 @@ export function Arena3D({
             led = new THREE.Mesh(grenadeLedGeo, grenadeLedOnMat);
             grenadeLedPool.push(led);
             grenadeGroup.add(led);
+            halo = new THREE.Mesh(grenadeHaloGeo, grenadeHaloMat);
+            grenadeHaloPool.push(halo);
+            grenadeGroup.add(halo);
           }
           gMesh.visible = true;
           gMesh.position.set(g.pos[0], g.altitude, g.pos[1]);
@@ -5609,12 +6141,18 @@ export function Arena3D({
           const blink = Math.floor(g.age * 12) % 2 === 0;
           led.visible = true;
           led.material = blink ? grenadeLedOnMat : grenadeLedOffMat;
-          led.position.set(g.pos[0], g.altitude + 4.8, g.pos[1]);
+          led.position.set(g.pos[0], g.altitude + 7.2, g.pos[1]);
+
+          halo.visible = true;
+          const pulse = 1 + Math.sin(g.age * 18) * 0.35;
+          halo.scale.setScalar(pulse);
+          halo.position.set(g.pos[0], Math.max(sim.getGroundHeight(g.pos[0], g.pos[1]) + 2.5, g.altitude), g.pos[1]);
           gIdx += 1;
         }
         for (let i = gIdx; i < grenadeBodyPool.length; i++) {
           grenadeBodyPool[i].visible = false;
           grenadeLedPool[i].visible = false;
+          grenadeHaloPool[i].visible = false;
         }
 
         // Update pooled volumetric explosion & impact sprites (zero material creation/disposal per frame!)
@@ -6121,6 +6659,18 @@ export function Arena3D({
 
       renderer.render(scene, camera);
 
+      // Update live Compass HUD dial directly from camera forward heading (-Z = North = 0°)
+      const camFwd = new THREE.Vector3();
+      camera.getWorldDirection(camFwd);
+      const headingRad = Math.atan2(camFwd.x, -camFwd.z);
+      const headingDeg = ((Math.round((headingRad * 180) / Math.PI) % 360) + 360) % 360;
+      if (compassDialRef.current) {
+        compassDialRef.current.style.transform = `rotate(${-headingDeg}deg)`;
+      }
+      if (compassDegRef.current) {
+        compassDegRef.current.textContent = `${String(headingDeg).padStart(3, "0")}°`;
+      }
+
       // Update live FPS + draw-call badge directly via DOM ref (zero React re-renders!)
       const fpsElapsed = now - fpsLastSample;
       if (fpsElapsed >= 400) {
@@ -6207,10 +6757,53 @@ export function Arena3D({
   }, [simRef, theme]);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-full cursor-grab active:cursor-grabbing select-none touch-none"
-      aria-label="Tilted 3D modern combat arena on Earth"
-    />
+    <div className="relative w-full h-full">
+      <div
+        ref={containerRef}
+        className="w-full h-full cursor-grab active:cursor-grabbing select-none touch-none"
+        aria-label="Tilted 3D tactical combat arena"
+      />
+      {/* Live 3D Camera Compass (clickable to snap North-up) */}
+      <button
+        type="button"
+        onClick={() => snapNorthRef.current?.()}
+        title="Click to snap North-up"
+        className="absolute bottom-3 left-3 z-20 flex flex-col items-center gap-0.5 select-none group cursor-pointer"
+      >
+        <div className="relative w-12 h-12 rounded-full bg-slate-950/75 border border-slate-700/80 backdrop-blur-sm shadow-lg flex items-center justify-center group-hover:border-sky-400/80 transition-colors">
+          {/* Fixed top lubber triangle */}
+          <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-b-[5px] border-l-transparent border-r-transparent border-b-sky-400" />
+          {/* Rotating cardinal rose */}
+          <div
+            ref={compassDialRef}
+            className="relative w-full h-full will-change-transform"
+          >
+            <span className="absolute top-0.5 left-1/2 -translate-x-1/2 text-[9px] font-bold text-rose-400 leading-none">
+              N
+            </span>
+            <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 text-[8px] font-semibold text-slate-400 leading-none">
+              S
+            </span>
+            <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[8px] font-semibold text-slate-400 leading-none">
+              E
+            </span>
+            <span className="absolute left-1 top-1/2 -translate-y-1/2 text-[8px] font-semibold text-slate-400 leading-none">
+              W
+            </span>
+            {/* Center needle */}
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-4 flex flex-col">
+              <div className="w-full h-1/2 bg-rose-500 rounded-t-full" />
+              <div className="w-full h-1/2 bg-slate-400 rounded-b-full" />
+            </div>
+          </div>
+        </div>
+        <span
+          ref={compassDegRef}
+          className="text-[10px] font-mono font-semibold text-slate-200 bg-slate-950/75 px-1.5 py-0.5 rounded border border-slate-800/80 leading-none"
+        >
+          000°
+        </span>
+      </button>
+    </div>
   );
 }

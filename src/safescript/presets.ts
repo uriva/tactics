@@ -1,8 +1,11 @@
+import type { EraId } from "../sim/types.ts";
+
 export interface FleetPreset {
   readonly id: string;
   readonly name: string;
   readonly tagline: string;
   readonly difficulty: "Starter" | "Tactical" | "Hard";
+  readonly era?: EraId;
   readonly script: string;
 }
 
@@ -122,15 +125,19 @@ step = (state) => {
   avoidPad = isVehicle ? 145 : 78
   coverAvoid = avoidSolidCover(me.pos, structures, me.index, me.role == "drone" || isVehicle, avoidPad)
 
-  nearNades = sortBy((g) => g.dist, filter((g) => g.dist < 180 && mathAbs(g.altitude - me.altitude) < 50, state.sensors.grenades))
+  nearNades = sortBy((g) => g.dist, filter((g) => (g.dist < 230 || vecLen(vecSub(me.pos, g.impactPos ?? g.pos)) < 210) && mathAbs(g.altitude - me.altitude) < 90, state.sensors.grenades))
   liveNade = nearNades[0] ?? null
-  nadeDodge = (!isVehicle && liveNade != null) ? vecScale(vecNorm(vecSub(me.pos, liveNade.pos)), 2.8) : [0, 0]
+  nadeDodge = (!isVehicle && liveNade != null) ? vecScale(vecNorm(vecSub(me.pos, liveNade.impactPos ?? liveNade.pos)), 3.4) : [0, 0]
+
+  incomingOrd = sortBy((p) => vecLen(vecSub(me.pos, p.impactPos ?? p.pos)), filter((p) => (p.kind == "shell" || p.kind == "rocket") && vecLen(vecSub(me.pos, p.impactPos ?? p.pos)) < ((p.blastRadius ?? 160) + 95), state.sensors.projectiles))
+  ordThreat = incomingOrd[0] ?? null
+  ordDodge = (!isVehicle && ordThreat != null) ? vecScale(vecNorm(vecSub(me.pos, ordThreat.impactPos ?? ordThreat.pos)), 3.4) : [0, 0]
 
   threats = sortBy((p) => p.dist, filter((p) => p.team != me.team && p.dist < 260 && mathAbs(p.altitude - (me.altitude + 18)) < 44, state.sensors.projectiles))
   threat = threats[0] ?? null
   bulletDodge = (!isVehicle && threat != null) ? vecScale(vecNorm([-threat.vel[1], threat.vel[0]]), 1.25) : [0, 0]
 
-  safety = vecAdd(vecAdd(wallPull, coverAvoid), vecAdd(nadeDodge, bulletDodge))
+  safety = vecAdd(vecAdd(wallPull, coverAvoid), vecAdd(vecAdd(nadeDodge, ordDodge), bulletDodge))
 
   // ── 1 MAIN BATTLE TANK: Heavy Armor Hunter & 120mm Fire Support ──
   if me.role == "tank" {
@@ -537,7 +544,7 @@ step = (state) => {
 
   hidingInPlace = hidingMode && vecLen(baseMove) < 0.2
   wantCrouch = hidingInPlace || (target != null && !target.occluded && dist > 420 && dist < 1300 && !isDroneThreat && liveNade == null && me.ammo > 0 && !me.reloading && (roleGroup == 2 || dist < 1000))
-  wantSprint = !wantCrouch && (liveNade != null || isDroneThreat || (hidingMode && vecLen(baseMove) > 0.5) || (roleGroup != 2 && dist > 480) || (buildingMove != null && myBuilding == null)) && me.stamina > 25
+  wantSprint = !wantCrouch && (liveNade != null || ordThreat != null || isDroneThreat || (hidingMode && vecLen(baseMove) > 0.5) || (roleGroup != 2 && dist > 480) || (buildingMove != null && myBuilding == null)) && me.stamina > 25
 
   mySpeed = vecLen(me.vel)
   totalAmmo = me.ammo + me.reserveAmmo
@@ -1118,3 +1125,251 @@ step = (state) => {
 `,
   },
 ];
+
+export const MEDIEVAL_FLAGSHIP_SCRIPT = `// Medieval Flagship — Knights Vanguard + Longbow Archers + Heavy Cavalry + Siege Catapults + War Hawks
+vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
+vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
+vecScale = (v, s) => [v[0] * s, v[1] * s]
+vecLen = (v) => mathSqrt(v[0] * v[0] + v[1] * v[1])
+vecNorm = (v) => {
+  d = vecLen(v)
+  return d < 0.001 ? [0, 0] : [v[0] / d, v[1] / d]
+}
+
+step = (state) => {
+  me = state.self
+  enemies = state.sensors.enemies
+  allies = state.sensors.allies
+  structures = state.sensors.structures
+  forwardX = me.team == "blue" ? 1 : -1
+
+  // Perimeter pull & solid cover avoidance
+  wallPull = vecLen(me.pos) > me.arenaRadius * 0.86 ? vecScale(vecNorm(me.pos), -2.2) : [0, 0]
+  nearObs = sortBy((s) => s.dist, filter((s) => s.dist < 110, structures))[0] ?? null
+  obsAvoid = nearObs != null
+    ? vecAdd(vecScale(vecNorm(vecSub(me.pos, nearObs.pos)), 1.6), vecScale([-vecNorm(vecSub(me.pos, nearObs.pos))[1], vecNorm(vecSub(me.pos, nearObs.pos))[0]], 0.9))
+    : [0, 0]
+
+  // Scatter away from incoming flaming catapult boulders!
+  boulders = sortBy((p) => vecLen(vecSub(me.pos, p.impactPos ?? p.pos)), filter((p) => p.kind == "boulder" && vecLen(vecSub(me.pos, p.impactPos ?? p.pos)) < 260, state.sensors.projectiles))
+  boulderThreat = boulders[0] ?? null
+  boulderDodge = (me.unitClass != "catapult" && boulderThreat != null)
+    ? vecScale(vecNorm(vecSub(me.pos, boulderThreat.impactPos ?? boulderThreat.pos)), 3.6)
+    : [0, 0]
+
+  safety = vecAdd(vecAdd(wallPull, obsAvoid), boulderDodge)
+
+  // ── WAR HAWKS: Aerial Dive-Strikers hunting enemy Archers & Catapults ──
+  if me.unitClass == "hawk" || me.role == "drone" {
+    archers = sortBy((e) => e.dist, filter((e) => e.unitClass == "archer" || e.unitClass == "catapult", enemies))
+    prey = archers[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
+    if prey == null {
+      patrolY = (me.index % 3 - 1) * 900
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 1400, patrolY], me.pos)), wallPull), targetAltitude: me.groundAlt + 240 }
+    }
+    diveDir = vecNorm(vecSub(vecAdd(prey.pos, vecScale(prey.vel, 0.25)), me.pos))
+    desiredAlt = prey.dist < 520 ? (prey.altitude + 18) : (me.groundAlt + 230)
+    return {
+      move: vecAdd(vecScale(diveDir, 1.5), wallPull),
+      targetAltitude: desiredAlt,
+      detonate: prey.dist < 76 && mathAbs(me.altitude - prey.altitude) < 62
+    }
+  }
+
+  // ── SIEGE CATAPULTS: Flaming Boulder Artillery against enemy clusters & catapults ──
+  if me.unitClass == "catapult" || me.role == "tank" {
+    enemyCats = sortBy((e) => e.dist, filter((e) => e.unitClass == "catapult", enemies))
+    enemyArch = sortBy((e) => e.dist, filter((e) => e.unitClass == "archer" || e.unitClass == "knight", enemies))
+    target = enemyCats[0] ?? (enemyArch[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null))
+    if target == null {
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 900, (me.index % 2 == 0 ? -420 : 420)], me.pos)), safety) }
+    }
+    leadT = mathClamp({ value: target.dist / 820, min: 0.05, max: 2.4 })
+    aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
+    dAim = vecLen(vecSub(aimPt, me.pos))
+    allyNear = find((a) => vecLen(vecSub(a.pos, aimPt)) < 200, allies)
+    moveVec = target.dist > 1850 ? vecNorm(vecSub(target.pos, me.pos)) : (target.dist < 780 ? vecNorm(vecSub(me.pos, target.pos)) : [0, 0])
+    return {
+      move: vecAdd(moveVec, safety),
+      fire: me.ammo > 0 && dAim < 2350 && allyNear == null ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude + 10, targetDist: dAim } : false
+    }
+  }
+
+  // ── HEAVY CAVALRY: Fast Wide-Flank Lance Charge & Trample! ──
+  if me.unitClass == "cavalry" || me.role == "truck" {
+    flankSide = (me.index % 2 == 0) ? -1 : 1
+    softTargets = sortBy((e) => e.dist, filter((e) => e.unitClass == "archer" || e.unitClass == "catapult", enemies))
+    target = softTargets[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
+    if target == null {
+      flankGoal = [forwardX * 1500, flankSide * 1650]
+      return { move: vecAdd(vecNorm(vecSub(flankGoal, me.pos)), safety) }
+    }
+    toT = vecSub(target.pos, me.pos)
+    dir = vecNorm(toT)
+    flankCurve = target.dist > 620 ? [-dir[1] * flankSide * 0.55, dir[0] * flankSide * 0.55] : [0, 0]
+    chargeMove = vecAdd(vecAdd(dir, flankCurve), safety)
+    return {
+      move: chargeMove,
+      fire: target.dist < 155 ? { aim: dir } : false
+    }
+  }
+
+  // ── LONGBOW ARCHERS: Parabolic Arrow Volleys from Mid-Range ──
+  if me.unitClass == "archer" {
+    nearFoes = sortBy((e) => e.dist, filter((e) => !e.occluded, enemies))
+    target = nearFoes[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
+    if target == null {
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 1100, (me.index % 4 - 1.5) * 420], me.pos)), safety) }
+    }
+    dir = vecNorm(vecSub(target.pos, me.pos))
+    kiting = target.dist < 420 ? vecScale(dir, -1.25) : (target.dist > 1180 ? vecScale(dir, 0.85) : [-dir[1] * 0.35, dir[0] * 0.35])
+    leadT = mathClamp({ value: target.dist / 780, min: 0.04, max: 2.0 })
+    aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
+    dAim = vecLen(vecSub(aimPt, me.pos))
+    return {
+      move: vecAdd(kiting, safety),
+      sprint: (target.dist < 320 || boulderThreat != null) && me.stamina > 20,
+      fire: !target.occluded && dAim < 1750 && me.ammo > 0 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude + 18, targetDist: dAim } : false
+    }
+  }
+
+  // ── KNIGHTS: Armored Shield Wall & Melee Sword Charge ──
+  groundFoes = sortBy((e) => e.dist, filter((e) => e.role != "drone", enemies))
+  target = groundFoes[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
+  nearAlly = sortBy((a) => a.dist, filter((a) => a.unitClass == "knight", allies))[0] ?? null
+  sep = nearAlly != null && nearAlly.dist < 85 ? vecScale(vecNorm(vecSub(me.pos, nearAlly.pos)), 0.85) : [0, 0]
+  if target == null {
+    return {
+      move: vecAdd(vecAdd(vecNorm(vecSub([forwardX * 1600, (me.index % 5 - 2) * 320], me.pos)), sep), safety),
+      sprint: me.stamina > 45
+    }
+  }
+  dir = vecNorm(vecSub(target.pos, me.pos))
+  return {
+    move: vecAdd(vecAdd(dir, sep), safety),
+    sprint: (target.dist > 130 || boulderThreat != null) && me.stamina > 25,
+    fire: target.dist < 135 ? { aim: dir } : false
+  }
+}
+`;
+
+export const SPACE_FLAGSHIP_SCRIPT = `// Space 3D Flagship — Full 3D Zero-G Orbital Dogfighting (Starfighters, Bombers, Frigates, Battlecruisers)
+vecSub = (a, b) => [a[0] - b[0], a[1] - b[1]]
+vecAdd = (a, b) => [a[0] + b[0], a[1] + b[1]]
+vecScale = (v, s) => [v[0] * s, v[1] * s]
+vecLen = (v) => mathSqrt(v[0] * v[0] + v[1] * v[1])
+vecNorm = (v) => {
+  d = vecLen(v)
+  return d < 0.001 ? [0, 0] : [v[0] / d, v[1] / d]
+}
+
+step = (state) => {
+  me = state.self
+  enemies = state.sensors.enemies
+  allies = state.sensors.allies
+  structures = state.sensors.structures
+  forwardX = me.team == "blue" ? 1 : -1
+
+  // 3D Orbital Boundary & Asteroid Avoidance
+  wallPull = vecLen(me.pos) > me.arenaRadius * 0.84 ? vecScale(vecNorm(me.pos), -2.4) : [0, 0]
+  nearAst = sortBy((s) => s.dist, filter((s) => s.dist < 220 && mathAbs(me.altitude - (s.baseAlt + s.height * 0.5)) < s.height * 0.75, structures))[0] ?? null
+  astAvoid = nearAst != null ? vecScale(vecNorm(vecSub(me.pos, nearAst.pos)), 2.2) : [0, 0]
+
+  // Evade incoming Plasma Torpedoes in full 3D!
+  torps = sortBy((p) => vecLen(vecSub(me.pos, p.impactPos ?? p.pos)), filter((p) => p.kind == "torpedo" && p.team != me.team && p.dist < 480 && mathAbs(p.altitude - me.altitude) < 260, state.sensors.projectiles))
+  torpThreat = torps[0] ?? null
+  torpDodge = torpThreat != null ? vecScale(vecNorm([-torpThreat.vel[1], torpThreat.vel[0]]), 2.8) : [0, 0]
+  torpAltKick = torpThreat != null ? (me.altitude >= torpThreat.altitude ? 280 : -280) : 0
+
+  safety = vecAdd(vecAdd(wallPull, astAvoid), torpDodge)
+
+  // ── TORPEDO BOMBERS: 3D Antimatter Strike Runs on Enemy Battlecruisers ──
+  if me.unitClass == "bomber" || me.role == "drone" {
+    cruisers = sortBy((e) => e.dist, filter((e) => e.unitClass == "cruiser" || e.unitClass == "frigate", enemies))
+    prey = cruisers[0] ?? (sortBy((e) => e.dist, enemies)[0] ?? null)
+    if prey == null {
+      patrolAlt = ((me.index % 3) - 1) * 480
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 1500, (me.index % 3 - 1) * 850], me.pos)), safety), targetAltitude: patrolAlt }
+    }
+    leadPos = vecAdd(prey.pos, vecScale(prey.vel, mathClamp({ value: prey.dist / 540, min: 0.05, max: 1.0 })))
+    dir = vecNorm(vecSub(leadPos, me.pos))
+    jink = prey.dist > 340 ? [-dir[1] * ((me.index % 2 == 0) ? 0.35 : -0.35), dir[0] * ((me.index % 2 == 0) ? 0.35 : -0.35)] : [0, 0]
+    return {
+      move: vecAdd(vecAdd(vecScale(dir, 1.45), jink), safety),
+      targetAltitude: prey.altitude + torpAltKick,
+      detonate: prey.dist < 105 && mathAbs(me.altitude - prey.altitude) < 88
+    }
+  }
+
+  // ── HEAVY BATTLECRUISERS: 3D Capital Broadsides & Plasma Torpedoes ──
+  if me.unitClass == "cruiser" || me.role == "tank" {
+    capitals = sortBy((e) => e.dist, filter((e) => (e.unitClass == "cruiser" || e.unitClass == "frigate") && !e.occluded, enemies))
+    target = capitals[0] ?? (sortBy((e) => [e.occluded ? 1 : 0, e.dist], enemies)[0] ?? null)
+    if target == null {
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 1100, (me.index % 2 == 0 ? -500 : 500)], me.pos)), safety), targetAltitude: me.index % 2 == 0 ? 260 : -260 }
+    }
+    toT = vecSub(target.pos, me.pos)
+    dir = vecNorm(toT)
+    perp = [-dir[1], dir[0]]
+    radial = target.dist > 1450 ? 0.85 : (target.dist < 760 ? -0.45 : 0.1)
+    leadT = mathClamp({ value: target.dist / 1140, min: 0.04, max: 1.8 })
+    aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
+    dAim = vecLen(vecSub(aimPt, me.pos))
+    return {
+      move: vecAdd(vecAdd(vecScale(dir, radial), vecScale(perp, 0.5)), safety),
+      targetAltitude: target.altitude * 0.65 + (me.index % 2 == 0 ? 160 : -160) + torpAltKick,
+      fire: !target.occluded && me.ammo > 0 && dAim < 2450 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude, targetDist: dAim } : false
+    }
+  }
+
+  // ── ASSAULT FRIGATES: Fast 3D Escort & Twin-Laser Flanking ──
+  if me.unitClass == "frigate" || me.role == "truck" {
+    flankSign = (me.index % 2 == 0) ? 1 : -1
+    bombers = sortBy((e) => e.dist, filter((e) => e.unitClass == "bomber" && !e.occluded && e.dist < 1500, enemies))
+    target = bombers[0] ?? (sortBy((e) => [e.occluded ? 1 : 0, e.dist], enemies)[0] ?? null)
+    if target == null {
+      return { move: vecAdd(vecNorm(vecSub([forwardX * 1350, flankSign * 920], me.pos)), safety), targetAltitude: flankSign * 360 }
+    }
+    dir = vecNorm(vecSub(target.pos, me.pos))
+    perp = [-dir[1] * flankSign, dir[0] * flankSign]
+    radial = target.dist > 950 ? 0.85 : (target.dist < 420 ? -0.55 : 0.15)
+    leadT = mathClamp({ value: target.dist / 1560, min: 0.02, max: 1.2 })
+    aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
+    return {
+      move: vecAdd(vecAdd(vecScale(dir, radial), vecScale(perp, 0.85)), safety),
+      targetAltitude: target.altitude + flankSign * 140 + torpAltKick,
+      fire: !target.occluded && target.dist < 1850 && me.ammo > 0 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude, targetDist: target.dist } : false
+    }
+  }
+
+  // ── STARFIGHTERS: Agile 3D Dogfighters & Interceptor Swarms ──
+  layerSign = (me.index % 3) - 1
+  nearAlly = sortBy((a) => a.dist, filter((a) => a.unitClass == "fighter", allies))[0] ?? null
+  sep = nearAlly != null && nearAlly.dist < 130 ? vecScale(vecNorm(vecSub(me.pos, nearAlly.pos)), 0.9) : [0, 0]
+  target = sortBy((e) => [e.occluded ? 1 : 0, e.unitClass == "bomber" ? 0 : 1, e.dist], enemies)[0] ?? null
+  if target == null {
+    return {
+      move: vecAdd(vecAdd(vecNorm(vecSub([forwardX * 1650, layerSign * 1100], me.pos)), sep), safety),
+      targetAltitude: layerSign * 520
+    }
+  }
+  dir = vecNorm(vecSub(target.pos, me.pos))
+  orbitSide = (me.index % 2 == 0) ? 1 : -1
+  perp = [-dir[1] * orbitSide, dir[0] * orbitSide]
+  radial = target.dist > 680 ? 0.95 : (target.dist < 260 ? -0.65 : 0.2)
+  leadT = mathClamp({ value: target.dist / 1560, min: 0.02, max: 1.1 })
+  aimPt = vecAdd(target.pos, vecScale(target.vel, leadT))
+  waveAlt = mathSin(state.tick * 0.14 + me.index) * 260
+  return {
+    move: vecAdd(vecAdd(vecAdd(vecScale(dir, radial), vecScale(perp, 0.95)), sep), safety),
+    targetAltitude: target.altitude + waveAlt + torpAltKick,
+    fire: !target.occluded && target.dist < 1650 && me.ammo > 0 ? { aim: vecNorm(vecSub(aimPt, me.pos)), targetAltitude: target.altitude, targetDist: target.dist } : false
+  }
+}
+`;
+
+export function getDefaultScriptForEra(era: EraId): string {
+  if (era === "medieval") return MEDIEVAL_FLAGSHIP_SCRIPT;
+  if (era === "space") return SPACE_FLAGSHIP_SCRIPT;
+  return DEFAULT_PLAYER_SCRIPT;
+}

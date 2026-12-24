@@ -3,6 +3,8 @@ import { compileShipScript } from "../src/safescript/engine.ts";
 import {
   COMPUTER_PRESETS,
   DEFAULT_PLAYER_SCRIPT,
+  MEDIEVAL_FLAGSHIP_SCRIPT,
+  SPACE_FLAGSHIP_SCRIPT,
 } from "../src/safescript/presets.ts";
 import {
   ARENA_RADIUS,
@@ -639,5 +641,50 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     simM.stepFrame(0.025, false);
     expect(blueTank.vel[0]).toBeLessThan(0); // recoiled off the dead truck wreck
     expect(blueTank.pos[0]).toBeLessThanOrEqual(truck.pos[0] - 82 - 112 - 19); // never inside wreck!
+  });
+
+  it("compiles and runs Medieval era (Knights, Archers, Cavalry, Catapults, Hawks) with zero script errors", async () => {
+    const compiled = compileShipScript(MEDIEVAL_FLAGSHIP_SCRIPT);
+    expect(compiled.ok, compiled.error).toBe(true);
+
+    const sim = new BattleSimulation(MEDIEVAL_FLAGSHIP_SCRIPT, MEDIEVAL_FLAGSHIP_SCRIPT);
+    sim.setEra("medieval");
+    expect(sim.era).toBe("medieval");
+    expect(sim.streetlights.length).toBe(0);
+    expect(sim.ships.some((s) => s.unitClass === "knight")).toBe(true);
+    expect(sim.ships.some((s) => s.unitClass === "archer")).toBe(true);
+    expect(sim.ships.some((s) => s.unitClass === "cavalry")).toBe(true);
+    expect(sim.ships.some((s) => s.unitClass === "catapult")).toBe(true);
+    expect(sim.ships.some((s) => s.unitClass === "hawk")).toBe(true);
+
+    sim.start();
+    for (let t = 0; t < 20; t++) {
+      await sim.runAiTick();
+      for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
+    }
+    expect(sim.getTeamTelemetry("blue").scriptErrors).toBe(0);
+    expect(sim.getTeamTelemetry("red").scriptErrors).toBe(0);
+  });
+
+  it("compiles and runs Space 3D era (Starfighters, Bombers, Frigates, Cruisers) in full zero-G 3D", async () => {
+    const compiled = compileShipScript(SPACE_FLAGSHIP_SCRIPT);
+    expect(compiled.ok, compiled.error).toBe(true);
+
+    const sim = new BattleSimulation(SPACE_FLAGSHIP_SCRIPT, SPACE_FLAGSHIP_SCRIPT);
+    sim.setEra("space");
+    expect(sim.era).toBe("space");
+    expect(sim.terrainFeatures.length).toBe(0);
+    expect(sim.trees.length).toBe(0);
+    expect(sim.structures.every((s) => s.name.startsWith("Asteroid"))).toBe(true);
+    expect(sim.ships.some((s) => s.altitude < -100)).toBe(true);
+    expect(sim.ships.some((s) => s.altitude > 100)).toBe(true);
+
+    sim.start();
+    for (let t = 0; t < 20; t++) {
+      await sim.runAiTick();
+      for (let f = 0; f < 4; f++) sim.stepFrame(0.025, false);
+    }
+    expect(sim.getTeamTelemetry("blue").scriptErrors).toBe(0);
+    expect(sim.getTeamTelemetry("red").scriptErrors).toBe(0);
   });
 });

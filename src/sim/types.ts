@@ -1,7 +1,23 @@
 import type { MapId } from "./maps.ts";
 
 export type TeamId = "blue" | "red";
+export type EraId = "modern" | "medieval" | "space";
 export type UnitRole = "combatant" | "drone" | "tank" | "truck";
+export type UnitClass =
+  | "trooper"
+  | "at_trooper"
+  | "drone"
+  | "tank"
+  | "truck"
+  | "knight"
+  | "archer"
+  | "cavalry"
+  | "catapult"
+  | "hawk"
+  | "fighter"
+  | "bomber"
+  | "cruiser"
+  | "frigate";
 
 export type Vec2 = [number, number];
 
@@ -94,6 +110,7 @@ export interface ShipState {
   index: number;
   team: TeamId;
   role: UnitRole;
+  unitClass?: UnitClass;
   altitude: number; // 0 for ground combatants outside, floor * floorHeight inside, ~54+ for FPV drones
   floor: number; // 0 = ground, 1 = 2nd floor, 2 = 3rd floor/rooftop
   buildingId: string | null; // id of building unit is currently inside, or null
@@ -153,7 +170,7 @@ export interface ProjectileState {
   id: string;
   ownerId: string;
   team: TeamId;
-  kind?: "bullet" | "rocket" | "shell";
+  kind?: "bullet" | "rocket" | "shell" | "arrow" | "boulder" | "laser" | "torpedo";
   damage?: number;
   blastRadius?: number;
   pos: Vec2;
@@ -232,6 +249,7 @@ export interface BattleSummary {
 
 export interface BattleSnapshot {
   status: "idle" | "running" | "paused" | "finished";
+  era: EraId;
   mapId: MapId;
   round: number;
   elapsed: number;

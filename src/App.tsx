@@ -64,8 +64,9 @@ import { getBrainId } from "./safescript/brainId.ts";
 import {
   COMPUTER_PRESETS,
   DEFAULT_PLAYER_SCRIPT,
+  getDefaultScriptForEra,
 } from "./safescript/presets.ts";
-import { BattleSimulation, MAP_PRESETS, type MapId } from "./sim/engine.ts";
+import { BattleSimulation, MAP_PRESETS, type EraId, type MapId } from "./sim/engine.ts";
 import type { BattleSnapshot } from "./sim/types.ts";
 
 type Theme = "light" | "dark";
@@ -381,7 +382,20 @@ export function App() {
   );
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [fpvMode, setFpvMode] = useState<boolean>(false);
+  const [era, setEra] = useState<EraId>("modern");
   const [mapId, setMapId] = useState<MapId>("random");
+
+  const handleEraChange = useCallback((nextEra: EraId) => {
+    setEra(nextEra);
+    const nextScript = getDefaultScriptForEra(nextEra);
+    setBlueScript(nextScript);
+    setRedScript(nextScript);
+    setSelectedShipId(null);
+    setFpvMode(false);
+    simRef.current.setScripts(nextScript, nextScript);
+    simRef.current.setEra(nextEra);
+    setSnapshot(simRef.current.getSnapshot());
+  }, []);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(true);
   const [ttsEnabled, setTtsEnabled] = useState<boolean>(true);
@@ -1144,6 +1158,29 @@ export function App() {
               tactics
             </span>
           </a>
+          {/* Era Switcher: Modern | Medieval | Space 3D */}
+          <div className="inline-flex items-center p-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-100/80 dark:bg-neutral-900/80 text-[11px] font-medium">
+            {(
+              [
+                { id: "modern", label: "Modern" },
+                { id: "medieval", label: "Medieval" },
+                { id: "space", label: "Space 3D" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleEraChange(item.id)}
+                className={`px-2.5 py-1 rounded-full transition-colors cursor-pointer ${
+                  era === item.id
+                    ? "bg-black text-white dark:bg-white dark:text-[#0a0a0a] shadow-sm"
+                    : "text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
           <a
             href="https://safescript.cc"
             target="_blank"
