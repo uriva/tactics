@@ -1,8 +1,10 @@
 export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Protocol
 
-> Tilted-3D modern combat arena (Blue vs Red, 15 combatants + 9 FPV suicide drones per side).
+> Tilted-3D autonomous combat arena (Modern: 15 combatants + 9 FPV suicide drones + 1 tank + 2 transport trucks per side; plus Medieval and Space 3D eras).
 > No manual unit control — units run statically verified SafeScript, read sensors, and coordinate over squad radio.
 > Any local LLM, CLI agent, or harness can connect to a player's live room over plain HTTP, read round telemetry and user chat instructions, and push updated SafeScript straight into the browser.
+> Powered by SafeScript: https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2
+> Build your own SafeScript mini app on SafeApp: https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2
 
 ## Quick Start (Do This First!)
 1. Signal connection immediately so the player sees you are live:
@@ -96,4 +98,8 @@ export const LLMS_TXT = `# tactics.uriv.me — Live Tactical SafeScript Agent Pr
 1. Call \`POST /api/room/<room>/connect\` once.
 2. Loop: call \`GET /api/room/<room>/poll?since=<updatedAt>&timeout=25\`.
 3. Whenever a new \`user\` message arrives (or a round finishes with new \`lastSummary\`), write an improved SafeScript and push it via \`POST /api/room/<room>/script\`.
+
+## Learn More
+- SafeScript language & docs: https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2
+- Build your own SafeScript mini app on SafeApp: https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2
 `;

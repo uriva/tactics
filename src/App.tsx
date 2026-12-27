@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Bot,
   Check,
   ChevronLeft,
@@ -1188,7 +1189,7 @@ export function App() {
             ))}
           </div>
           <a
-            href="https://safescript.cc"
+            href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
             target="_blank"
             rel="noopener noreferrer"
             className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60 text-[11px] font-mono-code text-emerald-700 dark:text-emerald-400 transition-colors"
@@ -2159,6 +2160,18 @@ export function App() {
                   ))}
                 </div>
               )}
+
+              <div className="pt-1 flex items-center justify-end">
+                <a
+                  href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-neutral-500 dark:text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                >
+                  <span>Build your own SafeScript mini app on SafeApp</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-70" />
+                </a>
+              </div>
             </div>
           )}
 
