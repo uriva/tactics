@@ -15,7 +15,12 @@ import {
   Zap,
 } from "lucide-react";
 import { Arena3D } from "./Arena3D.tsx";
-import { trackCtaClick } from "../lib/analytics.ts";
+import {
+  SAFEAPP_URL,
+  SAFESCRIPT_BLOG_URL,
+  SAFESCRIPT_URL,
+  trackCtaClick,
+} from "../lib/analytics.ts";
 import { getBrainId } from "../safescript/brainId.ts";
 import { DEFAULT_PLAYER_SCRIPT } from "../safescript/presets.ts";
 import { BattleSimulation, MAP_PRESETS, type MapId } from "../sim/engine.ts";
@@ -149,14 +154,14 @@ export function AboutPage({
                 No clicking soldiers. Every combatant, 3D FPV drone, tank, and
                 truck below is driven by a verified{" "}
                 <a
-                  href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  href={SAFESCRIPT_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     trackCtaClick(
                       "safescript.cc",
                       "about_hero_inline",
-                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                      SAFESCRIPT_URL,
                     )
                   }
                   className="text-emerald-700 dark:text-emerald-400 font-medium underline underline-offset-2"
@@ -183,14 +188,14 @@ export function AboutPage({
                   <ArrowRight className="w-4 h-4" />
                 </button>
                 <a
-                  href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  href={SAFESCRIPT_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     trackCtaClick(
                       "safescript.cc",
                       "about_hero_cta",
-                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                      SAFESCRIPT_URL,
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-neutral-300 dark:border-neutral-700 hover:border-emerald-500 dark:hover:border-emerald-400 text-xs sm:text-sm font-medium transition-colors"
@@ -574,14 +579,14 @@ export function AboutPage({
 
               <div className="flex flex-wrap gap-3 pt-1">
                 <a
-                  href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  href={SAFESCRIPT_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     trackCtaClick(
                       "safescript.cc",
                       "about_banner_cta",
-                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                      SAFESCRIPT_URL,
                     )
                   }
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-emerald-400 text-neutral-950 hover:bg-emerald-300 text-sm font-semibold transition-colors"
@@ -598,16 +603,32 @@ export function AboutPage({
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
-              <p className="pt-1 text-xs text-neutral-400">
+              <div className="pt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-neutral-400">
                 <a
-                  href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  href={SAFESCRIPT_BLOG_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "safescript.cc",
+                      "about_banner_blog",
+                      SAFESCRIPT_BLOG_URL,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-neutral-300 hover:text-emerald-300 underline underline-offset-4 decoration-white/25 hover:decoration-emerald-400/60 transition-colors"
+                >
+                  <span>Read how the 125-line SafeScript sandbox works</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 opacity-80" />
+                </a>
+                <a
+                  href={SAFEAPP_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     trackCtaClick(
                       "app.safescript.cc",
                       "about_banner_safeapp",
-                      "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                      SAFEAPP_URL,
                     )
                   }
                   className="inline-flex items-center gap-1 text-neutral-300 hover:text-emerald-300 underline underline-offset-4 decoration-white/25 hover:decoration-emerald-400/60 transition-colors"
@@ -615,7 +636,7 @@ export function AboutPage({
                   <span>Build your own SafeScript mini app on SafeApp</span>
                   <ArrowUpRight className="w-3.5 h-3.5 opacity-80" />
                 </a>
-              </p>
+              </div>
             </div>
 
             <div className="lg:col-span-5 grid grid-cols-1 gap-3">
@@ -663,14 +684,14 @@ export function AboutPage({
           <span>Tactics — Autonomous Combined-Arms &amp; Multi-Era Combat</span>
           <div className="flex flex-wrap items-center gap-4">
             <a
-              href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+              href={SAFESCRIPT_URL}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() =>
                 trackCtaClick(
                   "safescript.cc",
                   "about_footer_safescript",
-                  "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                  SAFESCRIPT_URL,
                 )
               }
               className="hover:text-neutral-900 dark:hover:text-white transition-colors"
@@ -678,14 +699,30 @@ export function AboutPage({
               SafeScript
             </a>
             <a
-              href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+              href={SAFESCRIPT_BLOG_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() =>
+                trackCtaClick(
+                  "safescript.cc",
+                  "about_footer_blog",
+                  SAFESCRIPT_BLOG_URL,
+                )
+              }
+              className="inline-flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+            >
+              <span>How the 125-line sandbox works</span>
+              <ArrowUpRight className="w-3 h-3 opacity-70" />
+            </a>
+            <a
+              href={SAFEAPP_URL}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() =>
                 trackCtaClick(
                   "app.safescript.cc",
                   "about_footer_safeapp",
-                  "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                  SAFEAPP_URL,
                 )
               }
               className="inline-flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
