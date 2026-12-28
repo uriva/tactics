@@ -35,6 +35,9 @@ import { AboutPage } from "./components/AboutPage.tsx";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import {
+  SAFEAPP_URL,
+  SAFESCRIPT_BLOG_URL,
+  SAFESCRIPT_URL,
   capturePageview,
   trackAgentPromptCopied,
   trackBattleStarted,
@@ -1179,27 +1182,28 @@ export function App() {
       } flex flex-col bg-white text-[#0a0a0a] dark:bg-[#0a0a0a] dark:text-neutral-100`}
     >
       {/* Header — full-width responsive landscape */}
-      <header className="w-full px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-2 sm:pb-2.5 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              navigateTo("arena");
-            }}
-            className="inline-flex items-center gap-2 shrink-0"
-          >
-            <img
-              src="/favicon.svg"
-              alt="Tactics"
-              className="w-6 h-6 rounded-lg dark:ring-1 dark:ring-white/15"
-            />
-            <span className="text-base font-semibold tracking-tight">
-              tactics
-            </span>
-          </a>
+      <header className="w-full px-3 sm:px-6 pt-2.5 sm:pt-3.5 pb-2 sm:pb-2.5 flex flex-wrap items-center justify-between gap-x-2 sm:gap-x-3 gap-y-2 shrink-0">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateTo("arena");
+          }}
+          className="inline-flex items-center gap-2 shrink-0 order-1"
+        >
+          <img
+            src="/favicon.svg"
+            alt="Tactics"
+            className="w-6 h-6 rounded-lg dark:ring-1 dark:ring-white/15"
+          />
+          <span className="text-base font-semibold tracking-tight">
+            tactics
+          </span>
+        </a>
+
+        <div className="w-full lg:w-auto lg:mr-auto order-3 lg:order-2 flex items-center justify-between lg:justify-start gap-2 sm:gap-3 min-w-0">
           {/* Era Switcher: Modern | Medieval | Space 3D */}
-          <div className="inline-flex items-center p-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-100/80 dark:bg-neutral-900/80 text-[11px] font-medium">
+          <div className="inline-flex items-center p-0.5 rounded-full border border-neutral-200 dark:border-neutral-800 bg-neutral-100/80 dark:bg-neutral-900/80 text-[11px] font-medium shrink-0">
             {(
               [
                 { id: "modern", label: "Modern" },
@@ -1222,33 +1226,31 @@ export function App() {
             ))}
           </div>
           <a
-            href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+            href={SAFESCRIPT_URL}
             target="_blank"
             rel="noopener noreferrer"
             onClick={() =>
-              trackCtaClick(
-                "safescript.cc",
-                "header_badge",
-                "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
-              )
+              trackCtaClick("safescript.cc", "header_badge", SAFESCRIPT_URL)
             }
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60 text-[11px] font-mono-code text-emerald-700 dark:text-emerald-400 transition-colors"
+            aria-label="Powered by SafeScript"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60 text-[11px] font-mono-code text-emerald-700 dark:text-emerald-400 transition-colors shrink-0"
           >
-            <ShieldCheck className="w-3 h-3" />
-            <span>Powered by SafeScript</span>
+            <ShieldCheck className="w-3 h-3 shrink-0" />
+            <span className="sm:hidden">SafeScript</span>
+            <span className="hidden sm:inline">Powered by SafeScript</span>
           </a>
           <a
             href="https://github.com/uriva/tactics"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden lg:inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] font-mono-code text-neutral-500 hover:text-black dark:hover:text-white transition-colors"
+            className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-neutral-200 dark:border-neutral-800 hover:border-black dark:hover:border-white text-[11px] font-mono-code text-neutral-500 hover:text-black dark:hover:text-white transition-colors shrink-0"
           >
             <Code2 className="w-3 h-3" />
             <span>Open Source</span>
           </a>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 order-2 lg:order-3">
           <button
             type="button"
             onClick={() => navigateTo(page === "about" ? "arena" : "about")}
@@ -2207,19 +2209,35 @@ export function App() {
                 </div>
               )}
 
-              <div className="pt-1 flex items-center justify-end">
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-neutral-500 dark:text-neutral-400">
                 <a
-                  href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
+                  href={SAFESCRIPT_BLOG_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "safescript.cc",
+                      "script_tab_blog",
+                      SAFESCRIPT_BLOG_URL,
+                    )
+                  }
+                  className="inline-flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                >
+                  <span>Read how the 125-line SafeScript sandbox works</span>
+                  <ArrowUpRight className="w-3 h-3 opacity-70" />
+                </a>
+                <a
+                  href={SAFEAPP_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() =>
                     trackCtaClick(
                       "app.safescript.cc",
                       "script_tab_footer",
-                      "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                      SAFEAPP_URL,
                     )
                   }
-                  className="inline-flex items-center gap-1 text-[11px] text-neutral-500 dark:text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                  className="inline-flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
                 >
                   <span>Build your own SafeScript mini app on SafeApp</span>
                   <ArrowUpRight className="w-3 h-3 opacity-70" />

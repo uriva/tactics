@@ -26,6 +26,13 @@ export const capturePageview = (view: "arena" | "about"): void => {
   });
 };
 
+export const SAFESCRIPT_URL =
+  "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2";
+export const SAFESCRIPT_BLOG_URL =
+  "https://safescript.cc/blog/letting-agents-script-your-app?utm_source=tactics&utm_medium=referral&utm_campaign=wave2";
+export const SAFEAPP_URL =
+  "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2";
+
 export const trackCtaClick = (
   destination: "safescript.cc" | "app.safescript.cc",
   placement: string,
