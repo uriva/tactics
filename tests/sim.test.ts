@@ -647,6 +647,21 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     simM.stepFrame(0.025, false);
     expect(blueTank.vel[0]).toBeLessThan(0); // recoiled off the dead truck wreck
     expect(blueTank.pos[0]).toBeLessThanOrEqual(truck.pos[0] - 82 - 112 - 19); // never inside wreck!
+
+    // Steep slope regression: grounded tank must still collide with a truck wreck when terrain rises >34u across 200u
+    simM.terrainFeatures = [
+      { id: "steep-hill", cx: 800, cy: 0, w: 800, h: 1000, elevation: 90, blend: 400 },
+    ];
+    truck.pos = [400, 0];
+    truck.altitude = simM.getGroundHeight(400, 0);
+    blueTank.pos = [200, 0];
+    blueTank.altitude = simM.getGroundHeight(200, 0);
+    expect(Math.abs(truck.altitude - blueTank.altitude)).toBeGreaterThan(40);
+    blueTank.heading = [1, 0];
+    blueTank.vel = [110, 0];
+    simM.stepFrame(0.025, false);
+    expect(blueTank.vel[0]).toBeLessThan(0);
+    expect(blueTank.pos[0]).toBeLessThanOrEqual(truck.pos[0] - 82 - 112 - 19);
   });
 
   it("compiles and runs Medieval era (Knights, Archers, Cavalry, Catapults, Hawks) with zero script errors", async () => {
@@ -692,6 +707,25 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     }
     expect(sim.getTeamTelemetry("blue").scriptErrors).toBe(0);
     expect(sim.getTeamTelemetry("red").scriptErrors).toBe(0);
+
+    // Space 3D vertical separation: cruisers at different altitudes pass above/below without colliding
+    const cr1 = sim.ships.find((s) => s.id === "blue-cr1")!;
+    const cr2 = sim.ships.find((s) => s.id === "blue-cr2")!;
+    cr1.alive = true;
+    cr2.alive = true;
+    cr1.pos = [0, 0];
+    cr1.altitude = 220;
+    cr1.heading = [1, 0];
+    cr1.vel = [60, 0];
+    cr1.thrust = [0, 0];
+    cr2.pos = [0, 0];
+    cr2.altitude = -220;
+    cr2.heading = [1, 0];
+    cr2.vel = [0, 0];
+    cr2.thrust = [0, 0];
+    sim.stepFrame(0.025, false);
+    expect(cr1.vel[0]).toBeGreaterThan(0);
+    expect(Math.hypot(cr1.pos[0] - cr2.pos[0], cr1.pos[1] - cr2.pos[1])).toBeLessThan(10);
   });
 
   it("lets tanks and trucks deflect bullets and shield infantry taking cover behind them", () => {
