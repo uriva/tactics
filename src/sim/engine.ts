@@ -3838,7 +3838,11 @@ export class BattleSimulation {
         ) {
           continue;
         }
-        if (Math.abs(vehicle.altitude - victim.altitude) > 26) continue;
+        const crushAltDiff =
+          this.era === "space" || victim.buildingId
+            ? Math.abs(vehicle.altitude - victim.altitude)
+            : Math.abs(victim.altitude - this.getGroundHeight(victim.pos[0], victim.pos[1]));
+        if (crushAltDiff > 26) continue;
         const d = Math.hypot(
           victim.pos[0] - vehicle.pos[0],
           victim.pos[1] - vehicle.pos[1],
@@ -3895,6 +3899,14 @@ export class BattleSimulation {
         (s.alive && !s.mountedInId) ||
         (!s.alive && (s.role === "tank" || s.role === "truck")),
     );
+    const solidRelAlts =
+      this.era === "space"
+        ? null
+        : solidForSep.map((u) =>
+            u.role === "tank" || u.role === "truck" || u.role === "drone"
+              ? 0
+              : u.altitude - this.getGroundHeight(u.pos[0], u.pos[1]),
+          );
     const getUnitMass = (u: ShipState): number =>
       u.role === "tank" ? 12 : u.role === "truck" ? 5 : 1;
 
@@ -3922,11 +3934,20 @@ export class BattleSimulation {
         ) {
           continue;
         }
-        const vertTol = aAir ? 24 : 34;
-        if (Math.abs(a.altitude - b.altitude) >= vertTol) continue;
-
         const aVeh = a.role === "tank" || a.role === "truck";
         const bVeh = b.role === "tank" || b.role === "truck";
+        const vertTol = aAir ? 24 : 34;
+        if (this.era === "space" || aAir) {
+          if (Math.abs(a.altitude - b.altitude) >= vertTol) continue;
+        } else if (!(aVeh && bVeh)) {
+          // On ground maps, vehicles always share the terrain surface (even across steep slopes),
+          // while infantry/building collisions compare height above local ground or building floors.
+          const altDiff =
+            a.buildingId || b.buildingId
+              ? Math.abs(a.altitude - b.altitude)
+              : Math.abs(solidRelAlts![i] - solidRelAlts![j]);
+          if (altDiff >= vertTol) continue;
+        }
         let nx = 1;
         let ny = 0;
         let overlap = 0;
