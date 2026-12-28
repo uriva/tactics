@@ -35,6 +35,16 @@ import { AboutPage } from "./components/AboutPage.tsx";
 import { Arena3D } from "./components/Arena3D.tsx";
 import { EmailModal } from "./components/EmailModal.tsx";
 import {
+  capturePageview,
+  trackAgentPromptCopied,
+  trackBattleStarted,
+  trackCoachMessageSent,
+  trackCtaClick,
+  trackEraSwitched,
+  trackScriptEdited,
+  trackScriptSaved,
+} from "./lib/analytics.ts";
+import {
   formatRadioMessageBody,
   formatSpeakerName,
   radioTts,
@@ -293,6 +303,13 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  const prevPageRef = useRef(page);
+  useEffect(() => {
+    if (prevPageRef.current === page) return;
+    prevPageRef.current = page;
+    capturePageview(page);
+  }, [page]);
+
   // Account & saved squads
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const [myFleets, setMyFleets] = useState<SavedFleet[]>([]);
@@ -331,6 +348,7 @@ export function App() {
     );
     return active?.script ?? initialGuest.script;
   });
+  const lastTrackedScriptRef = useRef<string>(blueScript);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
@@ -389,7 +407,9 @@ export function App() {
   const handleEraChange = useCallback(
     (nextEra: EraId) => {
       setEra(nextEra);
+      trackEraSwitched(nextEra);
       const nextScript = getDefaultScriptForEra(nextEra);
+      lastTrackedScriptRef.current = nextScript;
       setBlueScript(nextScript);
       setRedScript(nextScript);
       setSelectedShipId(null);
@@ -889,6 +909,7 @@ export function App() {
     const sim = simRef.current;
     if (sim.status === "idle") {
       sim.start();
+      trackBattleStarted({ era, mapId, opponentMode, round: sim.round });
     } else if (sim.status === "running") {
       sim.pause();
     } else if (sim.status === "paused") {
@@ -896,6 +917,7 @@ export function App() {
     } else if (sim.status === "finished") {
       sim.reset(sim.round + 1);
       sim.start();
+      trackBattleStarted({ era, mapId, opponentMode, round: sim.round });
     }
     setSnapshot(sim.getSnapshot());
   };
@@ -937,6 +959,10 @@ export function App() {
 
     setCoachInput("");
     setSendingMsg(true);
+    trackCoachMessageSent({
+      viaQuickPrompt: Boolean(instructionText),
+      era,
+    });
     try {
       const res = await postRoomUserMessage({
         room: roomInfo.room,
@@ -970,14 +996,21 @@ export function App() {
     : "";
 
   const handleCopyAgentPrompt = async () => {
-    if (!agentPrompt) return;
+    if (!agentPrompt || !roomInfo) return;
     await navigator.clipboard.writeText(agentPrompt).catch(() => {});
+    trackAgentPromptCopied({ room: roomInfo.room, era });
     setCopiedPrompt(true);
     window.setTimeout(() => setCopiedPrompt(false), 2200);
   };
 
   const handleSaveFleet = async () => {
     if (!blueCompile.ok) return;
+    lastTrackedScriptRef.current = blueScript;
+    trackScriptSaved({
+      brainId: blueBrainId,
+      complexity: blueCompile.compiled?.complexity ?? "O(n)",
+      era,
+    });
     pushBrainVersion("blue", blueScript, `${fleetName} (manual)`);
     setSaveStatus("Saving...");
     try {
@@ -1192,6 +1225,13 @@ export function App() {
             href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
             target="_blank"
             rel="noopener noreferrer"
+            onClick={() =>
+              trackCtaClick(
+                "safescript.cc",
+                "header_badge",
+                "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+              )
+            }
             className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/60 text-[11px] font-mono-code text-emerald-700 dark:text-emerald-400 transition-colors"
           >
             <ShieldCheck className="w-3 h-3" />
@@ -2130,6 +2170,12 @@ export function App() {
               <textarea
                 value={blueScript}
                 onChange={(e) => setBlueScript(e.target.value)}
+                onBlur={() => {
+                  if (blueScript !== lastTrackedScriptRef.current) {
+                    lastTrackedScriptRef.current = blueScript;
+                    trackScriptEdited({ valid: blueCompile.ok, era });
+                  }
+                }}
                 spellCheck={false}
                 className="flex-1 w-full p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0a0a0a] font-mono-code text-xs leading-relaxed resize-none outline-none focus:border-black dark:focus:border-white"
               />
@@ -2166,6 +2212,13 @@ export function App() {
                   href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "app.safescript.cc",
+                      "script_tab_footer",
+                      "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                    )
+                  }
                   className="inline-flex items-center gap-1 text-[11px] text-neutral-500 dark:text-neutral-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
                 >
                   <span>Build your own SafeScript mini app on SafeApp</span>

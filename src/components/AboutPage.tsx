@@ -15,6 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { Arena3D } from "./Arena3D.tsx";
+import { trackCtaClick } from "../lib/analytics.ts";
 import { getBrainId } from "../safescript/brainId.ts";
 import { DEFAULT_PLAYER_SCRIPT } from "../safescript/presets.ts";
 import { BattleSimulation, MAP_PRESETS, type MapId } from "../sim/engine.ts";
@@ -151,6 +152,13 @@ export function AboutPage({
                   href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "safescript.cc",
+                      "about_hero_inline",
+                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                    )
+                  }
                   className="text-emerald-700 dark:text-emerald-400 font-medium underline underline-offset-2"
                 >
                   SafeScript
@@ -178,6 +186,13 @@ export function AboutPage({
                   href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "safescript.cc",
+                      "about_hero_cta",
+                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-neutral-300 dark:border-neutral-700 hover:border-emerald-500 dark:hover:border-emerald-400 text-xs sm:text-sm font-medium transition-colors"
                 >
                   <ShieldCheck className="w-4 h-4 text-emerald-500" />
@@ -562,6 +577,13 @@ export function AboutPage({
                   href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "safescript.cc",
+                      "about_banner_cta",
+                      "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                    )
+                  }
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-emerald-400 text-neutral-950 hover:bg-emerald-300 text-sm font-semibold transition-colors"
                 >
                   <span>Explore safescript.cc</span>
@@ -581,6 +603,13 @@ export function AboutPage({
                   href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() =>
+                    trackCtaClick(
+                      "app.safescript.cc",
+                      "about_banner_safeapp",
+                      "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                    )
+                  }
                   className="inline-flex items-center gap-1 text-neutral-300 hover:text-emerald-300 underline underline-offset-4 decoration-white/25 hover:decoration-emerald-400/60 transition-colors"
                 >
                   <span>Build your own SafeScript mini app on SafeApp</span>
@@ -637,6 +666,13 @@ export function AboutPage({
               href="https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackCtaClick(
+                  "safescript.cc",
+                  "about_footer_safescript",
+                  "https://safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                )
+              }
               className="hover:text-neutral-900 dark:hover:text-white transition-colors"
             >
               SafeScript
@@ -645,6 +681,13 @@ export function AboutPage({
               href="https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() =>
+                trackCtaClick(
+                  "app.safescript.cc",
+                  "about_footer_safeapp",
+                  "https://app.safescript.cc/?utm_source=tactics&utm_medium=referral&utm_campaign=wave2",
+                )
+              }
               className="inline-flex items-center gap-1 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
             >
               <span>Build your own SafeScript mini app on SafeApp</span>

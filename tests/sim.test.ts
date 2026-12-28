@@ -9,13 +9,19 @@ import {
 import {
   ARENA_RADIUS,
   BattleSimulation,
+  COMBATANTS_PER_TEAM,
+  DRONES_PER_TEAM,
   FLOOR_HEIGHT,
   GRENADES_PER_COMBATANT,
   MAG_SIZE,
   MAP_PRESETS,
   RESERVE_AMMO,
+  SENSOR_RANGE,
+  TANKS_PER_TEAM,
+  TRUCKS_PER_TEAM,
   getBuildingWallSegments,
 } from "../src/sim/engine.ts";
+import { LLMS_TXT } from "../worker/llmsTxt.ts";
 
 describe("SafeScript ship engine & spherical battle simulation", () => {
   it("statically compiles and verifies all starter and computer presets", () => {
@@ -728,5 +734,27 @@ describe("SafeScript ship engine & spherical battle simulation", () => {
     expect(sim.projectiles.length).toBe(0);
     expect(shieldedInf.hp).toBe(infHpBefore);
     expect(tank.hp).toBe(tankHpBefore);
+  });
+
+  it("keeps worker/llmsTxt.ts in sync with engine arena, sensor, and unit constants", () => {
+    expect(LLMS_TXT).toContain(`arenaRadius (${ARENA_RADIUS})`);
+    expect(LLMS_TXT).toContain(`Arena radius: \`${ARENA_RADIUS}\``);
+    expect(LLMS_TXT).toContain(`Sensor range: \`${SENSOR_RANGE}u\``);
+    expect(LLMS_TXT).toContain(`within ${SENSOR_RANGE}u`);
+    expect(LLMS_TXT).toContain(`0..${COMBATANTS_PER_TEAM - 1}`);
+    expect(LLMS_TXT).toContain(
+      `${COMBATANTS_PER_TEAM}..${COMBATANTS_PER_TEAM + DRONES_PER_TEAM - 1}`,
+    );
+    expect(LLMS_TXT).toContain(
+      `\`${COMBATANTS_PER_TEAM + DRONES_PER_TEAM}\`: \`${TANKS_PER_TEAM}\` Main Battle Tank`,
+    );
+    expect(LLMS_TXT).toContain(
+      `${COMBATANTS_PER_TEAM + DRONES_PER_TEAM + TANKS_PER_TEAM}..${
+        COMBATANTS_PER_TEAM + DRONES_PER_TEAM + TANKS_PER_TEAM + TRUCKS_PER_TEAM - 1
+      }`,
+    );
+    expect(LLMS_TXT).not.toContain("2460");
+    expect(LLMS_TXT).not.toContain("1600u");
+    expect(LLMS_TXT).not.toContain("1040u");
   });
 });
