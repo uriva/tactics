@@ -3,11 +3,22 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { compileShipScript } from "../src/safescript/engine.ts";
 import { getBrainId } from "../src/safescript/brainId.ts";
 import { LLMS_TXT } from "./llmsTxt.ts";
-import type { AccountRow, BrainRow, Env, FleetRow, MatchRow, RoomRow } from "./types.ts";
+import type {
+  AccountRow,
+  AuthCodeRow,
+  BrainRow,
+  Env,
+  FleetRow,
+  MatchRow,
+  RoomRow,
+} from "./types.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 const SESSION_COOKIE = "tactics_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const AUTH_CODE_TTL_MS = 10 * 60 * 1000;
+const AUTH_CODE_COOLDOWN_MS = 30 * 1000;
+const AUTH_CODE_MAX_ATTEMPTS = 5;
 const AGENT_HEARTBEAT_TTL_MS = 45_000; // Agent must poll/connect/push within 45s to count as live
 
 interface RoomMessage {
@@ -204,6 +215,55 @@ function formatRoomPublic(row: RoomRow) {
   };
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(input),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function generateSixDigitCode(): string {
+  // Rejection sampling to avoid modulo bias over 0..999999
+  const limit = Math.floor(0x100000000 / 1_000_000) * 1_000_000;
+  const buf = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) {
+      return String(buf[0] % 1_000_000).padStart(6, "0");
+    }
+  }
+}
+
+async function ensureAuthCodesTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS auth_codes (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        expires_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )`,
+    )
+    .run();
+}
+
 function checkBearerToken(
   c: Context<{ Bindings: Env }>,
   expectedToken: string,
@@ -211,7 +271,7 @@ function checkBearerToken(
   const auth = c.req.header("Authorization") ?? "";
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) return false;
-  return match[1].trim() === expectedToken;
+  return constantTimeEqual(match[1].trim(), expectedToken);
 }
 
 // ── /llms.txt (Local LLM / Agent Connection Protocol) ────────────────────────
@@ -564,16 +624,156 @@ app.get("/api/me", async (c) => {
   });
 });
 
-app.post("/api/auth/email", async (c) => {
-  const body = await c.req.json<{
-    email?: string;
-    displayName?: string;
-    currentFleet?: { name?: string; script?: string };
-  }>();
+// Passwordless email sign-in is disabled; require magic-code verification.
+app.post("/api/auth/email", (c) => {
+  return c.json(
+    {
+      error:
+        "Email verification is required. Request a code via POST /api/auth/email/request and verify via POST /api/auth/email/verify.",
+    },
+    401,
+  );
+});
+
+app.post("/api/auth/email/request", async (c) => {
+  const body = await c.req
+    .json<{ email?: string }>()
+    .catch(() => ({} as { email?: string }));
+  const email = normalizeEmail(body.email);
+  if (!email) {
+    return c.json({ error: "Please enter a valid email address." }, 400);
+  }
+
+  const resendKey = c.env.RESEND_API_KEY?.trim();
+  if (!resendKey) {
+    return c.json(
+      { error: "Email verification is not configured on this server." },
+      503,
+    );
+  }
+
+  await ensureAuthCodesTable(c.env.DB);
+  const now = Date.now();
+
+  const recent = await c.env.DB.prepare(
+    `SELECT created_at FROM auth_codes WHERE email = ? ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(email)
+    .first<{ created_at: number }>();
+  if (recent && now - recent.created_at < AUTH_CODE_COOLDOWN_MS) {
+    return c.json(
+      { error: "Please wait a moment before requesting another code." },
+      429,
+    );
+  }
+
+  const code = generateSixDigitCode();
+  const codeHash = await sha256Hex(`${email}:${code}`);
+  const id = randomId("cod");
+  const expiresAt = now + AUTH_CODE_TTL_MS;
+
+  await c.env.DB.prepare(`DELETE FROM auth_codes WHERE email = ? OR expires_at <= ?`)
+    .bind(email, now)
+    .run();
+  await c.env.DB.prepare(
+    `INSERT INTO auth_codes (id, email, code_hash, attempts, expires_at, created_at)
+     VALUES (?, ?, ?, 0, ?, ?)`,
+  )
+    .bind(id, email, codeHash, expiresAt, now)
+    .run();
+
+  const fromEmail =
+    c.env.AUTH_FROM_EMAIL?.trim() || "Tactics <onboarding@resend.dev>";
+  const mailRes = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${resendKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: fromEmail,
+      to: [email],
+      subject: `Your Tactics verification code: ${code}`,
+      text: `Your Tactics sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+    }),
+  }).catch(() => null);
+
+  if (!mailRes || !mailRes.ok) {
+    await c.env.DB.prepare(`DELETE FROM auth_codes WHERE id = ?`).bind(id).run();
+    return c.json(
+      { error: "Failed to send verification email. Please try again." },
+      502,
+    );
+  }
+
+  return c.json({ ok: true, expiresInSec: Math.floor(AUTH_CODE_TTL_MS / 1000) });
+});
+
+app.post("/api/auth/email/verify", async (c) => {
+  const body = await c.req
+    .json<{
+      email?: string;
+      code?: string;
+      displayName?: string;
+      currentFleet?: { name?: string; script?: string };
+    }>()
+    .catch(
+      () =>
+        ({} as {
+          email?: string;
+          code?: string;
+          displayName?: string;
+          currentFleet?: { name?: string; script?: string };
+        }),
+    );
 
   const email = normalizeEmail(body.email);
   if (!email) {
     return c.json({ error: "Please enter a valid email address." }, 400);
+  }
+
+  const rawCode = typeof body.code === "string" ? body.code.trim() : "";
+  if (!/^\d{6}$/.test(rawCode)) {
+    return c.json({ error: "Please enter the 6-digit verification code." }, 400);
+  }
+
+  await ensureAuthCodesTable(c.env.DB);
+  const now = Date.now();
+  const row = await c.env.DB.prepare(
+    `SELECT * FROM auth_codes WHERE email = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(email, now)
+    .first<AuthCodeRow>();
+
+  if (!row || row.attempts >= AUTH_CODE_MAX_ATTEMPTS) {
+    return c.json({ error: "Invalid or expired verification code." }, 401);
+  }
+
+  const candidateHash = await sha256Hex(`${email}:${rawCode}`);
+  if (!constantTimeEqual(candidateHash, row.code_hash)) {
+    const nextAttempts = row.attempts + 1;
+    if (nextAttempts >= AUTH_CODE_MAX_ATTEMPTS) {
+      await c.env.DB.prepare(`DELETE FROM auth_codes WHERE id = ?`)
+        .bind(row.id)
+        .run();
+    } else {
+      await c.env.DB.prepare(
+        `UPDATE auth_codes SET attempts = attempts + 1 WHERE id = ?`,
+      )
+        .bind(row.id)
+        .run();
+    }
+    return c.json({ error: "Invalid or expired verification code." }, 401);
+  }
+
+  // Atomically consume the one-time verification code so concurrent replays fail
+  const consumed = await c.env.DB.prepare(
+    `DELETE FROM auth_codes WHERE id = ? AND code_hash = ? AND expires_at > ? AND attempts < ?`,
+  )
+    .bind(row.id, candidateHash, now, AUTH_CODE_MAX_ATTEMPTS)
+    .run();
+  if ((consumed.meta?.changes ?? 0) !== 1) {
+    return c.json({ error: "Invalid or expired verification code." }, 401);
   }
 
   const defaultName = email.split("@")[0].slice(0, 24) || "Commander";
@@ -582,7 +782,6 @@ app.post("/api/auth/email", async (c) => {
       ? body.displayName.trim().slice(0, 32)
       : defaultName;
 
-  const now = Date.now();
   let account = await c.env.DB.prepare(
     `SELECT * FROM accounts WHERE email = ?`,
   )
@@ -823,26 +1022,100 @@ app.get("/api/matches/recent", async (c) => {
 
 app.post("/api/matches", async (c) => {
   const account = await getSessionAccount(c);
-  const body = await c.req.json<{
-    blueFleetId?: string | null;
-    redFleetId?: string | null;
-    blueBrainId?: string | null;
-    redBrainId?: string | null;
-    blueComplexity?: string;
-    redComplexity?: string;
-    opponentType?: string;
-    winner?: string;
-    durationSec?: number;
-    summary?: unknown;
-  }>();
+  if (!account) {
+    return c.json(
+      { error: "Authentication required to record ranked matches." },
+      401,
+    );
+  }
 
-  const winner =
-    body.winner === "blue" || body.winner === "red" || body.winner === "draw"
-      ? body.winner
-      : "draw";
+  const body = await c.req
+    .json<{
+      blueFleetId?: string | null;
+      redFleetId?: string | null;
+      blueBrainId?: string | null;
+      redBrainId?: string | null;
+      blueComplexity?: string;
+      redComplexity?: string;
+      opponentType?: string;
+      winner?: string;
+      durationSec?: number;
+      summary?: unknown;
+    }>()
+    .catch(() => null);
+  if (!body || typeof body !== "object") {
+    return c.json({ error: "Invalid JSON body." }, 400);
+  }
+
+  if (
+    body.winner !== "blue" &&
+    body.winner !== "red" &&
+    body.winner !== "draw"
+  ) {
+    return c.json({ error: "Invalid match winner." }, 400);
+  }
+  const winner = body.winner;
+  const durationSec = Number(body.durationSec);
+  if (!Number.isFinite(durationSec) || durationSec < 0 || durationSec > 3600) {
+    return c.json({ error: "Invalid match duration." }, 400);
+  }
+
+  let verifiedBlueFleet: FleetRow | null = null;
+  if (body.blueFleetId) {
+    verifiedBlueFleet = await c.env.DB.prepare(
+      `SELECT * FROM fleets WHERE id = ?`,
+    )
+      .bind(body.blueFleetId)
+      .first<FleetRow>();
+    if (!verifiedBlueFleet || verifiedBlueFleet.account_id !== account.id) {
+      return c.json(
+        { error: "Forbidden: you can only record matches for your own fleet." },
+        403,
+      );
+    }
+  }
+
+  let verifiedRedFleet: FleetRow | null = null;
+  if (body.redFleetId) {
+    verifiedRedFleet = await c.env.DB.prepare(
+      `SELECT * FROM fleets WHERE id = ?`,
+    )
+      .bind(body.redFleetId)
+      .first<FleetRow>();
+    if (
+      !verifiedRedFleet ||
+      (verifiedRedFleet.is_public !== 1 &&
+        verifiedRedFleet.account_id !== account.id)
+    ) {
+      return c.json({ error: "Forbidden: opponent fleet is not accessible." }, 403);
+    }
+  }
+
   const now = Date.now();
-  const blueBrainId = body.blueBrainId?.trim().toLowerCase().slice(0, 48) || null;
-  const redBrainId = body.redBrainId?.trim().toLowerCase().slice(0, 48) || null;
+  const blueBrainId = verifiedBlueFleet
+    ? getBrainId(verifiedBlueFleet.script)
+    : body.blueBrainId?.trim().toLowerCase().slice(0, 48) || null;
+  const redBrainId = verifiedRedFleet
+    ? getBrainId(verifiedRedFleet.script)
+    : body.redBrainId?.trim().toLowerCase().slice(0, 48) || null;
+
+  // Prevent authenticated callers from altering ELO of another account's brain as blue
+  if (blueBrainId && !verifiedBlueFleet) {
+    const existingBlueBrain = await c.env.DB.prepare(
+      `SELECT account_id FROM brains WHERE id = ?`,
+    )
+      .bind(blueBrainId)
+      .first<{ account_id: string | null }>();
+    if (
+      existingBlueBrain?.account_id &&
+      existingBlueBrain.account_id !== account.id
+    ) {
+      return c.json(
+        { error: "Forbidden: cannot record match as another player's brain." },
+        403,
+      );
+    }
+  }
 
   await c.env.DB.prepare(
     `INSERT INTO matches (id, blue_fleet_id, red_fleet_id, blue_brain_id, red_brain_id, opponent_type, winner, duration_sec, summary_json, created_at)
@@ -850,13 +1123,13 @@ app.post("/api/matches", async (c) => {
   )
     .bind(
       randomId("mat"),
-      body.blueFleetId ?? null,
-      body.redFleetId ?? null,
+      verifiedBlueFleet?.id ?? null,
+      verifiedRedFleet?.id ?? null,
       blueBrainId,
       redBrainId,
       (body.opponentType || "computer").slice(0, 32),
       winner,
-      Number(body.durationSec) || 0,
+      durationSec,
       JSON.stringify(body.summary ?? {}).slice(0, 8000),
       now,
     )
@@ -869,14 +1142,14 @@ app.post("/api/matches", async (c) => {
   if (blueBrainId && redBrainId) {
     const blueBrain = await upsertBrainMetadata(c.env.DB, {
       id: blueBrainId,
-      accountId: account?.id ?? null,
-      authorName: account?.display_name ?? "Anonymous",
-      complexity: body.blueComplexity,
+      accountId: account.id,
+      authorName: account.display_name,
+      complexity: verifiedBlueFleet?.complexity ?? body.blueComplexity,
       now,
     });
     const redBrain = await upsertBrainMetadata(c.env.DB, {
       id: redBrainId,
-      complexity: body.redComplexity,
+      complexity: verifiedRedFleet?.complexity ?? body.redComplexity,
       now,
     });
 
@@ -923,8 +1196,8 @@ app.post("/api/matches", async (c) => {
     }
   }
 
-  // Keep saved fleet stats in sync if fleet IDs were provided
-  if (body.blueFleetId) {
+  // Keep verified saved fleet stats in sync
+  if (verifiedBlueFleet) {
     const col =
       winner === "blue"
         ? "wins = wins + 1, "
@@ -932,10 +1205,10 @@ app.post("/api/matches", async (c) => {
           ? "losses = losses + 1, "
           : "";
     await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = ? WHERE id = ?`)
-      .bind(blueElo, body.blueFleetId)
+      .bind(blueElo, verifiedBlueFleet.id)
       .run();
   }
-  if (body.redFleetId) {
+  if (verifiedRedFleet) {
     const col =
       winner === "red"
         ? "wins = wins + 1, "
@@ -943,7 +1216,7 @@ app.post("/api/matches", async (c) => {
           ? "losses = losses + 1, "
           : "";
     await c.env.DB.prepare(`UPDATE fleets SET ${col}elo = ? WHERE id = ?`)
-      .bind(redElo, body.redFleetId)
+      .bind(redElo, verifiedRedFleet.id)
       .run();
   }
 

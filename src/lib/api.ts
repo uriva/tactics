@@ -163,23 +163,36 @@ export async function fetchMe(): Promise<{
   };
 }
 
-export async function signInWithEmail(params: {
+export async function requestEmailCode(email: string): Promise<void> {
+  const res = await fetch("/api/auth/email/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || "Failed to send verification code");
+  }
+}
+
+export async function verifyEmailCode(params: {
   email: string;
+  code: string;
   displayName?: string;
   currentFleet?: { name: string; script: string };
 }): Promise<{ account: AccountInfo; fleets: SavedFleet[] }> {
-  const res = await fetch("/api/auth/email", {
+  const res = await fetch("/api/auth/email/verify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(params),
   });
-  const data = (await res.json()) as {
+  const data = (await res.json().catch(() => ({}))) as {
     account?: AccountInfo;
     fleets?: SavedFleet[];
     error?: string;
   };
   if (!res.ok || !data.account) {
-    throw new Error(data.error || "Failed to save email");
+    throw new Error(data.error || "Failed to verify code");
   }
   return { account: data.account, fleets: data.fleets ?? [] };
 }

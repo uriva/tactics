@@ -1,6 +1,17 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  RESEND_API_KEY?: string;
+  AUTH_FROM_EMAIL?: string;
+}
+
+export interface AuthCodeRow {
+  id: string;
+  email: string;
+  code_hash: string;
+  attempts: number;
+  expires_at: number;
+  created_at: number;
 }
 
 export interface RoomRow {

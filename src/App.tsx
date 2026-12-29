@@ -64,9 +64,10 @@ import {
   postRoomTelemetry,
   postRoomUserMessage,
   recordMatch,
+  requestEmailCode,
   saveFleetToServer,
-  signInWithEmail,
   signOut,
+  verifyEmailCode,
   type AccountInfo,
   type GlobalBrain,
   type GlobalMatch,
@@ -866,21 +867,23 @@ export function App() {
 
       const blueBrainId = getBrainId(blueScript);
       const redBrainId = getBrainId(redScript);
-      void recordMatch({
-        blueFleetId: activeFleetId,
-        redFleetId: opponentFleetId,
-        blueBrainId,
-        redBrainId,
-        blueComplexity: blueCompile.compiled?.complexity ?? "O(n)",
-        redComplexity: redCompile.compiled?.complexity ?? "O(n)",
-        opponentType: opponentMode,
-        winner: summary.winner,
-        durationSec: summary.durationSec,
-        summary,
-      }).then(() => {
-        void fetchGlobalBrains().then(setGlobalBrains);
-        void fetchRecentMatches().then(setRecentMatches);
-      });
+      if (account) {
+        void recordMatch({
+          blueFleetId: activeFleetId,
+          redFleetId: opponentFleetId,
+          blueBrainId,
+          redBrainId,
+          blueComplexity: blueCompile.compiled?.complexity ?? "O(n)",
+          redComplexity: redCompile.compiled?.complexity ?? "O(n)",
+          opponentType: opponentMode,
+          winner: summary.winner,
+          durationSec: summary.durationSec,
+          summary,
+        }).then(() => {
+          void fetchGlobalBrains().then(setGlobalBrains);
+          void fetchRecentMatches().then(setRecentMatches);
+        });
+      }
 
       // Push round telemetry to the room so the connected local LLM wakes up immediately
       if (roomInfo) {
@@ -894,6 +897,7 @@ export function App() {
       }
     }
   }, [
+    account,
     activeFleetId,
     opponentFleetId,
     opponentMode,
@@ -1062,9 +1066,18 @@ export function App() {
     window.setTimeout(() => setCopiedLink(false), 2200);
   };
 
-  const handleEmailSignIn = async (email: string, displayName?: string) => {
-    const res = await signInWithEmail({
+  const handleRequestEmailCode = async (email: string) => {
+    await requestEmailCode(email);
+  };
+
+  const handleVerifyEmailCode = async (
+    email: string,
+    code: string,
+    displayName?: string,
+  ) => {
+    const res = await verifyEmailCode({
       email,
+      code,
       displayName,
       currentFleet: { name: fleetName, script: blueScript },
     });
@@ -2479,7 +2492,8 @@ export function App() {
       <EmailModal
         open={emailModalOpen}
         onClose={() => setEmailModalOpen(false)}
-        onSubmit={handleEmailSignIn}
+        onRequestCode={handleRequestEmailCode}
+        onVerifyCode={handleVerifyEmailCode}
       />
     </div>
   );
